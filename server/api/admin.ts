@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { isValidEmail, normalizeEmail } from "../env";
+import { isValidEmail, normalizeEmail, siteOrigin } from "../env";
 import { issueCode } from "../lib/codes";
 import { codeEmail, maskEmail, sendEmail } from "../lib/email";
 import {
@@ -11,6 +11,7 @@ import {
 	setSetting,
 } from "../lib/settings";
 import { audit } from "../services/accounts";
+import { checkStream, sendExistingToStream, streamSummary } from "../services/video-delivery";
 import { apiError, type HonoEnv, readJson, requirePermission } from "./types";
 
 export const admin = new Hono<HonoEnv>();
@@ -72,6 +73,48 @@ admin.put("/settings/general", requirePermission("settings.edit"), async (c) => 
 
 // --- Settings › System ------------------------------------------------------------------------
 
+/**
+ * Video delivery: R2 (default) or Cloudflare Stream. Stream needs STREAM_API_TOKEN and a passed
+ * "Check Stream" (which makes the key that signs playback tokens).
+ */
+admin.put("/system/video-delivery", requirePermission("system.manage"), async (c) => {
+	const body = await readJson<{ delivery: string }>(c);
+	const delivery = body?.delivery;
+	if (delivery !== "r2" && delivery !== "stream") return apiError(c, 400, "invalid_delivery");
+	const db = c.get("db");
+	if (delivery === "stream") {
+		if (!c.env.STREAM_API_TOKEN) return apiError(c, 409, "no_stream_token");
+		const stream = await getSetting(db, "video.stream");
+		if (!stream.ok || !stream.keyId) return apiError(c, 409, "check_stream_first");
+	}
+	const userId = c.get("session")!.user.id;
+	await setSetting(db, "video.delivery", delivery, userId);
+	await audit(db, userId, "system.video_delivery", null, { delivery });
+	return c.json({ ok: true, summary: await streamSummary(db) });
+});
+
+admin.post("/system/stream/check", requirePermission("system.manage"), async (c) => {
+	if (!c.env.STREAM_API_TOKEN) return apiError(c, 409, "no_stream_token");
+	const db = c.get("db");
+	const result = await checkStream(c.env, db, c.get("session")!.user.id);
+	return c.json({
+		ok: result.ok,
+		error: result.error,
+		accountId: result.accountId,
+		checkedAt: result.checkedAt,
+	});
+});
+
+/** Queues a copy to Stream for every published video that isn't there yet. */
+admin.post("/system/stream/send-existing", requirePermission("system.manage"), async (c) => {
+	const db = c.get("db");
+	const delivery = await getSetting(db, "video.delivery");
+	if (delivery !== "stream") return apiError(c, 409, "stream_off");
+	const queued = await sendExistingToStream(c.env, db, siteOrigin(c.env, c.req.raw));
+	await audit(db, c.get("session")!.user.id, "system.stream_send_existing", null, { queued });
+	return c.json({ ok: true, queued });
+});
+
 /** Sends a test code to the signed-in Owner, to check that email reaches an inbox. */
 admin.post("/system/test-email", requirePermission("system.manage"), async (c) => {
 	const db = c.get("db");
@@ -94,7 +137,11 @@ admin.post("/system/test-email", requirePermission("system.manage"), async (c) =
 });
 
 const EXPORTED_SETTINGS = (Object.keys(SETTING_DEFAULTS) as SettingKey[]).filter(
-	(k) => k !== "auth.fallbackSecret" && k !== "email.status" && k !== "r2.status",
+	(k) =>
+		k !== "auth.fallbackSecret" &&
+		k !== "email.status" &&
+		k !== "r2.status" &&
+		k !== "video.stream",
 );
 
 /** Settings as JSON, to import into another academy like a theme. No secrets. */

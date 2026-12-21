@@ -2,6 +2,15 @@
 
 This project uses [semantic versioning](https://semver.org). The admin's Settings › System page checks GitHub releases for a newer version.
 
+## 1.3.0 (unreleased): video delivery
+
+- Settings › System › Video delivery: R2 (the default) or Cloudflare Stream. Stream needs `STREAM_API_TOKEN` and a "Check Stream", which finds the account and makes the key that signs playback tokens. The key is never exported.
+- With Stream chosen, a queue job copies each published video from R2 to Stream: Stream fetches a signed link, and a check job follows the copy until it's ready (hourly as a backstop). The R2 copy stays. "Send existing videos to Stream" copies the rest, and failed copies again.
+- A lesson plays from Stream (adaptive HLS with a signed token, under the same access rules as R2) when Stream is chosen and its copy is ready and matches the lesson's current video. Otherwise it plays from R2, and the player falls back to R2 at the same moment if HLS fails. Per-language audio, captions, chapters and progress are unchanged. Safari plays HLS natively; other browsers load hls.js only when needed.
+- Deleting a lesson deletes its Stream copy, and replacing its folder deletes the old copy.
+- Lessons get `stream_status`, `stream_error` and `stream_key` (migration `0007`).
+- README: how to turn Stream on, and what R2 and Stream cost.
+
 ## 1.2.1 (unreleased): fixes from the UI test pass
 
 - Switching language from the account menu after signing in on the home page went to `/es/_` and an error page. Data requests for `/` and other paths ending in a slash (`/_.data`) are now read correctly, and the switch uses the address bar.

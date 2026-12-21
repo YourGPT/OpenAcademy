@@ -15,6 +15,12 @@ import { connectedAudiences, sendAudience } from "../services/audiences";
 import { syncLessonCaptions } from "../services/caption-sync";
 import { pick } from "../services/catalog";
 import { forwardEvents } from "../services/events-forward";
+import {
+	checkStreamCopy,
+	deleteStreamCopy,
+	recheckStreamCopies,
+	startStreamCopy,
+} from "../services/video-delivery";
 
 /** Jobs the hourly cron queues. */
 export const JOB_KINDS = [
@@ -24,9 +30,14 @@ export const JOB_KINDS = [
 	"events-forward",
 	"exam-reminders",
 	"caption-sync",
+	"stream-sync",
 ] as const;
-/** Plus jobs queued by other jobs or by the admin: one audience's send. */
-export type JobKind = (typeof JOB_KINDS)[number] | "audience-send";
+/**
+ * Plus jobs queued by other jobs or by the admin: one audience's send, and copying a lesson's
+ * video to Cloudflare Stream (copy, check until ready, delete).
+ */
+export type JobKind =
+	(typeof JOB_KINDS)[number] | "audience-send" | "stream-copy" | "stream-check" | "stream-delete";
 
 export interface JobMessage {
 	kind: JobKind;
@@ -36,6 +47,12 @@ export interface JobMessage {
 	lessonId?: string;
 	/** For audience-send. */
 	audienceId?: string;
+	/** For stream-copy: the academy's address, where Stream fetches the video. */
+	origin?: string;
+	/** For stream-delete. */
+	streamUid?: string;
+	/** For stream-check: checks so far. */
+	checks?: number;
 	/** Filled in by the consumer: 1 on the first try. */
 	attempts?: number;
 }
@@ -203,6 +220,24 @@ const handlers: Record<
 				.run();
 		}
 		return `Emailed ${sent} of ${rows.length} exam reminders (the rest went to the log).`;
+	},
+	/** Copies a lesson's MP4 from R2 to Stream (Stream fetches a signed link). */
+	async "stream-copy"(env, db, msg) {
+		return startStreamCopy(env, db, {
+			lessonId: msg.lessonId,
+			origin: msg.origin ?? siteOrigin(env),
+		});
+	},
+	/** Is the copy ready yet? Queues itself again, later, until it is. */
+	async "stream-check"(env, db, msg) {
+		return checkStreamCopy(env, db, { lessonId: msg.lessonId, checks: msg.checks });
+	},
+	async "stream-delete"(env, db, msg) {
+		return deleteStreamCopy(env, db, { streamUid: msg.streamUid });
+	},
+	/** Hourly: copies left "copying" get checked again. */
+	async "stream-sync"(env, db) {
+		return recheckStreamCopies(env, db);
 	},
 	async "caption-sync"(env, db, msg) {
 		if (!env.YOURGPT_API_KEY) return "YOURGPT_API_KEY isn't set, so captions aren't synced.";

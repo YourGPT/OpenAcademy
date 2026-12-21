@@ -17,6 +17,7 @@ import {
 	uploads,
 } from "../../db/schema";
 import { isLocale, LOCALES } from "../../locales";
+import { siteOrigin } from "../env";
 import { inChunks } from "../lib/chunks";
 import { canReachCourse, courseScope } from "../lib/course-access";
 import { contentTypeFor, type FolderFile } from "../lib/folder";
@@ -35,6 +36,7 @@ import {
 	startUpload,
 	uploadMode,
 } from "../services/uploads";
+import { copyToStreamIfOn, queueStreamDelete } from "../services/video-delivery";
 import { allCourses, courseParam, lessonParam, uploadParam } from "./course-scope";
 import { apiError, type HonoEnv, readJson, requirePermission } from "./types";
 
@@ -239,6 +241,8 @@ content.patch("/lessons/:id", requirePermission("courses.edit"), async (c) => {
 						: lesson.publishedAt,
 			})
 			.where(eq(lessons.id, id));
+		if (body.status === "published" && lesson.status !== "published")
+			await copyToStreamIfOn(c.env, db, id, siteOrigin(c.env, c.req.raw));
 	}
 	if (body.title !== undefined || body.description !== undefined) {
 		const set: Partial<typeof lessonTranslations.$inferInsert> = {};
@@ -272,6 +276,8 @@ content.delete("/lessons/:id", requirePermission("courses.edit"), async (c) => {
 	const lesson = await db.select().from(lessons).where(eq(lessons.id, id)).get();
 	if (!lesson) return apiError(c, 404, "not_found");
 	await db.delete(lessons).where(eq(lessons.id, id));
+	// Its copy on Stream goes too (R2's files go below).
+	if (lesson.streamUid) await queueStreamDelete(c.env, lesson.streamUid);
 	// Only when no other lesson still plays these files (older data could share an upload).
 	const sharing = lesson.uploadId
 		? await db
@@ -404,6 +410,8 @@ content.post("/uploads/:id/publish", requirePermission("videos.publish"), async 
 			queuedAt: Date.now(),
 		});
 	}
+	// With Stream on, the published video is copied there; it plays from R2 until it's ready.
+	await copyToStreamIfOn(c.env, db, result.lessonId, siteOrigin(c.env, c.req.raw));
 	await audit(db, c.get("session")!.user.id, "lesson.publish", result.lessonId, { status });
 	return c.json({ ok: true, lessonId: result.lessonId });
 });

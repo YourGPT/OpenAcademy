@@ -38,7 +38,10 @@ export interface PlayerHandle {
 }
 
 export interface VideoPlayerProps {
+	/** The MP4 in R2. Plays when there's no HLS link, and if HLS fails. */
 	videoUrl: string;
+	/** Adaptive HLS from Cloudflare Stream (a signed manifest link), when the lesson is there. */
+	hlsUrl?: string | null;
 	posterUrl: string | null;
 	storyboardUrl: string | null;
 	durationSec: number | null;
@@ -72,6 +75,9 @@ export interface VideoPlayerProps {
 }
 
 const DRIFT = 0.3;
+
+/** hls.js, for browsers without native HLS. Kept out of the server build (Workers size limits). */
+const loadHls = import.meta.env.SSR ? null : () => import("hls.js");
 
 export function formatTime(seconds: number): string {
 	const s = Math.max(0, Math.floor(seconds || 0));
@@ -109,6 +115,10 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 		} = props;
 		const videoRef = useRef<HTMLVideoElement>(null);
 		const audioRef = useRef<HTMLAudioElement>(null);
+		// Stream's HLS when there is a link; the R2 MP4 otherwise, or once HLS fails.
+		const [source, setSource] = useState<"hls" | "mp4">(props.hlsUrl ? "hls" : "mp4");
+		/** Where to pick up after switching from HLS to the MP4. */
+		const resumeAt = useRef<{ time: number; play: boolean } | null>(null);
 		const wrapRef = useRef<HTMLDivElement>(null);
 		const [playing, setPlaying] = useState(false);
 		const [time, setTime] = useState(0);
@@ -214,6 +224,46 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 			return () => document.removeEventListener("fullscreenchange", onChange);
 		}, []);
 
+		// HLS: Safari plays it natively; other browsers through hls.js, loaded only when needed.
+		useEffect(() => {
+			const v = videoRef.current;
+			const url = props.hlsUrl;
+			if (!v || !url || source !== "hls") return;
+			let done = false;
+			let hls: { destroy: () => void } | null = null;
+			const fallBack = () => {
+				if (done) return;
+				done = true;
+				hls?.destroy();
+				hls = null;
+				resumeAt.current = { time: v.currentTime, play: !v.paused };
+				setSource("mp4");
+			};
+			if (v.canPlayType("application/vnd.apple.mpegurl")) {
+				v.src = url;
+				v.addEventListener("error", fallBack, { once: true });
+			} else {
+				(loadHls ? loadHls() : Promise.reject(new Error("hls.js is browser-only")))
+					.then(({ default: Hls }) => {
+						if (done) return;
+						if (!Hls.isSupported()) return fallBack();
+						const player = new Hls({ capLevelToPlayerSize: true });
+						player.on(Hls.Events.ERROR, (_event, data) => {
+							if (data.fatal) fallBack();
+						});
+						player.loadSource(url);
+						player.attachMedia(v);
+						hls = player;
+					})
+					.catch(fallBack);
+			}
+			return () => {
+				done = true;
+				v.removeEventListener("error", fallBack);
+				hls?.destroy();
+			};
+		}, [props.hlsUrl, source]);
+
 		function toggle() {
 			const v = videoRef.current;
 			if (!v) return;
@@ -307,12 +357,21 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 				{/* biome-ignore lint/a11y/useMediaCaption: captions are drawn over the video from the VTT files */}
 				<video
 					ref={videoRef}
-					src={videoUrl}
+					src={source === "mp4" ? videoUrl : undefined}
 					poster={posterUrl ?? undefined}
 					preload="metadata"
 					playsInline
 					onClick={toggle}
-					onLoadedMetadata={(e) => applyStart(e.currentTarget)}
+					onLoadedMetadata={(e) => {
+						applyStart(e.currentTarget);
+						// Switched from HLS to the MP4: same place, same state.
+						const resume = resumeAt.current;
+						if (resume) {
+							resumeAt.current = null;
+							e.currentTarget.currentTime = resume.time;
+							if (resume.play) void e.currentTarget.play().catch(() => {});
+						}
+					}}
 					onTimeUpdate={(e) => {
 						const t = e.currentTarget.currentTime;
 						setTime(t);

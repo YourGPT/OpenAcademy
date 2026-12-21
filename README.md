@@ -67,7 +67,7 @@ Codes are sent through the first of these that works:
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Secrets          | For uploads  | An R2 API token                                        |
 | `SMTP_URL`                                 | Secret           | Optional     | Any email provider                                     |
 | `YOURGPT_API_KEY`                          | Secret           | Optional     | Sends captions to your chatbot's knowledge (M2)        |
-| `STREAM_API_TOKEN`                         | Secret           | Optional     | Plays video from Cloudflare Stream instead of R2 (M2)  |
+| `STREAM_API_TOKEN`                         | Secret           | Optional     | Lets lessons play from Cloudflare Stream (see below)   |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET`   | Variable, secret | Optional     | A bot check on the sign-in form                        |
 
 ## Updating
@@ -91,6 +91,41 @@ what-shipped-2026-07/
 CoAnimator exports use this layout as they are. [`samples/academy-sample/`](samples/academy-sample) is a 30-second example with Spanish audio and English and Spanish captions; `scripts/make-sample-folder.sh` rebuilds it (needs ffmpeg and cwebp).
 
 In the admin: **Courses › New course**, then **Add video**, drop the folder, review the languages and chapters, and **Publish**. A video without audio in a learner's language plays the original audio with captions in their language (you can change this rule in **Languages**).
+
+## Video delivery: R2 or Cloudflare Stream
+
+Every uploaded video stays in your R2 bucket. **Settings › System › Video delivery** chooses where lessons play from:
+
+- **R2** (the default) plays the uploaded MP4 through the Worker: one file, at the quality you uploaded.
+- **Cloudflare Stream** plays adaptive HLS, where the quality follows each learner's connection. A queue job copies each published video from R2 to Stream (Stream fetches a signed link from your academy). A lesson plays from Stream once its copy is ready, and from R2 until then, or if Stream fails in the browser.
+  - Playback uses signed tokens. The academy makes a Stream signing key and signs a token per page view, so a lesson plays from Stream only for the people who can watch it from R2.
+  - Per-language audio, captions, chapter images and progress keep coming from R2, as before.
+
+To use Stream:
+
+1. Create a Cloudflare API token with **Account › Stream › Edit**.
+2. Add it to your Worker as the secret `STREAM_API_TOKEN`. Stream uses `R2_ACCOUNT_ID` as the account; without it, it uses the only account the token can see.
+3. In **Settings › System**, choose **Check Stream**, then **Cloudflare Stream**, then **Send existing videos to Stream**. Videos published after that are copied on their own.
+
+Your academy's address must be reachable from the internet, because Stream fetches each video from it. Deleting a lesson deletes its Stream copy too. Going back to R2 keeps the copies on Stream, and their storage cost, until you delete them in the Stream dashboard.
+
+### What each costs
+
+Cloudflare's prices as of December 2026 ([Stream](https://developers.cloudflare.com/stream/pricing/), [R2](https://developers.cloudflare.com/r2/pricing/)):
+
+|                    | R2                                                                                     | Stream                                                     |
+| ------------------ | -------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Storage            | $0.015 per GB-month ($0.0185 for new pay-as-you-go accounts from January 1, 2027)      | $5 a month per 1,000 minutes of video, bought in blocks    |
+| Playback           | Free egress. Reads are Class B operations, $0.36 per million                          | $1 per 1,000 minutes watched                               |
+| Free each month    | 10 GB-month, 1 million Class A and 10 million Class B operations                      | None                                                       |
+| Encoding           | None: plays the file as uploaded                                                       | Free                                                       |
+
+For example, 100 lessons of 5 minutes (500 minutes, around 10 GB at 1080p), watched for 60,000 minutes a month:
+
+- **R2:** storage fits the 10 GB free tier (beyond it, about $0.15 to $0.19 a month), and the reads usually fit the free operations too.
+- **Stream:** $5 for storage (one 1,000-minute block) and $60 for delivery, about $65, on top of keeping the R2 copy.
+
+Either way, R2-served video passes through the Worker, so its range requests count toward your Workers usage.
 
 ## The course tutor
 

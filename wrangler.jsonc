@@ -83,6 +83,7 @@
 	 * Secrets (set in the dashboard or with `wrangler secret put`):
 	 * - SESSION_SECRET: made for you by `npm run deploy` (scripts/session-secret.mjs).
 	 * - R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY: an R2 API token, needed for uploads.
-	 * - Optional: SMTP_URL, YOURGPT_API_KEY, STREAM_API_TOKEN, TURNSTILE_SECRET.
+	 * - Optional: SMTP_URL, YOURGPT_API_KEY, TURNSTILE_SECRET, and STREAM_API_TOKEN (an API token
+	 *   with Stream: Edit) to play lessons from Cloudflare Stream (Settings › System).
 	 */
 }

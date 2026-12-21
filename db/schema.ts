@@ -226,8 +226,13 @@ export const lessons = sqliteTable(
 		durationSec: real("duration_sec"),
 		/** R2 key of the .mp4 (muted when per-language audio exists). */
 		videoKey: text("video_key"),
-		/** Cloudflare Stream video UID, when STREAM_API_TOKEN is set. */
+		/** Cloudflare Stream video UID: a copy of videoKey, made when delivery is Stream. */
 		streamUid: text("stream_uid"),
+		/** copying: Stream is fetching or encoding it. ready: it plays. failed: see streamError. */
+		streamStatus: text("stream_status", { enum: ["copying", "ready", "failed"] }),
+		streamError: text("stream_error"),
+		/** The R2 key that was copied. A replaced video plays from R2 until it's copied again. */
+		streamKey: text("stream_key"),
 		posterKey: text("poster_key"),
 		storyboardKey: text("storyboard_key"),
 		/** The uploaded folder's name, such as what-shipped-2026-07. */

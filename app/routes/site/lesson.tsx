@@ -6,6 +6,7 @@ import { can } from "@server/lib/permissions";
 import { getSettings } from "@server/lib/settings";
 import { guestUserId } from "@server/lib/visitor";
 import { getCourse, getLesson, lessonProgress, resolveLanguages } from "@server/services/catalog";
+import { lessonStreamUrl } from "@server/services/video-delivery";
 import { ArrowLeft, ArrowRight, Check, CircleDashed, Info, Lock, PlayCircle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { data, Link, useNavigate } from "react-router";
@@ -83,6 +84,8 @@ export async function loader({ params, context, request }: Route.LoaderArgs) {
 
 	const origin = siteOrigin(env, request);
 	const gate = settings["access.mode"] !== "public" && !session;
+	// With Stream chosen and this video ready there, adaptive HLS; the R2 MP4 stays the fallback.
+	const hlsUrl = gate ? null : await lessonStreamUrl(env, db, lesson.lesson);
 	return {
 		canSave: !!viewerId,
 		locale,
@@ -105,7 +108,7 @@ export async function loader({ params, context, request }: Route.LoaderArgs) {
 		},
 		media: gate
 			? null
-			: { videoUrl: videoUrl!, posterUrl, storyboardUrl, audioUrls, captionUrls },
+			: { videoUrl: videoUrl!, hlsUrl, posterUrl, storyboardUrl, audioUrls, captionUrls },
 		posterUrl,
 		chapters: lesson.chapters.map((c, i) => ({
 			id: c.id,

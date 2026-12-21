@@ -18,6 +18,7 @@ import type { AppEnv } from "../env";
 import { analyzeFolder, contentTypeFor, type FolderFile, type FolderManifest } from "../lib/folder";
 import { createMultipartUpload, presignPut, presignUploadPart, r2KeyPresence } from "../lib/r2";
 import { parseVtt, transcriptFromCues } from "../lib/vtt";
+import { forgetStreamCopy } from "./video-delivery";
 
 /** Files above this go up in parts. R2 parts must be at least 5 MiB, all equal except the last. */
 export const MULTIPART_THRESHOLD = 64 * 1024 * 1024;
@@ -246,6 +247,9 @@ export async function publishUpload(
 		if (!existing || existing.courseId !== course.id)
 			return { ok: false, error: "lesson_not_found" };
 		previousUploadId = existing.uploadId;
+		// A new video replaces the old one: its Stream copy is out of date.
+		if (existing.streamUid && existing.videoKey !== fileKey(uploadId, m.video))
+			await forgetStreamCopy(env, db, existing);
 		await db.delete(lessonMedia).where(eq(lessonMedia.lessonId, lessonId));
 		await db.delete(chapters).where(eq(chapters.lessonId, lessonId));
 		await db

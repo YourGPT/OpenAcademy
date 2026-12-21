@@ -2,9 +2,10 @@ import { getAppContext } from "@server/context";
 import { APP_VERSION, R2_BUCKET_NAME, siteOrigin } from "@server/env";
 import { can } from "@server/lib/permissions";
 import type { R2Check } from "@server/lib/r2";
-import { getSetting } from "@server/lib/settings";
+import { getSetting, getSettings } from "@server/lib/settings";
 import { getEnvRows, getHealth, getServices, type Tone } from "@server/services/status";
 import { checkForUpdate } from "@server/services/updates";
+import { streamSummary } from "@server/services/video-delivery";
 import {
 	ArrowUpRight,
 	ChevronRight,
@@ -23,6 +24,7 @@ import {
 import { useState } from "react";
 import { data, Link, useRevalidator } from "react-router";
 import { toast } from "sonner";
+import { VideoDeliveryCard } from "@/components/admin/video-delivery-card";
 import { Switch } from "@/components/ui/switch";
 import { ApiError, api } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -32,13 +34,17 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 	const { env, db, session } = getAppContext(context);
 	// Deploy settings belong to the Owner.
 	if (!can(session?.user.role, "system.manage")) throw data(null, { status: 403 });
-	const [services, health, update, r2Status, componentScripts] = await Promise.all([
-		getServices(env, db),
-		getHealth(env, db),
-		checkForUpdate(env),
-		getSetting(db, "r2.status"),
-		getSetting(db, "components.scripts"),
-	]);
+	const [services, health, update, r2Status, componentScripts, video, summary] =
+		await Promise.all([
+			getServices(env, db),
+			getHealth(env, db),
+			checkForUpdate(env),
+			getSetting(db, "r2.status"),
+			getSetting(db, "components.scripts"),
+			getSettings(db, ["video.delivery", "video.stream"]),
+			streamSummary(db),
+		]);
+	const stream = video["video.stream"];
 	return {
 		version: APP_VERSION,
 		update,
@@ -50,6 +56,19 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 		origin: siteOrigin(env, request),
 		email: session!.user.email,
 		componentScripts,
+		// The signing key stays on the server.
+		videoDelivery: {
+			delivery: video["video.delivery"],
+			hasToken: Boolean(env.STREAM_API_TOKEN),
+			stream: {
+				accountId: stream.accountId,
+				checkedAt: stream.checkedAt,
+				ok: stream.ok,
+				error: stream.error,
+				customerHost: stream.customerHost,
+			},
+			summary,
+		},
 	};
 }
 
@@ -427,6 +446,8 @@ export default function SystemSettings({ loaderData: d }: Route.ComponentProps) 
 					Check keys and set CORS
 				</button>
 			</Card>
+
+			<VideoDeliveryCard d={d.videoDelivery} />
 
 			<section className="overflow-hidden rounded-xl border">
 				<div className="flex flex-col gap-1 px-5 pb-2 pt-5">
