@@ -277,7 +277,7 @@ content.delete("/lessons/:id", requirePermission("courses.edit"), async (c) => {
 	if (!lesson) return apiError(c, 404, "not_found");
 	await db.delete(lessons).where(eq(lessons.id, id));
 	// Its copy on Stream goes too (R2's files go below).
-	if (lesson.streamUid) await queueStreamDelete(c.env, lesson.streamUid);
+	if (lesson.streamUid) await queueStreamDelete(c.env, lesson.streamUid, lesson.streamAccount);
 	// Only when no other lesson still plays these files (older data could share an upload).
 	const sharing = lesson.uploadId
 		? await db

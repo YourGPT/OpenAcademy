@@ -18,8 +18,8 @@ import { forwardEvents } from "../services/events-forward";
 import {
 	checkStreamCopy,
 	deleteStreamCopy,
-	recheckStreamCopies,
 	startStreamCopy,
+	syncStreamCopies,
 } from "../services/video-delivery";
 
 /** Jobs the hourly cron queues. */
@@ -49,8 +49,10 @@ export interface JobMessage {
 	audienceId?: string;
 	/** For stream-copy: the academy's address, where Stream fetches the video. */
 	origin?: string;
-	/** For stream-delete. */
+	/** For stream-check (the copy it's about) and stream-delete. */
 	streamUid?: string;
+	/** For stream-delete: the Stream account the video is in. */
+	accountId?: string;
 	/** For stream-check: checks so far. */
 	checks?: number;
 	/** Filled in by the consumer: 1 on the first try. */
@@ -226,18 +228,24 @@ const handlers: Record<
 		return startStreamCopy(env, db, {
 			lessonId: msg.lessonId,
 			origin: msg.origin ?? siteOrigin(env),
+			// A retry keeps the run ID, so it carries on with the copy it claimed.
+			runId: msg.runId ?? crypto.randomUUID(),
 		});
 	},
-	/** Is the copy ready yet? Queues itself again, later, until it is. */
+	/** Is this copy ready yet? Queues itself again, later, until it is. */
 	async "stream-check"(env, db, msg) {
-		return checkStreamCopy(env, db, { lessonId: msg.lessonId, checks: msg.checks });
+		return checkStreamCopy(env, db, {
+			lessonId: msg.lessonId,
+			streamUid: msg.streamUid,
+			checks: msg.checks,
+		});
 	},
 	async "stream-delete"(env, db, msg) {
-		return deleteStreamCopy(env, db, { streamUid: msg.streamUid });
+		return deleteStreamCopy(env, db, { streamUid: msg.streamUid, accountId: msg.accountId });
 	},
-	/** Hourly: copies left "copying" get checked again. */
+	/** Hourly: follows copies, releases dead claims, and finds videos deleted on Stream. */
 	async "stream-sync"(env, db) {
-		return recheckStreamCopies(env, db);
+		return syncStreamCopies(env, db);
 	},
 	async "caption-sync"(env, db, msg) {
 		if (!env.YOURGPT_API_KEY) return "YOURGPT_API_KEY isn't set, so captions aren't synced.";

@@ -233,6 +233,13 @@ export const lessons = sqliteTable(
 		streamError: text("stream_error"),
 		/** The R2 key that was copied. A replaced video plays from R2 until it's copied again. */
 		streamKey: text("stream_key"),
+		/** The Stream account the copy is in. A copy in another account doesn't count. */
+		streamAccount: text("stream_account"),
+		/** The copy job that holds this lesson (its run ID), so two jobs never copy it twice. */
+		streamClaim: text("stream_claim"),
+		streamClaimedAt: ts("stream_claimed_at"),
+		/** When a ready copy was last seen on Stream (the hourly job checks a few at a time). */
+		streamCheckedAt: ts("stream_checked_at"),
 		posterKey: text("poster_key"),
 		storyboardKey: text("storyboard_key"),
 		/** The uploaded folder's name, such as what-shipped-2026-07. */

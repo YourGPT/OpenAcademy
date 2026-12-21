@@ -176,6 +176,17 @@ function sqlValue(v: unknown): string {
 	return `'${String(v).replace(/'/g, "''")}'`;
 }
 
+/** The video.stream setting without its private key, for downloads. */
+export function withoutStreamKey(value: unknown): string {
+	let parsed: Record<string, unknown> = {};
+	try {
+		parsed = (typeof value === "string" ? JSON.parse(value) : value) as Record<string, unknown>;
+	} catch {
+		parsed = {};
+	}
+	return JSON.stringify({ ...parsed, keyId: null, jwk: null, ok: false });
+}
+
 /** The whole database as SQL. For large academies, `wrangler d1 export` is faster. */
 admin.get("/system/export/database", requirePermission("system.manage"), async (c) => {
 	const d1 = c.env.DB;
@@ -207,9 +218,15 @@ admin.get("/system/export/database", requirePermission("system.manage"), async (
 						const [columns, ...data] = rows as unknown[][];
 						if (!data.length) break;
 						const cols = (columns as string[]).map((n) => `"${n}"`).join(", ");
+						const keyCol = (columns as string[]).indexOf("key");
+						const valueCol = (columns as string[]).indexOf("value");
 						for (const row of data) {
-							if (obj.name === "settings" && row[0] === "auth.fallbackSecret")
+							if (obj.name === "settings" && row[keyCol] === "auth.fallbackSecret")
 								continue;
+							// Stream's private signing key stays out of downloads. A restored
+							// academy makes a new key with Check Stream.
+							if (obj.name === "settings" && row[keyCol] === "video.stream")
+								row[valueCol] = withoutStreamKey(row[valueCol]);
 							await write(
 								`INSERT INTO "${obj.name}" (${cols}) VALUES (${row.map(sqlValue).join(", ")});\n`,
 							);

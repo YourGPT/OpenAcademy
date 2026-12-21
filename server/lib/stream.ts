@@ -37,7 +37,15 @@ async function call<T>(env: AppEnv, path: string, init: RequestInit = {}): Promi
 			...(init.body ? { "content-type": "application/json" } : {}),
 		},
 	});
-	const body = (await res.json().catch(() => null)) as Envelope<T> | null;
+	const text = await res.text().catch(() => "");
+	// A successful DELETE can answer with an empty body.
+	if (res.ok && !text.trim()) return null as T;
+	let body: Envelope<T> | null = null;
+	try {
+		body = JSON.parse(text) as Envelope<T>;
+	} catch {
+		body = null;
+	}
 	if (!res.ok || !body?.success) {
 		const message = body?.errors?.[0]?.message ?? `Stream answered ${res.status}.`;
 		throw new StreamError(message, res.status);
@@ -74,8 +82,11 @@ export async function createSigningKey(
 	return { id: key.id, jwk: key.jwk };
 }
 
-/** Asks Stream to fetch the video at `url` (a signed link to the R2 copy). Returns its UID. */
-export async function copyFromUrl(
+/**
+ * Asks Stream to fetch the video at `url` (a signed link to the R2 copy). Returns its UID, which
+ * the caller saves at once: a retry then follows this copy instead of making another.
+ */
+export async function startCopy(
 	env: AppEnv,
 	accountId: string,
 	url: string,
@@ -85,12 +96,19 @@ export async function copyFromUrl(
 		method: "POST",
 		body: JSON.stringify({ url, meta: { name }, requireSignedURLs: true }),
 	});
-	// Make sure it only plays with a signed token, whatever the copy call kept.
-	await call(env, `/accounts/${accountId}/stream/${video.uid}`, {
+	return video.uid;
+}
+
+/** Makes sure a video only plays with a signed token, whatever the copy call kept. Repeatable. */
+export async function requireSignedUrls(
+	env: AppEnv,
+	accountId: string,
+	uid: string,
+): Promise<void> {
+	await call(env, `/accounts/${accountId}/stream/${uid}`, {
 		method: "POST",
 		body: JSON.stringify({ requireSignedURLs: true }),
 	});
-	return video.uid;
 }
 
 export interface StreamVideoState {

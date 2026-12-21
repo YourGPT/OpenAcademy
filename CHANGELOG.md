@@ -9,6 +9,10 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - A lesson plays from Stream (adaptive HLS with a signed token, under the same access rules as R2) when Stream is chosen and its copy is ready and matches the lesson's current video. Otherwise it plays from R2, and the player falls back to R2 at the same moment if HLS fails. Per-language audio, captions, chapters and progress are unchanged. Safari plays HLS natively; other browsers load hls.js only when needed.
 - Deleting a lesson deletes its Stream copy, and replacing its folder deletes the old copy.
 - Lessons get `stream_status`, `stream_error` and `stream_key` (migration `0007`).
+- Copies never repeat: one job claims each lesson (`stream_claim`), Stream's UID is saved the moment Stream accepts the copy, and a retry of the same job carries on with that copy. Checks carry the copy's UID, so an old check can't touch a newer copy. Each copy records its Stream account, and copies in another account don't count (migration `0008`).
+- The hourly job follows copies in progress, releases claims left by a job that died, and looks up a few ready copies on Stream: a copy deleted there goes back to R2 until it's sent again. A check that finds the copy gone does the same.
+- The player: hls.js fetches no video until Play (Stream bills what it delivers); a refreshed page keeps the links the player started with, so playback doesn't restart; and if HLS fails, the MP4 picks up where it was (or at the saved place, if playback hadn't started).
+- The SQL database download keeps the Stream settings without the private signing key. Successful empty answers from Stream (such as some DELETEs) count as success.
 - README: how to turn Stream on, and what R2 and Stream cost.
 
 ## 1.2.1 (unreleased): fixes from the UI test pass
