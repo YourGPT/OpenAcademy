@@ -21,6 +21,7 @@ import {
 import { isLocale, LOCALES, type Locale } from "../../locales";
 import { normalizeDesign } from "../certificates/design";
 import type { Db } from "../db";
+import { inChunks } from "../lib/chunks";
 import { randomToken } from "../lib/crypto";
 import { setSetting } from "../lib/settings";
 import { audit } from "../services/accounts";
@@ -57,38 +58,38 @@ const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : null);
 
 /** Pass rates, scores and shares for one exam (or all when `examIds` is null). */
 async function examStats(db: Db, examIds: string[] | null, courseIds: string[] | null) {
-	const attemptWhere = examIds
-		? and(
-				isNotNull(examAttempts.submittedAt),
-				inArray(examAttempts.examId, examIds.length ? examIds : [""]),
+	const attemptQuery = (ids: string[] | null) =>
+		db
+			.select({
+				userId: examAttempts.userId,
+				examId: examAttempts.examId,
+				passed: examAttempts.passed,
+				score: examAttempts.score,
+				total: examAttempts.total,
+				startedAt: examAttempts.startedAt,
+			})
+			.from(examAttempts)
+			.where(
+				ids
+					? and(isNotNull(examAttempts.submittedAt), inArray(examAttempts.examId, ids))
+					: isNotNull(examAttempts.submittedAt),
 			)
-		: isNotNull(examAttempts.submittedAt);
-	const attempts = await db
-		.select({
-			userId: examAttempts.userId,
-			examId: examAttempts.examId,
-			passed: examAttempts.passed,
-			score: examAttempts.score,
-			total: examAttempts.total,
-			startedAt: examAttempts.startedAt,
-		})
-		.from(examAttempts)
-		.where(attemptWhere)
-		.orderBy(asc(examAttempts.startedAt))
-		.all();
-	const certWhere = courseIds
-		? inArray(certificates.courseId, courseIds.length ? courseIds : [""])
-		: undefined;
-	const certs = await db
-		.select({
-			sharedVia: certificates.sharedVia,
-			views: certificates.verifyViews,
-			score: certificates.score,
-			total: certificates.total,
-		})
-		.from(certificates)
-		.where(certWhere)
-		.all();
+			.all();
+	const attempts = (
+		examIds ? await inChunks(examIds, attemptQuery) : await attemptQuery(null)
+	).sort((a, b) => Number(a.startedAt) - Number(b.startedAt));
+	const certQuery = (ids: string[] | null) =>
+		db
+			.select({
+				sharedVia: certificates.sharedVia,
+				views: certificates.verifyViews,
+				score: certificates.score,
+				total: certificates.total,
+			})
+			.from(certificates)
+			.where(ids ? inArray(certificates.courseId, ids) : undefined)
+			.all();
+	const certs = courseIds ? await inChunks(courseIds, certQuery) : await certQuery(null);
 	const people = new Map<string, { first: boolean | null; any: boolean }>();
 	for (const a of attempts) {
 		const key = `${a.userId}:${a.examId}`;
@@ -214,32 +215,28 @@ export async function courseExamDetail(db: Db, courseId: string) {
 			}
 		}
 	}
-	const lessonIds = detail.lessons.map((l) => l.id);
-	const chapterRows = lessonIds.length
-		? await db
-				.select({
-					id: chapters.id,
-					lessonId: chapters.lessonId,
-					position: chapters.position,
-					startSec: chapters.startSec,
-				})
-				.from(chapters)
-				.where(inArray(chapters.lessonId, lessonIds))
-				.orderBy(asc(chapters.position))
-				.all()
-		: [];
-	const chapterTitles = chapterRows.length
-		? await db
-				.select()
-				.from(chapterTranslations)
-				.where(
-					inArray(
-						chapterTranslations.chapterId,
-						chapterRows.map((ch) => ch.id),
-					),
-				)
-				.all()
-		: [];
+	// Joined on the course: a long list of lesson or chapter IDs would pass D1's limit.
+	const chapterRows = await db
+		.select({
+			id: chapters.id,
+			lessonId: chapters.lessonId,
+			position: chapters.position,
+			startSec: chapters.startSec,
+		})
+		.from(chapters)
+		.innerJoin(lessons, eq(lessons.id, chapters.lessonId))
+		.where(eq(lessons.courseId, course.id))
+		.orderBy(asc(chapters.position))
+		.all();
+	const chapterTitles = (
+		await db
+			.select({ t: chapterTranslations })
+			.from(chapterTranslations)
+			.innerJoin(chapters, eq(chapters.id, chapterTranslations.chapterId))
+			.innerJoin(lessons, eq(lessons.id, chapters.lessonId))
+			.where(eq(lessons.courseId, course.id))
+			.all()
+	).map((r) => r.t);
 	const stats = exam ? await examStats(db, [exam.id], [course.id]) : null;
 	const watchers = await db
 		.select({ n: count() })
@@ -623,22 +620,16 @@ certificationAdmin.post(
 			return apiError(c, 422, "bad_header", { expected: CSV_HEADER });
 		const exam = await ensureExam(db, course.id);
 		const detail = (await getCourse(db, { id: course.id }, "en"))!;
-		const chapterRows = detail.lessons.length
-			? await db
-					.select({
-						id: chapters.id,
-						lessonId: chapters.lessonId,
-						position: chapters.position,
-					})
-					.from(chapters)
-					.where(
-						inArray(
-							chapters.lessonId,
-							detail.lessons.map((l) => l.id),
-						),
-					)
-					.all()
-			: [];
+		const chapterRows = await db
+			.select({
+				id: chapters.id,
+				lessonId: chapters.lessonId,
+				position: chapters.position,
+			})
+			.from(chapters)
+			.innerJoin(lessons, eq(lessons.id, chapters.lessonId))
+			.where(eq(lessons.courseId, course.id))
+			.all();
 		const existing = new Set(
 			(
 				await db
@@ -750,12 +741,8 @@ certificationAdmin.get(
 			? await db
 					.select({ id: chapters.id, position: chapters.position })
 					.from(chapters)
-					.where(
-						inArray(
-							chapters.id,
-							bank.map((q) => q.chapterId).filter((x): x is string => !!x),
-						),
-					)
+					.innerJoin(lessons, eq(lessons.id, chapters.lessonId))
+					.where(eq(lessons.courseId, course.id))
 					.all()
 			: [];
 		const chapterN = new Map(chapterRows.map((ch) => [ch.id, ch.position + 1]));

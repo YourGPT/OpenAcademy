@@ -1,5 +1,5 @@
 /** Everything an admin translates by hand: course, video and chapter titles, per language. */
-import { asc, inArray } from "drizzle-orm";
+import { asc } from "drizzle-orm";
 import {
 	chapters,
 	chapterTranslations,
@@ -14,49 +14,30 @@ import type { Db } from "../db";
 export async function translationTable(db: Db) {
 	const courseRows = await db.select().from(courses).orderBy(asc(courses.position)).all();
 	const lessonRows = await db.select().from(lessons).orderBy(asc(lessons.position)).all();
-	const lessonIds = lessonRows.map((l) => l.id);
-	const [ct, lt, chapterRows, media] = await Promise.all([
+	// Every lesson and chapter is in the table, so these read whole tables: an ID list would pass
+	// D1's 100-value limit once the academy has 100 chapters.
+	const [ct, lt, chapterRows, media, cht] = await Promise.all([
 		db.select().from(courseTranslations).all(),
-		lessonIds.length
-			? db
-					.select({
-						lessonId: lessonTranslations.lessonId,
-						locale: lessonTranslations.locale,
-						title: lessonTranslations.title,
-						description: lessonTranslations.description,
-					})
-					.from(lessonTranslations)
-					.where(inArray(lessonTranslations.lessonId, lessonIds))
-					.all()
-			: Promise.resolve([]),
-		lessonIds.length
-			? db
-					.select()
-					.from(chapters)
-					.where(inArray(chapters.lessonId, lessonIds))
-					.orderBy(asc(chapters.position))
-					.all()
-			: Promise.resolve([]),
-		lessonIds.length
-			? db
-					.select({
-						lessonId: lessonMedia.lessonId,
-						kind: lessonMedia.kind,
-						locale: lessonMedia.locale,
-					})
-					.from(lessonMedia)
-					.where(inArray(lessonMedia.lessonId, lessonIds))
-					.all()
-			: Promise.resolve([]),
+		db
+			.select({
+				lessonId: lessonTranslations.lessonId,
+				locale: lessonTranslations.locale,
+				title: lessonTranslations.title,
+				description: lessonTranslations.description,
+			})
+			.from(lessonTranslations)
+			.all(),
+		db.select().from(chapters).orderBy(asc(chapters.position)).all(),
+		db
+			.select({
+				lessonId: lessonMedia.lessonId,
+				kind: lessonMedia.kind,
+				locale: lessonMedia.locale,
+			})
+			.from(lessonMedia)
+			.all(),
+		db.select().from(chapterTranslations).all(),
 	]);
-	const chapterIds = chapterRows.map((c) => c.id);
-	const cht = chapterIds.length
-		? await db
-				.select()
-				.from(chapterTranslations)
-				.where(inArray(chapterTranslations.chapterId, chapterIds))
-				.all()
-		: [];
 	const byLocale = <T extends { locale: string }>(rows: T[]) =>
 		Object.fromEntries(rows.map((r) => [r.locale, r]));
 	return courseRows.map((c) => ({

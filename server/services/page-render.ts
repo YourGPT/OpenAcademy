@@ -102,8 +102,12 @@ export async function pageExtras(
 		courses?: CourseCard[];
 		/** The builder's preview: every course and path, any section may be added. */
 		preview?: boolean;
+		/** Who's looking: a video plays here only where the lesson page would play it. */
+		viewer?: { signedIn: boolean; staff: boolean };
 	},
 ): Promise<PageExtras> {
+	const viewer = opts.viewer ?? { signedIn: false, staff: false };
+	const team = viewer.staff || Boolean(opts.preview);
 	const types = new Set(opts.sections.map((s) => s.type));
 	const needCourses = opts.preview || opts.sections.some((s) => NEEDS_COURSES.has(s.type));
 	const [cards, paths, tutor, scripts] = await Promise.all([
@@ -118,17 +122,22 @@ export async function pageExtras(
 		getSetting(db, "tutor"),
 		getSetting(db, "components.scripts"),
 	]);
+	// "Who can watch" in Settings › General: lesson pages ask for sign-in unless it's public.
+	const mustSignIn =
+		!team && !viewer.signedIn && (await getSetting(db, "access.mode")) !== "public";
 	const videos: PageExtras["videos"] = {};
 	for (const s of opts.sections) {
 		const id = s.type === "video" ? String(s.values.lessonId ?? "") : "";
 		if (!id || videos[id]) continue;
 		const lesson = await getLesson(db, id, opts.locale);
 		if (lesson?.lesson.status !== "published") continue;
-		const course = cards.find((c) => c.id === lesson.lesson.courseId);
-		const courseSlug =
-			course?.slug ??
-			(await getCourse(db, { id: lesson.lesson.courseId }, opts.locale))?.course.slug ??
-			"";
+		const card = cards.find((c) => c.id === lesson.lesson.courseId);
+		const course = card
+			? { slug: card.slug, visibility: "public" as const }
+			: (await getCourse(db, { id: lesson.lesson.courseId }, opts.locale))?.course;
+		// A hidden course's videos stay hidden here too, as on its lesson pages.
+		if (!course || (course.visibility === "hidden" && !team)) continue;
+		const courseSlug = course.slug;
 		const capLang = lesson.captions[opts.locale]
 			? opts.locale
 			: lesson.captions[lesson.lesson.originalLocale]
@@ -138,13 +147,19 @@ export async function pageExtras(
 			title: lesson.title,
 			courseSlug,
 			lessonSlug: lesson.lesson.slug,
-			videoUrl: lesson.lesson.videoKey
-				? await signMediaUrl(env, db, lesson.lesson.videoKey)
-				: null,
+			// When the academy asks for sign-in, signed-out visitors get the poster and a link to
+			// the lesson page (which asks them to sign in), not the video itself.
+			videoUrl:
+				lesson.lesson.videoKey && !mustSignIn
+					? await signMediaUrl(env, db, lesson.lesson.videoKey)
+					: null,
 			posterUrl: lesson.lesson.posterKey
 				? await signMediaUrl(env, db, lesson.lesson.posterKey)
 				: null,
-			captionsUrl: capLang ? await signMediaUrl(env, db, lesson.captions[capLang]) : null,
+			captionsUrl:
+				capLang && !mustSignIn
+					? await signMediaUrl(env, db, lesson.captions[capLang])
+					: null,
 			captionsLang: capLang,
 		};
 	}

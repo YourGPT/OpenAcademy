@@ -240,6 +240,8 @@ export const lessons = sqliteTable(
 	(t) => [
 		uniqueIndex("lessons_course_slug_unique").on(t.courseId, t.slug),
 		index("lessons_course_idx").on(t.courseId, t.position),
+		/** A folder upload becomes one lesson; deleting it removes the folder's files. */
+		uniqueIndex("lessons_upload_unique").on(t.uploadId),
 	],
 );
 

@@ -69,6 +69,10 @@ export async function loadPageView(
 		theme,
 		courses: opts.courses,
 		preview,
+		viewer: {
+			signedIn: Boolean(session),
+			staff: can(session?.user.role ?? null, "admin.access"),
+		},
 	});
 	return { pageId, title, description, sections, extras: { ...extras, components }, preview };
 }

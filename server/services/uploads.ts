@@ -229,6 +229,17 @@ export async function publishUpload(
 	}
 
 	let lessonId = input.replaceLessonId ?? null;
+	// A folder becomes one lesson. Publishing it again (a retry, a second click) updates that
+	// lesson instead of making a copy that shares its files.
+	const already = await db
+		.select({ id: lessons.id })
+		.from(lessons)
+		.where(eq(lessons.uploadId, uploadId))
+		.get();
+	if (already) {
+		if (lessonId && lessonId !== already.id) return { ok: false, error: "upload_in_use" };
+		lessonId = already.id;
+	}
 	let previousUploadId: string | null = null;
 	if (lessonId) {
 		const existing = await db.select().from(lessons).where(eq(lessons.id, lessonId)).get();
@@ -263,21 +274,36 @@ export async function publishUpload(
 		const position =
 			input.position === "first" ? (bounds?.lo ?? 1) - 1 : (bounds?.hi ?? -1) + 1;
 		lessonId = crypto.randomUUID();
-		await db.insert(lessons).values({
-			id: lessonId,
-			courseId: course.id,
-			slug: await uniqueLessonSlug(db, course.id, slugify(upload.folder || title)),
-			position,
-			status: input.status,
-			originalLocale: original,
-			durationSec: upload.durationSec,
-			videoKey: fileKey(uploadId, m.video),
-			posterKey: m.poster ? fileKey(uploadId, m.poster) : null,
-			storyboardKey: m.storyboard ? fileKey(uploadId, m.storyboard) : null,
-			folder: upload.folder,
-			uploadId,
-			publishedAt: input.status === "published" ? now : null,
-		});
+		const inserted = await db
+			.insert(lessons)
+			.values({
+				id: lessonId,
+				courseId: course.id,
+				slug: await uniqueLessonSlug(db, course.id, slugify(upload.folder || title)),
+				position,
+				status: input.status,
+				originalLocale: original,
+				durationSec: upload.durationSec,
+				videoKey: fileKey(uploadId, m.video),
+				posterKey: m.poster ? fileKey(uploadId, m.poster) : null,
+				storyboardKey: m.storyboard ? fileKey(uploadId, m.storyboard) : null,
+				folder: upload.folder,
+				uploadId,
+				publishedAt: input.status === "published" ? now : null,
+			})
+			// Two publishes at once: the unique index on upload_id lets only one make the lesson.
+			.onConflictDoNothing({ target: lessons.uploadId })
+			.returning({ id: lessons.id });
+		if (!inserted.length) {
+			const winner = await db
+				.select({ id: lessons.id })
+				.from(lessons)
+				.where(eq(lessons.uploadId, uploadId))
+				.get();
+			return winner
+				? { ok: true, lessonId: winner.id }
+				: { ok: false, error: "publish_failed" };
+		}
 	}
 
 	// Titles: the original language from the form; other languages keep any earlier titles.

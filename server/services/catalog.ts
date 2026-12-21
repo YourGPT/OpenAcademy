@@ -16,6 +16,7 @@ import {
 	progress,
 } from "../../db/schema";
 import type { Db } from "../db";
+import { inChunks } from "../lib/chunks";
 
 export type LessonStatus = "draft" | "review" | "published";
 export type Visibility = "public" | "link" | "hidden";
@@ -64,15 +65,17 @@ export interface CourseSummary {
 
 async function mediaByLesson(db: Db, lessonIds: string[]) {
 	if (!lessonIds.length) return new Map<string, LessonLanguages>();
-	const rows = await db
-		.select({
-			lessonId: lessonMedia.lessonId,
-			kind: lessonMedia.kind,
-			locale: lessonMedia.locale,
-		})
-		.from(lessonMedia)
-		.where(inArray(lessonMedia.lessonId, lessonIds))
-		.all();
+	const rows = await inChunks(lessonIds, (chunk) =>
+		db
+			.select({
+				lessonId: lessonMedia.lessonId,
+				kind: lessonMedia.kind,
+				locale: lessonMedia.locale,
+			})
+			.from(lessonMedia)
+			.where(inArray(lessonMedia.lessonId, chunk))
+			.all(),
+	);
 	const map = new Map<string, LessonLanguages>();
 	for (const id of lessonIds) map.set(id, { audio: [], captions: [] });
 	for (const r of rows) {
@@ -95,10 +98,10 @@ export async function listCourses(
 		.from(courses)
 		.orderBy(asc(courses.position), asc(courses.createdAt))
 		.all();
-	const ids = courseRows.map((c) => c.id);
-	if (!ids.length) return [];
+	if (!courseRows.length) return [];
+	// Every course is listed, so these read whole tables (no ID list to outgrow D1's limit).
 	const [tr, lessonRows, paths] = await Promise.all([
-		db.select().from(courseTranslations).where(inArray(courseTranslations.courseId, ids)).all(),
+		db.select().from(courseTranslations).all(),
 		db
 			.select({
 				id: lessons.id,
@@ -110,7 +113,6 @@ export async function listCourses(
 				originalLocale: lessons.originalLocale,
 			})
 			.from(lessons)
-			.where(inArray(lessons.courseId, ids))
 			.orderBy(asc(lessons.position))
 			.all(),
 		db.select({ id: learningPaths.id, slug: learningPaths.slug }).from(learningPaths).all(),
@@ -199,22 +201,22 @@ export async function getCourse(db: Db, idOrSlug: { id?: string; slug?: string }
 			.all(),
 	]);
 	const ids = lessonRows.map((l) => l.id);
+	// Joined on the course, so a course with many lessons doesn't make a long ID list.
 	const [ltr, media, chapterRows] = await Promise.all([
-		ids.length
-			? db
-					.select()
-					.from(lessonTranslations)
-					.where(inArray(lessonTranslations.lessonId, ids))
-					.all()
-			: Promise.resolve([]),
+		db
+			.select({ t: lessonTranslations })
+			.from(lessonTranslations)
+			.innerJoin(lessons, eq(lessons.id, lessonTranslations.lessonId))
+			.where(eq(lessons.courseId, course.id))
+			.all()
+			.then((rows) => rows.map((r) => r.t)),
 		mediaByLesson(db, ids),
-		ids.length
-			? db
-					.select({ id: chapters.id, lessonId: chapters.lessonId })
-					.from(chapters)
-					.where(inArray(chapters.lessonId, ids))
-					.all()
-			: Promise.resolve([]),
+		db
+			.select({ id: chapters.id, lessonId: chapters.lessonId })
+			.from(chapters)
+			.innerJoin(lessons, eq(lessons.id, chapters.lessonId))
+			.where(eq(lessons.courseId, course.id))
+			.all(),
 	]);
 	const t = pick(tr, locale, course.originalLocale);
 	const ordered = course.newestFirst ? [...lessonRows].reverse() : lessonRows;
@@ -303,16 +305,14 @@ export async function getLesson(db: Db, lessonId: string, locale: string) {
 			.all(),
 	]);
 	const chapterTitles = chapterRows.length
-		? await db
-				.select()
-				.from(chapterTranslations)
-				.where(
-					inArray(
-						chapterTranslations.chapterId,
-						chapterRows.map((c) => c.id),
-					),
-				)
-				.all()
+		? (
+				await db
+					.select({ t: chapterTranslations })
+					.from(chapterTranslations)
+					.innerJoin(chapters, eq(chapters.id, chapterTranslations.chapterId))
+					.where(eq(chapters.lessonId, lessonId))
+					.all()
+			).map((r) => r.t)
 		: [];
 	const t = pick(tr, locale, lesson.originalLocale);
 	return {
@@ -354,27 +354,21 @@ export type LessonDetail = NonNullable<Awaited<ReturnType<typeof getLesson>>>;
 
 export async function lessonProgress(db: Db, userId: string, lessonIds: string[]) {
 	if (!lessonIds.length) return new Map<string, typeof progress.$inferSelect>();
-	const rows = await db
-		.select()
-		.from(progress)
-		.where(and(eq(progress.userId, userId), inArray(progress.lessonId, lessonIds)))
-		.all();
+	const rows = await inChunks(lessonIds, (chunk) =>
+		db
+			.select()
+			.from(progress)
+			.where(and(eq(progress.userId, userId), inArray(progress.lessonId, chunk)))
+			.all(),
+	);
 	return new Map(rows.map((r) => [r.lessonId, r]));
 }
 
 export async function listPaths(db: Db, locale: string) {
 	const rows = await db.select().from(learningPaths).orderBy(asc(learningPaths.position)).all();
 	if (!rows.length) return [];
-	const tr = await db
-		.select()
-		.from(learningPathTranslations)
-		.where(
-			inArray(
-				learningPathTranslations.pathId,
-				rows.map((r) => r.id),
-			),
-		)
-		.all();
+	// Every path is listed: read the whole table.
+	const tr = await db.select().from(learningPathTranslations).all();
 	return rows.map((p) => {
 		const t = pick(
 			tr.filter((x) => x.pathId === p.id),

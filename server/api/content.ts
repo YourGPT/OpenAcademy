@@ -17,6 +17,7 @@ import {
 	uploads,
 } from "../../db/schema";
 import { isLocale, LOCALES } from "../../locales";
+import { inChunks } from "../lib/chunks";
 import { canReachCourse, courseScope } from "../lib/course-access";
 import { contentTypeFor, type FolderFile } from "../lib/folder";
 import { completeMultipartUpload } from "../lib/r2";
@@ -271,7 +272,16 @@ content.delete("/lessons/:id", requirePermission("courses.edit"), async (c) => {
 	const lesson = await db.select().from(lessons).where(eq(lessons.id, id)).get();
 	if (!lesson) return apiError(c, 404, "not_found");
 	await db.delete(lessons).where(eq(lessons.id, id));
-	if (lesson.uploadId) c.executionCtx.waitUntil(deleteUploadFiles(c.env, lesson.uploadId));
+	// Only when no other lesson still plays these files (older data could share an upload).
+	const sharing = lesson.uploadId
+		? await db
+				.select({ id: lessons.id })
+				.from(lessons)
+				.where(eq(lessons.uploadId, lesson.uploadId))
+				.get()
+		: null;
+	if (lesson.uploadId && !sharing)
+		c.executionCtx.waitUntil(deleteUploadFiles(c.env, lesson.uploadId));
 	await audit(db, c.get("session")!.user.id, "lesson.delete", id);
 	return c.json({ ok: true });
 });
@@ -361,6 +371,9 @@ content.post("/uploads/:id/publish", requirePermission("videos.publish"), async 
 		replaceLessonId: string | null;
 	}>(c);
 	if (!body) return apiError(c, 400, "invalid_body");
+	// The middleware checked the upload's course; the course it's published into must be theirs too.
+	if (!canReachCourse(c.get("session")!.user, String(body.courseId ?? "")))
+		return apiError(c, 403, "not_your_course");
 	const db = c.get("db");
 	const status = STATUSES.includes(body.status as never) ? body.status! : "review";
 	const result = await publishUpload(c.env, db, c.req.param("id"), {
@@ -408,7 +421,8 @@ content.delete("/uploads/:id", requirePermission("videos.publish"), async (c) =>
 // --- Languages and translations ---------------------------------------------------------------
 
 /** Which languages learners can choose, and the default (served at the root of the site). */
-content.put("/languages", requirePermission("languages.edit"), async (c) => {
+// Which languages the academy offers is academy-wide: editors limited to some courses can't change it.
+content.put("/languages", requirePermission("languages.edit"), allCourses, async (c) => {
 	const body = await readJson<{ enabled: string[]; defaultLocale: string }>(c);
 	const enabled = Array.isArray(body?.enabled)
 		? [...new Set(body!.enabled!.filter(isLocale))]
@@ -432,7 +446,7 @@ content.put("/languages", requirePermission("languages.edit"), async (c) => {
 	return c.json({ ok: true });
 });
 
-content.put("/languages/settings", requirePermission("languages.edit"), async (c) => {
+content.put("/languages/settings", requirePermission("languages.edit"), allCourses, async (c) => {
 	const body = await readJson<{ fallback: string; matchBrowser: boolean; keepProgress: boolean }>(
 		c,
 	);
@@ -473,11 +487,13 @@ content.put("/translations", requirePermission("languages.edit"), async (c) => {
 			.map((l) => l.id);
 		const chaptersInScope = inScope.length
 			? (
-					await db
-						.select({ id: chapters.id })
-						.from(chapters)
-						.where(inArray(chapters.lessonId, inScope))
-						.all()
+					await inChunks(inScope, (chunk) =>
+						db
+							.select({ id: chapters.id })
+							.from(chapters)
+							.where(inArray(chapters.lessonId, chunk))
+							.all(),
+					)
 				).map((ch) => ch.id)
 			: [];
 		body.courses = (body.courses ?? []).filter((x) => scope.includes(x.id));
@@ -540,11 +556,9 @@ content.put("/translations", requirePermission("languages.edit"), async (c) => {
 	}
 	const chapterIds = (body?.chapters ?? []).map((ch) => String(ch.id));
 	if (chapterIds.length) {
-		const known = await db
-			.select({ id: chapters.id })
-			.from(chapters)
-			.where(inArray(chapters.id, chapterIds))
-			.all();
+		const known = await inChunks(chapterIds, (chunk) =>
+			db.select({ id: chapters.id }).from(chapters).where(inArray(chapters.id, chunk)).all(),
+		);
 		for (const row of body?.chapters ?? []) {
 			if (!known.some((k) => k.id === row.id)) continue;
 			const title = clean(row.title, 120);

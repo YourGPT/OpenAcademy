@@ -17,6 +17,7 @@ import {
 } from "../../db/schema";
 import { isLocale } from "../../locales";
 import { isValidEmail, normalizeEmail } from "../env";
+import { inChunks } from "../lib/chunks";
 import { maskEmail, sendEmail } from "../lib/email";
 import { hit, ipKey } from "../lib/rate-limit";
 import { clearSessionCookie } from "../lib/session";
@@ -24,6 +25,7 @@ import { getSetting, setSetting } from "../lib/settings";
 import { parseWidgetId } from "../lib/tutor";
 import { guestUserId } from "../lib/visitor";
 import { formatClock } from "../lib/vtt";
+import { deleteAccount } from "../services/account-deletion";
 import { audit } from "../services/accounts";
 import { touchActive, track } from "../services/analytics";
 import { getCourse, listCourses } from "../services/catalog";
@@ -109,11 +111,11 @@ learning.post("/progress", async (c) => {
 		duration || Number.POSITIVE_INFINITY,
 		(prev?.watchedSec ?? 0) + watchedDelta,
 	);
+	// Watched means 90% of the video actually played. Reaching the end by seeking doesn't count:
+	// the player only adds time while it plays forward, so a seek adds nothing to watchedSec.
 	const complete =
 		prev?.completedAt ??
-		(duration > 0 && (watched >= duration * COMPLETE_AT || position >= duration - 3)
-			? new Date()
-			: null);
+		(duration > 0 && watched >= duration * COMPLETE_AT ? new Date() : null);
 	await db
 		.insert(progress)
 		.values({
@@ -450,26 +452,24 @@ learning.get("/me/export", requireUser, async (c) => {
 			.where(eq(sessions.userId, userId))
 			.all(),
 	]);
-	const lessonIds = watch.map((w) => w.lessonId);
-	const lessonRows = lessonIds.length
-		? await db
+	const lessonRows = await inChunks(
+		watch.map((w) => w.lessonId),
+		(chunk) =>
+			db
 				.select({ id: lessons.id, slug: lessons.slug, courseId: lessons.courseId })
 				.from(lessons)
-				.where(inArray(lessons.id, lessonIds))
-				.all()
-		: [];
-	const courseRows = lessonRows.length
-		? await db
+				.where(inArray(lessons.id, chunk))
+				.all(),
+	);
+	const courseRows = await inChunks(
+		lessonRows.map((l) => l.courseId),
+		(chunk) =>
+			db
 				.select({ id: courses.id, slug: courses.slug })
 				.from(courses)
-				.where(
-					inArray(
-						courses.id,
-						lessonRows.map((l) => l.courseId),
-					),
-				)
-				.all()
-		: [];
+				.where(inArray(courses.id, chunk))
+				.all(),
+	);
 	const data = {
 		exportedAt: new Date().toISOString(),
 		account: user,
@@ -519,7 +519,7 @@ learning.post("/me/delete", requireUser, async (c) => {
 			.all();
 		if (owners.length <= 1) return apiError(c, 409, "last_owner");
 	}
-	await db.delete(users).where(eq(users.id, user.id));
+	await deleteAccount(c.env, db, user);
 	await audit(db, null, "account.delete", null, { email: maskEmail(user.email) });
 	c.header("Set-Cookie", clearSessionCookie(c.req.raw), { append: true });
 	return c.json({ ok: true });

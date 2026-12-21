@@ -3,7 +3,7 @@
  * (15 of 24 by default). `passMark` right answers pass (12). Three tries, 24 hours apart. An exam
  * is offered in a language only when every question in the bank has that language.
  */
-import { and, asc, desc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import {
 	certificates,
 	chapters,
@@ -16,6 +16,7 @@ import {
 } from "../../db/schema";
 import { isLocale, LOCALES, type Locale } from "../../locales";
 import type { Db } from "../db";
+import { inChunks } from "../lib/chunks";
 import { randomBytes } from "../lib/crypto";
 
 export const OPTION_COUNT = 4;
@@ -56,16 +57,15 @@ export async function loadBank(db: Db, examId: string): Promise<BankQuestion[]> 
 		.orderBy(asc(examQuestions.position), asc(examQuestions.createdAt))
 		.all();
 	if (!rows.length) return [];
-	const tr = await db
-		.select()
-		.from(examQuestionTranslations)
-		.where(
-			inArray(
-				examQuestionTranslations.questionId,
-				rows.map((r) => r.id),
-			),
-		)
-		.all();
+	// Joined on the exam: a bank can hold more questions than D1 takes IDs in one query.
+	const tr = (
+		await db
+			.select({ t: examQuestionTranslations })
+			.from(examQuestionTranslations)
+			.innerJoin(examQuestions, eq(examQuestions.id, examQuestionTranslations.questionId))
+			.where(eq(examQuestions.examId, examId))
+			.all()
+	).map((r) => r.t);
 	return rows.map((r) => ({
 		id: r.id,
 		position: r.position,
@@ -128,13 +128,12 @@ export async function courseWatch(db: Db, courseId: string, userId: string | nul
 		const done = await db
 			.select({ id: progress.lessonId })
 			.from(progress)
+			.innerJoin(lessons, eq(lessons.id, progress.lessonId))
 			.where(
 				and(
 					eq(progress.userId, userId),
-					inArray(
-						progress.lessonId,
-						published.map((l) => l.id),
-					),
+					eq(lessons.courseId, courseId),
+					eq(lessons.status, "published"),
 					isNotNull(progress.completedAt),
 				),
 			)
@@ -366,21 +365,34 @@ export async function saveAnswer(
 	flagged: boolean | undefined,
 ): Promise<void> {
 	if (!attempt.questionIds.includes(questionId)) throw new Error("not-in-attempt");
-	const answers = { ...(attempt.answers ?? {}) };
-	if (shown === null) delete answers[questionId];
-	else {
+	let stored: number | null = null;
+	if (shown !== null) {
 		const order = attempt.optionOrder?.[questionId] ?? [0, 1, 2, 3];
-		const stored = order[shown];
-		if (stored === undefined) throw new Error("bad-option");
-		answers[questionId] = stored;
+		const option = order[shown];
+		if (option === undefined) throw new Error("bad-option");
+		stored = option;
 	}
-	let flags = attempt.flags ?? [];
-	if (flagged !== undefined) {
-		flags = flagged
-			? [...new Set([...flags, questionId])]
-			: flags.filter((f) => f !== questionId);
-	}
-	await db.update(examAttempts).set({ answers, flags }).where(eq(examAttempts.id, attempt.id));
+	// Changed in place in the database, one question at a time: two saves sent at once (answering
+	// quickly) each keep their own answer instead of the later one writing back an older copy.
+	const path = `$."${questionId}"`;
+	const answers = sql`coalesce(${examAttempts.answers}, '{}')`;
+	const flags = sql`coalesce(${examAttempts.flags}, '[]')`;
+	await db
+		.update(examAttempts)
+		.set({
+			answers:
+				stored === null
+					? sql`json_remove(${answers}, ${path})`
+					: sql`json_set(${answers}, ${path}, ${stored})`,
+			...(flagged === undefined
+				? {}
+				: {
+						flags: flagged
+							? sql`CASE WHEN EXISTS (SELECT 1 FROM json_each(${flags}) WHERE value = ${questionId}) THEN ${flags} ELSE json_insert(${flags}, '$[#]', ${questionId}) END`
+							: sql`(SELECT coalesce(json_group_array(value), '[]') FROM json_each(${flags}) WHERE value <> ${questionId})`,
+					}),
+		})
+		.where(and(eq(examAttempts.id, attempt.id), isNull(examAttempts.submittedAt)));
 }
 
 export interface Missed {
@@ -423,13 +435,14 @@ export async function missedQuestions(
 ): Promise<Missed[]> {
 	const byId = new Map(bank.map((q) => [q.id, q]));
 	const chapterIds = bank.map((q) => q.chapterId).filter((x): x is string => !!x);
-	const chapterRows = chapterIds.length
-		? await db
-				.select({ id: chapters.id, startSec: chapters.startSec })
-				.from(chapters)
-				.where(inArray(chapters.id, chapterIds))
-				.all()
-		: [];
+	// The whole bank's chapters: more IDs than D1 takes in one query, in slices.
+	const chapterRows = await inChunks(chapterIds, (chunk) =>
+		db
+			.select({ id: chapters.id, startSec: chapters.startSec })
+			.from(chapters)
+			.where(inArray(chapters.id, chunk))
+			.all(),
+	);
 	const starts = new Map(chapterRows.map((c) => [c.id, c.startSec]));
 	const out: Missed[] = [];
 	for (const id of attempt.questionIds) {

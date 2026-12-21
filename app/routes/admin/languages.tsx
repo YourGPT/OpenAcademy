@@ -1,5 +1,6 @@
 import { LOCALES, type Locale, localeDir, localeName } from "@locales/index";
 import { getAppContext } from "@server/context";
+import { courseScope } from "@server/lib/course-access";
 import { can } from "@server/lib/permissions";
 import { getSettings } from "@server/lib/settings";
 import { translationTable } from "@server/services/translations";
@@ -28,7 +29,10 @@ const ENGLISH: Record<string, string> = { en: "English", es: "Spanish", hi: "Hin
 export async function loader({ context }: Route.LoaderArgs) {
 	const { db, session, site } = getAppContext(context);
 	if (!can(session?.user.role, "languages.edit")) throw data(null, { status: 403 });
-	const [table, settings] = await Promise.all([
+	// Editors limited to some courses translate those; which languages the academy offers is
+	// for people who can edit every course.
+	const scope = courseScope(session?.user);
+	const [all, settings] = await Promise.all([
 		translationTable(db),
 		getSettings(db, ["languages.fallback", "languages.options"]),
 	]);
@@ -37,7 +41,8 @@ export async function loader({ context }: Route.LoaderArgs) {
 		? enabledRows.filter((l) => l.enabled).map((l) => l.code)
 		: [...LOCALES];
 	return {
-		table,
+		table: scope ? all.filter((c) => scope.includes(c.id)) : all,
+		academyWide: !scope,
 		enabled,
 		defaultLocale: site.defaultLocale,
 		fallback: settings["languages.fallback"],
@@ -115,6 +120,13 @@ export default function LanguagesPage({ loaderData: d }: Route.ComponentProps) {
 					title="Languages"
 					sub="Turn on the languages learners can choose. A video plays in a language when its folder has audio or captions for it. Nothing is translated automatically."
 				/>
+				{d.academyWide ? null : (
+					<p className="m-0 rounded-lg border bg-zinc-50 px-3.5 py-2.5 text-[13px] text-muted-foreground">
+						You can translate the titles of your courses. Which languages the academy
+						offers, and what learners see when one is missing, are set by the Owner,
+						Admins and Editors of all courses.
+					</p>
+				)}
 
 				<div className="grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] gap-4">
 					{LOCALES.map((code) => {
@@ -243,7 +255,7 @@ export default function LanguagesPage({ loaderData: d }: Route.ComponentProps) {
 											<button
 												type="button"
 												aria-pressed={isDefault}
-												disabled={isDefault}
+												disabled={isDefault || !d.academyWide}
 												onClick={() =>
 													saveLanguages(
 														[...new Set([...d.enabled, code])],
@@ -268,6 +280,7 @@ export default function LanguagesPage({ loaderData: d }: Route.ComponentProps) {
 											) : (
 												<Switch
 													checked={on}
+													disabled={!d.academyWide}
 													aria-label={`${ENGLISH[code]} for learners`}
 													onCheckedChange={(v) =>
 														saveLanguages(
@@ -337,6 +350,7 @@ export default function LanguagesPage({ loaderData: d }: Route.ComponentProps) {
 											type="button"
 											role="radio"
 											aria-checked={selected}
+											disabled={!d.academyWide}
 											onClick={() => saveSettings({ fallback: id })}
 											className={cn(
 												"flex items-start gap-3 rounded-[10px] border px-3.5 py-3 text-start",
@@ -470,6 +484,7 @@ export default function LanguagesPage({ loaderData: d }: Route.ComponentProps) {
 									</span>
 									<Switch
 										checked={d.options[key]}
+										disabled={!d.academyWide}
 										onCheckedChange={(v) => saveSettings({ [key]: v })}
 									/>
 								</label>

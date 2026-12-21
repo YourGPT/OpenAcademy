@@ -16,6 +16,7 @@ import {
 import { isLocale, type Locale, translate } from "../../locales";
 import type { Db } from "../db";
 import type { AppEnv } from "../env";
+import { inChunks } from "../lib/chunks";
 import { getSetting } from "../lib/settings";
 import { track } from "../services/analytics";
 import { getCourse } from "../services/catalog";
@@ -292,13 +293,13 @@ export async function attemptResult(
 		.all();
 	const lessonInfo = new Map(lessonRows.map((l, i) => [l.id, { slug: l.slug, n: i + 1 }]));
 	const chapterIds = missed.map((m) => m.chapterId).filter((x): x is string => !!x);
-	const chapterRows = chapterIds.length
-		? await db
-				.select({ id: chapters.id, position: chapters.position })
-				.from(chapters)
-				.where(inArray(chapters.id, chapterIds))
-				.all()
-		: [];
+	const chapterRows = await inChunks(chapterIds, (chunk) =>
+		db
+			.select({ id: chapters.id, position: chapters.position })
+			.from(chapters)
+			.where(inArray(chapters.id, chunk))
+			.all(),
+	);
 	const chapterN = new Map(chapterRows.map((ch) => [ch.id, ch.position + 1]));
 	const items: MissedItem[] = missed.map((m) => {
 		const lesson = m.lessonId ? lessonInfo.get(m.lessonId) : undefined;

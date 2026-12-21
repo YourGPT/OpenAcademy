@@ -2,12 +2,10 @@
  * The "Before your call" page: the primer course's videos with what this visitor has watched, the
  * booked meeting (for a personal link), what the call covers, and the form for the host.
  */
-import { and, eq, inArray } from "drizzle-orm";
-import { progress } from "../../db/schema";
 import { type Locale, translate } from "../../locales";
 import type { Db } from "../db";
 import { getSetting } from "../lib/settings";
-import { getCourse, listCourses, resolveLanguages } from "./catalog";
+import { getCourse, lessonProgress, listCourses, resolveLanguages } from "./catalog";
 import type { ShareLink } from "./share-links";
 
 export async function beforeCallData(
@@ -27,20 +25,12 @@ export async function beforeCallData(
 	);
 	const done = new Set<string>();
 	if (opts.viewerId && lessons.length) {
-		const rows = await db
-			.select({ id: progress.lessonId, completedAt: progress.completedAt })
-			.from(progress)
-			.where(
-				and(
-					eq(progress.userId, opts.viewerId),
-					inArray(
-						progress.lessonId,
-						lessons.map((l) => l.id),
-					),
-				),
-			)
-			.all();
-		for (const r of rows) if (r.completedAt) done.add(r.id);
+		const rows = await lessonProgress(
+			db,
+			opts.viewerId,
+			lessons.map((l) => l.id),
+		);
+		for (const r of rows.values()) if (r.completedAt) done.add(r.lessonId);
 	}
 	let summary: string | null = null;
 	let languages: string[] = [];

@@ -16,6 +16,13 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - The video player: Space and K play and pause, the arrows skip 5 seconds and M mutes, on the player and anywhere on the page when nothing else has focus. Focus stays on the player after the big play button, and pausing while the audio track buffers now pauses.
 - Course details: an empty title is marked on the field, and a refused save changes nothing. Save errors are in words, not codes.
 - No more hydration error on Course tutor; dates there and on Settings › System are formatted the same on the server and in the browser. Leftover "arrives in milestone" text removed from Settings › General.
+- Deleting an account also removes the learner's tutor questions, events, sign-in codes, pending team invites and rate-limit counters, and the certificate PDF and images in R2. The audit log keeps its entries, with the email masked.
+- Publishing a folder again (a retry or a double click) updates its lesson instead of making a second one that shares its files. A unique index on `lessons.upload_id` (migration `0006`) stops two at once, and deleting a lesson keeps files another lesson still uses.
+- Large academies: queries no longer list more IDs than D1's 100-value limit. Before, the catalog, Languages, course pages, exam banks, the data export and certification failed once there were about 100 lessons, chapters or questions. Lists now go in slices of 90 (`server/lib/chunks.ts`) or are joined on the course.
+- Exam answers and flags are saved in place in the database, so two answers saved at once both stay.
+- A video counts as watched only when 90% of it has played. Seeking to the end no longer counts, so it no longer unlocks the exam.
+- Editors limited to some courses can't publish a folder into another course, or change which languages the academy offers and its missing-language rule. The Languages page shows them only their courses' titles.
+- A page's video section follows the lesson page's rules: when "Who can watch" asks for sign-in, signed-out visitors get the poster and a link to the lesson; videos from hidden courses aren't shown.
 - Text typed into a form before the page finishes loading is kept. Browser tests wait for the page to hydrate (`data-hydrated` on `<html>`) through one helper, `e2e/helpers.ts`.
 
 ## 1.2.0 (unreleased): M5 Customization
