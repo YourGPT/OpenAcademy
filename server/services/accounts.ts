@@ -1,0 +1,122 @@
+import { eq } from "drizzle-orm";
+import { auditLog, users } from "../../db/schema";
+import { isLocale } from "../../locales";
+import type { Db } from "../db";
+import type { Role } from "../lib/permissions";
+import type { SessionUser } from "../lib/session";
+
+export function toSessionUser(row: typeof users.$inferSelect): SessionUser {
+	return {
+		id: row.id,
+		email: row.email,
+		name: row.name,
+		locale: row.locale,
+		newsOptIn: row.newsOptIn,
+		role: row.role,
+		courseAccess: row.role === "editor" ? (row.courseAccess ?? null) : null,
+	};
+}
+
+/**
+ * Signing in and signing up are the same step: a new email gets a new account. `firstSignIn` is
+ * true the first time the email is verified (a learner invited or booked earlier counts too).
+ */
+export async function findOrCreateUser(
+	db: Db,
+	email: string,
+	opts: {
+		newsOptIn: boolean;
+		locale: string;
+		source?: "website" | "link";
+		sourceLinkId?: string | null;
+	},
+): Promise<typeof users.$inferSelect & { firstSignIn: boolean }> {
+	const locale = isLocale(opts.locale) ? opts.locale : "en";
+	const now = new Date();
+	const existing = await db.select().from(users).where(eq(users.email, email)).get();
+	if (existing) {
+		const updated = await db
+			.update(users)
+			.set({
+				lastSignInAt: now,
+				lastActiveAt: now,
+				// Ticking the box opts in; leaving it unticked keeps their earlier choice.
+				newsOptIn: existing.newsOptIn || opts.newsOptIn,
+			})
+			.where(eq(users.id, existing.id))
+			.returning()
+			.get();
+		return { ...(updated ?? existing), firstSignIn: !existing.lastSignInAt };
+	}
+	const created = await db
+		.insert(users)
+		.values({
+			email,
+			locale,
+			newsOptIn: opts.newsOptIn,
+			lastSignInAt: now,
+			lastActiveAt: now,
+			source: opts.source ?? "website",
+			sourceLinkId: opts.sourceLinkId ?? null,
+		})
+		.onConflictDoUpdate({ target: users.email, set: { lastSignInAt: now } })
+		.returning()
+		.get();
+	return { ...created, firstSignIn: true };
+}
+
+/**
+ * A learner record for someone who hasn't signed in yet: an invitee of a booked call or of an
+ * admin's invite. Keeps an existing learner as they are.
+ */
+export async function ensureLearner(
+	db: Db,
+	email: string,
+	opts: {
+		name?: string | null;
+		locale?: string;
+		source: "call" | "invite";
+		sourceLinkId?: string | null;
+	},
+): Promise<typeof users.$inferSelect> {
+	const existing = await db.select().from(users).where(eq(users.email, email)).get();
+	if (existing) {
+		if (!existing.name && opts.name) {
+			await db.update(users).set({ name: opts.name }).where(eq(users.id, existing.id));
+			return { ...existing, name: opts.name };
+		}
+		return existing;
+	}
+	const locale = opts.locale && isLocale(opts.locale) ? opts.locale : "en";
+	return (
+		(await db
+			.insert(users)
+			.values({
+				email,
+				name: opts.name ?? null,
+				locale,
+				source: opts.source,
+				sourceLinkId: opts.sourceLinkId ?? null,
+			})
+			.onConflictDoNothing()
+			.returning()
+			.get()) ?? (await db.select().from(users).where(eq(users.email, email)).get())!
+	);
+}
+
+export async function setRole(db: Db, userId: string, role: Role | null, actorId?: string) {
+	await db.update(users).set({ role }).where(eq(users.id, userId));
+	await audit(db, actorId ?? userId, "team.role", userId, { role });
+}
+
+export async function audit(
+	db: Db,
+	actorId: string | null,
+	action: string,
+	target?: string | null,
+	data?: Record<string, unknown>,
+) {
+	await db
+		.insert(auditLog)
+		.values({ actorId, action, target: target ?? null, data: data ?? null });
+}

@@ -1,0 +1,88 @@
+/**
+ * YourGPT Academy: one Worker serves the API (Hono, /api/*) and the server-rendered pages
+ * (React Router). The Deploy to Cloudflare button creates the D1 database, R2 bucket, KV
+ * namespace and queues below in your account, and fills in their IDs.
+ *
+ * Configuration reference: https://developers.cloudflare.com/workers/wrangler/configuration/
+ */
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "yourgpt-academy",
+	"main": "./server/worker.ts",
+	"compatibility_date": "2026-12-01",
+	"compatibility_flags": ["nodejs_compat"],
+	"observability": {
+		"enabled": true
+	},
+	"upload_source_maps": true,
+
+	/**
+	 * Set at deploy. ADMIN_EMAIL, SITE_URL and EMAIL_FROM are required; R2_ACCOUNT_ID is needed
+	 * for uploads and can be added after deploy. For local development, .dev.vars overrides these.
+	 */
+	"vars": {
+		"ADMIN_EMAIL": "you@example.com",
+		"SITE_URL": "https://academy.example.com",
+		"EMAIL_FROM": "academy@example.com",
+		"R2_ACCOUNT_ID": "",
+		"TURNSTILE_SITE_KEY": ""
+	},
+
+	/** Learners, progress, settings, exams and certificates. Migrations run on every deploy. */
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "yourgpt-academy",
+			"migrations_dir": "db/migrations"
+		}
+	],
+
+	/** Videos, captions, audio, images and certificate files. */
+	"r2_buckets": [
+		{
+			"binding": "FILES",
+			"bucket_name": "yourgpt-academy-files"
+		}
+	],
+
+	/** Theme, menus and cached public pages. */
+	"kv_namespaces": [
+		{
+			"binding": "KV"
+		}
+	],
+
+	/** The hourly cron puts work on the queue; this same Worker processes it. */
+	"queues": {
+		"producers": [
+			{ "binding": "JOBS", "queue": "yourgpt-academy-jobs" },
+			{ "binding": "JOBS_DLQ", "queue": "yourgpt-academy-jobs-dlq" }
+		],
+		"consumers": [
+			{
+				"queue": "yourgpt-academy-jobs",
+				"max_batch_size": 10,
+				"max_batch_timeout": 5,
+				"max_retries": 3,
+				"dead_letter_queue": "yourgpt-academy-jobs-dlq"
+			}
+		]
+	},
+	"triggers": {
+		"crons": ["0 * * * *"]
+	},
+
+	/** Cloudflare Email Sending, for sign-in codes. SMTP_URL is used when this can't send. */
+	"send_email": [
+		{
+			"name": "EMAIL"
+		}
+	]
+
+	/**
+	 * Secrets (set in the dashboard or with `wrangler secret put`):
+	 * - SESSION_SECRET: made for you by `npm run deploy` (scripts/session-secret.mjs).
+	 * - R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY: an R2 API token, needed for uploads.
+	 * - Optional: SMTP_URL, YOURGPT_API_KEY, STREAM_API_TOKEN, TURNSTILE_SECRET.
+	 */
+}

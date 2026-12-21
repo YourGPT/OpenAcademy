@@ -1,0 +1,190 @@
+import { Hono } from "hono";
+import { isValidEmail, normalizeEmail } from "../env";
+import { issueCode } from "../lib/codes";
+import { codeEmail, maskEmail, sendEmail } from "../lib/email";
+import {
+	type AccessMode,
+	getSetting,
+	getSettings,
+	SETTING_DEFAULTS,
+	type SettingKey,
+	setSetting,
+} from "../lib/settings";
+import { audit } from "../services/accounts";
+import { apiError, type HonoEnv, readJson, requirePermission } from "./types";
+
+export const admin = new Hono<HonoEnv>();
+
+admin.use("*", requirePermission("admin.access"));
+
+// --- Settings › General -----------------------------------------------------------------------
+
+const ACCESS_MODES: AccessMode[] = ["public", "email", "invite"];
+
+admin.get("/settings/general", requirePermission("settings.edit"), async (c) => {
+	const values = await getSettings(c.get("db"), ["academy", "access.mode", "notifications"]);
+	return c.json({ ok: true, ...values });
+});
+
+admin.put("/settings/general", requirePermission("settings.edit"), async (c) => {
+	const body = await readJson<{
+		name: string;
+		contactEmail: string;
+		timeZone: string;
+		accessMode: AccessMode;
+		notifications: Record<string, boolean>;
+	}>(c);
+	if (!body) return apiError(c, 400, "invalid_body");
+	const db = c.get("db");
+	const userId = c.get("session")!.user.id;
+	const current = await getSetting(db, "academy");
+
+	const name = body.name !== undefined ? String(body.name).trim().slice(0, 80) : current.name;
+	if (!name) return apiError(c, 400, "name_required");
+	const contactEmail =
+		body.contactEmail !== undefined
+			? normalizeEmail(String(body.contactEmail))
+			: current.contactEmail;
+	if (contactEmail && !isValidEmail(contactEmail)) return apiError(c, 400, "invalid_email");
+	const timeZone = body.timeZone !== undefined ? String(body.timeZone) : current.timeZone;
+	try {
+		new Intl.DateTimeFormat("en", { timeZone });
+	} catch {
+		return apiError(c, 400, "invalid_time_zone");
+	}
+	await setSetting(db, "academy", { name, contactEmail, timeZone }, userId);
+
+	if (body.accessMode !== undefined) {
+		if (!ACCESS_MODES.includes(body.accessMode)) return apiError(c, 400, "invalid_access_mode");
+		await setSetting(db, "access.mode", body.accessMode, userId);
+	}
+	if (body.notifications && typeof body.notifications === "object") {
+		const prev = await getSetting(db, "notifications");
+		const next = { ...prev };
+		for (const key of Object.keys(prev) as (keyof typeof prev)[]) {
+			if (typeof body.notifications[key] === "boolean") next[key] = body.notifications[key];
+		}
+		await setSetting(db, "notifications", next, userId);
+	}
+	await audit(db, userId, "settings.general");
+	return c.json({ ok: true });
+});
+
+// --- Settings › System ------------------------------------------------------------------------
+
+/** Sends a test code to the signed-in Owner, to check that email reaches an inbox. */
+admin.post("/system/test-email", requirePermission("system.manage"), async (c) => {
+	const db = c.get("db");
+	const user = c.get("session")!.user;
+	const issued = await issueCode(c.env, db, {
+		email: user.email,
+		purpose: "test",
+		locale: user.locale,
+	});
+	if (!issued.ok) return apiError(c, 429, "cooldown", { retryAfter: issued.retryAfter });
+	const academy = (await getSetting(db, "academy")).name;
+	const message = codeEmail({ locale: user.locale, academy, code: issued.code, test: true });
+	const result = await sendEmail(
+		c.env,
+		db,
+		{ to: user.email, ...message },
+		`[academy] Test email for ${maskEmail(user.email)} went to the logs: no sender could send it.`,
+	);
+	return c.json({ ok: true, via: result.via, errors: result.errors });
+});
+
+const EXPORTED_SETTINGS = (Object.keys(SETTING_DEFAULTS) as SettingKey[]).filter(
+	(k) => k !== "auth.fallbackSecret" && k !== "email.status" && k !== "r2.status",
+);
+
+/** Settings as JSON, to import into another academy like a theme. No secrets. */
+admin.get("/system/export/settings", requirePermission("system.manage"), async (c) => {
+	const db = c.get("db");
+	const values = await getSettings(db, EXPORTED_SETTINGS);
+	const languages = await c.env.DB.prepare(
+		"SELECT code, enabled, is_default, position FROM languages ORDER BY position",
+	).all();
+	const body = JSON.stringify(
+		{ exportedAt: new Date().toISOString(), settings: values, languages: languages.results },
+		null,
+		2,
+	);
+	return c.body(body, 200, {
+		"content-type": "application/json; charset=utf-8",
+		"content-disposition": `attachment; filename="academy-settings-${new Date().toISOString().slice(0, 10)}.json"`,
+	});
+});
+
+/** Tables whose rows are short-lived and left out of the download. */
+const SKIP_ROWS = new Set(["sessions", "login_codes", "rate_limits"]);
+
+function sqlValue(v: unknown): string {
+	if (v === null || v === undefined) return "NULL";
+	if (typeof v === "number" || typeof v === "bigint") return String(v);
+	if (typeof v === "boolean") return v ? "1" : "0";
+	if (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) {
+		const bytes = v instanceof ArrayBuffer ? new Uint8Array(v) : new Uint8Array(v.buffer);
+		return `X'${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}'`;
+	}
+	return `'${String(v).replace(/'/g, "''")}'`;
+}
+
+/** The whole database as SQL. For large academies, `wrangler d1 export` is faster. */
+admin.get("/system/export/database", requirePermission("system.manage"), async (c) => {
+	const d1 = c.env.DB;
+	const db = c.get("db");
+	await audit(db, c.get("session")!.user.id, "system.export_database");
+	const { readable, writable } = new TransformStream<Uint8Array>();
+	const writer = writable.getWriter();
+	const enc = new TextEncoder();
+	const write = (s: string) => writer.write(enc.encode(s));
+
+	c.executionCtx.waitUntil(
+		(async () => {
+			try {
+				await write(
+					`-- YourGPT Academy database, ${new Date().toISOString()}\nPRAGMA foreign_keys=OFF;\n`,
+				);
+				const objects = await d1
+					.prepare(
+						"SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type = 'index', name",
+					)
+					.all<{ type: string; name: string; sql: string }>();
+				for (const obj of objects.results) {
+					await write(`${obj.sql};\n`);
+					if (obj.type !== "table" || SKIP_ROWS.has(obj.name)) continue;
+					for (let offset = 0; ; offset += 500) {
+						const rows = await d1
+							.prepare(`SELECT * FROM "${obj.name}" LIMIT 500 OFFSET ${offset}`)
+							.raw({ columnNames: true });
+						const [columns, ...data] = rows as unknown[][];
+						if (!data.length) break;
+						const cols = (columns as string[]).map((n) => `"${n}"`).join(", ");
+						for (const row of data) {
+							if (obj.name === "settings" && row[0] === "auth.fallbackSecret")
+								continue;
+							await write(
+								`INSERT INTO "${obj.name}" (${cols}) VALUES (${row.map(sqlValue).join(", ")});\n`,
+							);
+						}
+						if (data.length < 500) break;
+					}
+				}
+				await write("PRAGMA foreign_keys=ON;\n");
+			} catch (error) {
+				await write(
+					`-- Export stopped: ${error instanceof Error ? error.message : String(error)}\n`,
+				);
+			} finally {
+				await writer.close();
+			}
+		})(),
+	);
+
+	return new Response(readable, {
+		headers: {
+			"content-type": "application/sql; charset=utf-8",
+			"content-disposition": `attachment; filename="academy-${new Date().toISOString().slice(0, 10)}.sql"`,
+		},
+	});
+});

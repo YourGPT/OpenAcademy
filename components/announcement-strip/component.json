@@ -1,0 +1,15 @@
+{
+	"name": "Announcement strip",
+	"description": "One line of news in your template's primary color, with an optional link.",
+	"fields": [
+		{ "key": "text", "label": "Text", "type": "text", "perLanguage": true, "required": true },
+		{
+			"key": "link_text",
+			"label": "Link text",
+			"type": "text",
+			"perLanguage": true,
+			"required": false
+		},
+		{ "key": "link", "label": "Link", "type": "link", "perLanguage": false, "required": false }
+	]
+}

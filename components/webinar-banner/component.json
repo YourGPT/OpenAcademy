@@ -1,0 +1,22 @@
+{
+	"name": "Webinar banner",
+	"description": "A slim band for your next live session, with a button. Hides itself after a date.",
+	"fields": [
+		{ "key": "text", "label": "Text", "type": "text", "perLanguage": true, "required": true },
+		{
+			"key": "button",
+			"label": "Button text",
+			"type": "text",
+			"perLanguage": true,
+			"required": true
+		},
+		{ "key": "link", "label": "Link", "type": "link", "perLanguage": false, "required": true },
+		{
+			"key": "hide_after",
+			"label": "Hide after",
+			"type": "date",
+			"perLanguage": false,
+			"required": false
+		}
+	]
+}
