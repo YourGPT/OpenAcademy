@@ -1,0 +1,203 @@
+# YourGPT Academy
+
+An open-source video academy with an AI tutor beside every lesson. It runs entirely on your own Cloudflare account (Workers, D1, R2, KV, Queues) and deploys with one button.
+
+- Short video lessons with per-language audio, captions, chapters and transcripts
+- An AI tutor powered by your YourGPT chatbot, aware of the lesson, chapter and moment
+- Passwordless email-code sign-in, progress tracking and shareable, verifiable certificates
+- An admin for courses, languages, learners, certification, audiences, pages and themes
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/YourGPT/OpenAcademy)
+
+> **Status:** version 1.2. All five milestones are built: setup, email-code sign-in, the admin with roles, folder uploads straight to R2, the lesson player with per-language audio and captions, the course tutor, exams and certificates (M1–M3, v1.0); reports, learners, audiences sent to your tools every hour, share links and the "Before your call" page (M4); and templates, the Appearance editor, a page builder in every language, components and team invites (M5). The plan is in [GOALS.md](GOALS.md).
+
+## What you need
+
+- **A Cloudflare account on Workers Paid** ($5 a month). It's required: server-rendered pages and certificate images need more CPU time and a larger Worker than the Free plan allows, and Cloudflare Email Sending can only reach verified addresses on Free.
+- **A way to send email**, for sign-in codes. Either your domain on Cloudflare DNS with [Email Sending](https://developers.cloudflare.com/email-service/), or any SMTP provider. Until one works, codes are written to the Worker's logs, so you can still finish setup.
+- **A GitHub account**. The button copies this repo into it, and Cloudflare redeploys whenever that copy changes.
+
+## Deploy
+
+1. Click **Deploy to Cloudflare** above.
+2. Fill in the variables it asks for:
+
+    | Variable             | What to enter                                                                   |
+    | -------------------- | ------------------------------------------------------------------------------- |
+    | `ADMIN_EMAIL`        | Your email. It becomes the Owner, and only this address can finish setup.       |
+    | `SITE_URL`           | Your academy's address. Use the `*.workers.dev` address until you add a domain. |
+    | `EMAIL_FROM`         | The sender for sign-in codes, on a domain you've onboarded to Email Sending.    |
+    | `R2_ACCOUNT_ID`      | Optional now. Your Cloudflare account ID, for uploads (see below).              |
+    | `TURNSTILE_SITE_KEY` | Optional. Turnstile's public key, to stop bots on the sign-in form.             |
+
+3. The button creates everything in your account: the Worker, a D1 database, an R2 bucket, a KV namespace, a job queue and its dead-letter queue, and an hourly cron. Its deploy step runs `npm run deploy`, which applies the database migrations, deploys the Worker and makes `SESSION_SECRET` for you.
+4. Open your academy. The setup wizard checks the deploy, emails a code to `ADMIN_EMAIL`, then asks for the academy's name, template, languages and your YourGPT chatbot.
+
+If the code doesn't arrive, open **Workers & Pages › yourgpt-academy › Logs** in the Cloudflare dashboard. While no email sender works, the code is written there.
+
+### Turn on uploads
+
+Admins upload videos from their browser straight to R2, through links that work for 15 minutes. The Deploy button can't create the R2 API token this needs, so add it yourself:
+
+1. In the Cloudflare dashboard, open **R2 › Manage API tokens › Create API token**. Choose **Admin Read & Write** so the academy can set the bucket's CORS rule for `SITE_URL` itself. (With **Object Read & Write** on the bucket only, the admin shows the CORS rule for you to paste into the bucket's settings.)
+2. In your Worker's **Settings › Variables and Secrets**, set `R2_ACCOUNT_ID` (a variable) and `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` (secrets).
+3. In the admin, open **Settings › System** and choose **Check keys and set CORS**.
+
+Uploads stay off until then.
+
+### Email
+
+Codes are sent through the first of these that works:
+
+1. **Cloudflare Email Sending**, through the `EMAIL` binding. `EMAIL_FROM` must be on a domain you've onboarded.
+2. **`SMTP_URL`**, a secret such as `smtps://user:password@smtp.example.com:465` (TLS) or `smtp://user:password@smtp.example.com:587` (STARTTLS).
+3. **The Worker's logs**, when neither can send.
+
+**Settings › System › Send a test code to me** shows which one worked.
+
+### All variables and secrets
+
+| Name                                       | Kind             | Needed       | Used for                                               |
+| ------------------------------------------ | ---------------- | ------------ | ------------------------------------------------------ |
+| `ADMIN_EMAIL`                              | Variable         | Required     | The first admin (Owner)                                |
+| `SITE_URL`                                 | Variable         | Required     | Links in emails, the CORS rule for uploads             |
+| `EMAIL_FROM`                               | Variable         | Required     | The sender of sign-in codes                            |
+| `R2_ACCOUNT_ID`                            | Variable         | For uploads  | Presigned uploads to R2                                |
+| `SESSION_SECRET`                           | Secret           | Made for you | Signs session cookies. Changing it signs everyone out. |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Secrets          | For uploads  | An R2 API token                                        |
+| `SMTP_URL`                                 | Secret           | Optional     | Any email provider                                     |
+| `YOURGPT_API_KEY`                          | Secret           | Optional     | Sends captions to your chatbot's knowledge (M2)        |
+| `STREAM_API_TOKEN`                         | Secret           | Optional     | Plays video from Cloudflare Stream instead of R2 (M2)  |
+| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET`   | Variable, secret | Optional     | A bot check on the sign-in form                        |
+
+## Updating
+
+Sync your copy of the repo with this one on GitHub. Workers Builds rebuilds and redeploys it, and `npm run deploy` applies any new database migrations first. Your settings, videos and learners stay. **Settings › System** says when a newer release is out.
+
+## Adding a video
+
+Each video is one folder. Its own audio is the original language; other languages add files:
+
+```
+what-shipped-2026-07/
+  what-shipped-2026-07.mp4   the video (required)
+  poster.webp                cover (optional)
+  storyboard.webp            frames shown when scrubbing (optional)
+  audio/es.m4a …             one per extra language (optional)
+  captions/en.vtt …          one per language; the original language is required
+  chapters/intro.webp …      one thumbnail per chapter (optional)
+```
+
+CoAnimator exports use this layout as they are. [`samples/academy-sample/`](samples/academy-sample) is a 30-second example with Spanish audio and English and Spanish captions; `scripts/make-sample-folder.sh` rebuilds it (needs ffmpeg and cwebp).
+
+In the admin: **Courses › New course**, then **Add video**, drop the folder, review the languages and chapters, and **Publish**. A video without audio in a learner's language plays the original audio with captions in their language (you can change this rule in **Languages**).
+
+## The course tutor
+
+Paste your YourGPT chatbot's widget code in **Course tutor** (or in the setup wizard). Beside each video, learners ask from the tutor panel; the academy sends the chatbot the course, lesson, chapter, time and language as session data. With `YOURGPT_API_KEY` and the chatbot's project UID set, each published video's captions are added to the chatbot's knowledge.
+
+The YourGPT widget SDK has no supported way yet to dock the chat inside the page or hide its floating button, so answers open in the chatbot's own window.
+
+## Exams and certificates
+
+Each course can have one multiple-choice exam. Open **Certification**, pick the course, and add questions one by one or import a CSV:
+
+```csv
+id,question,answer_a,answer_b,answer_c,answer_d,correct,why,lesson,chapter
+,When does a lesson count as watched?,At 90% of the video,At 50%,When you open it,Only at 100%,A,The academy marks a lesson watched at 90%.,1,2
+```
+
+`correct` is A to D, `why` is shown after the exam with a link to rewatch the lesson (its number in the course) and chapter (its number in the lesson). Import the same questions once per language. To translate, export the bank in a language (blank cells where it's missing), fill it in and import it with the `id` column kept.
+
+- Each attempt draws 15 questions from the bank (24 suggested), unseen ones first; 12 right (80%) passes. Three tries, 24 hours apart, with an email when the next try opens for learners who get course emails. All of these can be changed per course.
+- The exam unlocks when every published lesson is watched to 90%, and is offered in a language only when every question has it.
+- Learners who pass get a certificate with a random ID like `YGA-7K3M-92QD`. The ID is stored in D1, and looking it up is the proof. They can fix their name for 7 days, download the PDF and a 3508 × 2480 image, add it to their LinkedIn profile, and share it on LinkedIn, X or Facebook.
+- `/verify/YGA-…` is public: valid, expired, revoked (red) or unknown. Revoking keeps the record and emails the learner.
+
+**Designs.** Four built-in templates (Classic, Modern, Badge, Minimal) or your own artwork with the fields dragged into place, in five colors, landscape or portrait, with your text in each language and up to two signatures. One design for every course, and any course can have its own. The Worker draws every certificate (Satori, then resvg for the image, then pdf-lib for the PDF) on first request and keeps the files in R2. Developers can add templates in code; see [certificates/README.md](certificates/README.md).
+
+## Audiences, events and share links
+
+**Audiences** are rule-based lists of learners: progress in a course, last watched, finished a course, passed an exam, certified, where they came from, videos or minutes watched, when they signed up, language, and whether they opted in to course emails. Everyone who matches is in the audience. Only learners who opted in ("Can email") are sent to tools.
+
+Give an audience a webhook URL (any tool that takes JSON, an n8n Webhook node, a Zapier Catch Hook or a Make custom webhook). Every hour the cron puts one message per audience on the job queue, and each message makes one POST:
+
+```json
+{
+  "event": "audience.sync",
+  "audience": { "id": "…", "name": "Stopped mid-course" },
+  "total": 186, "count": 121, "part": 1, "parts": 1,
+  "people": [{ "email": "ana@example.com", "name": "Ana", "language": "es", "source": "call", "courses": [{ "title": "…", "progress": 60 }] }],
+  "added": ["ana@example.com"], "removed": []
+}
+```
+
+`X-Academy-Signature: sha256=<hex>` is an HMAC-SHA256 of the body with the audience's signing secret. A send that doesn't get a 2xx answer is retried by the queue (3 times, then the dead-letter queue). Lists over 1,000 people go in parts. Audiences can also be exported as CSV, and "Send now" queues a send straight away.
+
+**Events** (`signed_up`, `course_started`, `video_completed`, `course_completed`, `exam_passed`, `certificate_shared`, `tutor_question`, `call_booked`, `link_opened`) are kept 90 days in D1 and feed the Overview. Turn on "Send events to" under Audiences to post new ones to a webhook every hour, with the learner's email and whether they can be emailed.
+
+**Share links** are short addresses such as `/webinar-dec` that open the "Before your call" page or a course, in a set language or the visitor's own, with an optional email gate and an expiry date. Visits are counted, and people who sign up afterwards show as coming from the link.
+
+**Before your call** (`/before-your-call`) shows the videos of a course you pick, what the call covers, and "Ask the tutor". Connect Calendly or Cal.com under **Share links**: each booking then gets a learner record and a personal link (`/b/…`) that shows the meeting, lets them add it to their calendar, reschedule or cancel, and tell the host what to focus on. What they watch on that link is tracked without them signing in. Cal.com adds webhooks in Settings › Developer › Webhooks; Calendly adds them through its API. Google Calendar's booking pages have no webhooks, so use the plain pre-call link there.
+
+## Appearance, pages and components
+
+**Appearance** (Settings › Appearance) starts from a template: **Classic** (light, neutral), **Editorial** (warm, serif headings, centered header, dark footer) or **Studio** (dark, video first). The editor changes the site name, tagline, logo, dark logo and favicon; the colors (five themes, light, warm, dark or following the visitor's device), corners and fonts; the header (layout, sticky, announcement bar, search, language switcher, sign-in, a button); the footer (one line or columns, links, social links, "Powered by YourGPT"); the home page's sections; the header menu; custom CSS and code for `<head>`. Texts are written per language. The preview on the right is the real site with your unsaved changes on top, at desktop, tablet or phone width. Switching templates keeps your logo, menus, pages and translations. The published theme is cached in KV, so a change can take up to a minute to reach every region; Export and Import move a theme between academies as a JSON file.
+
+**Templates from the repo:** add a folder to `themes/` with a `theme.json` (see `themes/README.md` and the example `themes/midnight/`), and it shows up next to the built-in three after the next deploy.
+
+**Pages** (Settings › Pages) are built from sections: hero, text, image, video from a course, buttons, columns, quote, course list, learning paths, tutor chat, certificate showcase, FAQ, numbers, call to action, embed, custom HTML (Owners and Admins), and your components. Each section has text per language; a language with no text yet shows the default language's, and the builder marks it with a dot. Pages save as you go and change for learners only when you publish (now or at a set time). A page at `/webinar` is also at `/es/webinar` and so on. The home page, All courses (`/courses`) and Before your call take sections too.
+
+**Components** (Settings › Components) are reusable: save any section as a component in the builder, or write a code component in HTML and CSS with fields that editors fill in (per language or not). Code components and custom HTML run in a sandboxed iframe with a strict content policy: no access to the academy's cookies, sessions or admin, no network requests, and no scripts unless the Owner turns them on in Settings › System. Changing a component updates every published page that uses it. Developers can add code components as folders in `components/` (see `components/README.md`).
+
+## Roles
+
+| Role    | Can                                                            |
+| ------- | -------------------------------------------------------------- |
+| Owner   | Everything, including deploy settings and ownership            |
+| Admin   | Everything except ownership and deploy settings                |
+| Editor  | Videos, chapters, languages and exams, for all courses or some |
+| Support | Learners, tutor handoffs and certificates                      |
+| Viewer  | Reports and exports. Can't change anything.                    |
+
+Learners have no role and can't open the admin. Invite team members in Settings › Team members: they get an email with a sign-in link (valid 7 days) and their role when they sign in with that address. Editors can be limited to some courses; the API checks it on every course, video, upload, translation and exam change. Team activity lists what the team changed.
+
+## Local development
+
+Needs Node 20.19 or later.
+
+```bash
+npm install
+npm run dev
+```
+
+Open http://localhost:5173 and go through the setup wizard. The first `npm run dev` writes `.dev.vars` with `ADMIN_EMAIL=admin@example.com` and a fresh `SESSION_SECRET`. To use your own address, run `ADMIN_EMAIL=you@example.org npm run dev` the first time, or edit `.dev.vars`. Locally, emails aren't delivered: each code shows in the terminal running `npm run dev`.
+
+| Command                         | What it does                                                                                                        |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`                   | Applies migrations to the local database and starts the dev server                                                  |
+| `npm test`                      | API, sign-in, job and certificate-drawing tests in the Workers runtime (Vitest)                                     |
+| `npm run test:e2e`              | Browser tests (Playwright) on a fresh local database. Set `PLAYWRIGHT_CHANNEL=chrome` to use your installed Chrome. |
+| `npm run lint`                  | Biome                                                                                                               |
+| `npm run typecheck`             | Generates Worker and route types, then runs TypeScript                                                              |
+| `npm run build`                 | Production build into `build/`                                                                                      |
+| `npx wrangler deploy --dry-run` | Builds the upload without deploying (run `npm run build` first)                                                     |
+| `npm run db:generate`           | Writes a migration after you change `db/schema.ts`                                                                  |
+| `npm run db:seed`               | Adds an Editor, Support, Viewer and learner to the local database (after setup)                                     |
+
+To run the hourly jobs locally: `curl "http://localhost:5173/cdn-cgi/handler/scheduled"`.
+
+## Project layout
+
+| Folder                                    | Holds                                                                    |
+| ----------------------------------------- | ------------------------------------------------------------------------ |
+| `app/`                                    | Pages, rendered on the server by React Router, with shadcn/ui components |
+| `server/`                                 | The Worker entry, the Hono API (`/api/*`), sign-in, jobs and services    |
+| `db/`                                     | The Drizzle schema and SQL migrations                                    |
+| `locales/`                                | Menus and buttons, one JSON file per language                            |
+| `themes/`, `components/`, `certificates/` | Extensions you can add in your copy of the repo                          |
+| `tests/`, `e2e/`                          | Vitest (Workers runtime) and Playwright tests                            |
+
+## License
+
+[MIT](LICENSE)
