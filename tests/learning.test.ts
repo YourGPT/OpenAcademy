@@ -310,6 +310,32 @@ describe("upload, publish and watch", () => {
 		expect((await getLesson(db, lessonId, "es"))?.transcripts.es.length).toBeGreaterThan(0);
 	});
 
+	it("edits original details without losing the translation, media, URL or published state", async () => {
+		const path = `/admin/lessons/${lessonId}`;
+		const before = await getLesson(db, lessonId, "en");
+		const body = { title: "July updates", description: "First change\nSecond change" };
+		expect((await call(path, { cookie: learner, method: "PATCH", body })).status).toBe(403);
+		expect(
+			(await call(path, { cookie: editor, method: "PATCH", body: { title: "   " } })).status,
+		).toBe(400);
+		expect((await call(path, { cookie: editor, method: "PATCH", body })).status).toBe(200);
+		const course = await getCourse(db, { id: courseId });
+		expect(course?.lessons[0]).toMatchObject({
+			...body,
+			status: "published",
+			slug: before!.lesson.slug,
+		});
+		const after = await getLesson(db, lessonId, "es");
+		expect(after?.title).toBe("Lo nuevo de julio");
+		expect(after?.lesson.videoKey).toBe(before?.lesson.videoKey);
+		expect(after?.transcripts).toEqual(before?.transcripts);
+		expect(
+			(await call(path, { cookie: editor, method: "PATCH", body: { description: null } }))
+				.status,
+		).toBe(200);
+		expect((await getLesson(db, lessonId, "en"))?.description).toBeNull();
+	});
+
 	it("deleting a video removes its files", async () => {
 		const lesson = await getLesson(db, lessonId, "en");
 		const prefix = `uploads/${lesson!.lesson.uploadId}/`;

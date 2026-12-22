@@ -414,7 +414,14 @@ function SectionBody({
 					</blockquote>
 					{str(v.author) ? (
 						<figcaption className="text-sm text-muted-foreground">
-							<span className="font-medium text-foreground">{str(v.author)}</span>
+							<span
+								className={cn(
+									"font-medium",
+									dark ? "text-zinc-50" : "text-foreground",
+								)}
+							>
+								{str(v.author)}
+							</span>
 							{str(v.role) ? ` · ${str(v.role)}` : ""}
 						</figcaption>
 					) : null}

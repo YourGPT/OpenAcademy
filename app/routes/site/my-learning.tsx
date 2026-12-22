@@ -270,7 +270,11 @@ export default function MyLearning({ loaderData: d }: Route.ComponentProps) {
 								</div>
 							) : (
 								<p className="m-0 rounded-xl border border-dashed p-6 text-sm text-muted-foreground">
-									{t("myLearning.empty")}{" "}
+									{t(
+										d.completed.length
+											? "myLearning.caughtUp"
+											: "myLearning.empty",
+									)}{" "}
 									<Link
 										to={`${path("/")}#courses`}
 										className="font-medium text-foreground"

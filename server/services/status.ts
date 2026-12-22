@@ -263,9 +263,9 @@ export function getEnvRows(env: AppEnv): EnvRow[] {
 		{
 			name: "SMTP_URL",
 			kind: "Secret · optional",
-			what: "Any email provider, if you don't use Cloudflare Email Sending.",
+			what: "Cloudflare Email Sending is tried first. SMTP is the fallback if it’s unavailable or fails.",
 			set: Boolean(env.SMTP_URL),
-			value: env.SMTP_URL ? "hidden" : "Using Cloudflare",
+			value: env.SMTP_URL ? "hidden" : "Not configured",
 		},
 		{
 			name: "YOURGPT_API_KEY",

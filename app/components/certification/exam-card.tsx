@@ -116,7 +116,7 @@ export function ExamCard({
 					</li>
 					<li className="flex items-center gap-2">
 						<Target className="size-3.5 text-muted-foreground" aria-hidden="true" />
-						{t("exam.cardPass", { pct: exam.passPct, tries: exam.maxAttempts })}
+						{t("exam.cardPass", { pct: exam.passPct, count: exam.maxAttempts })}
 					</li>
 					<li className="flex items-center gap-2">
 						<Share2 className="size-3.5 text-muted-foreground" aria-hidden="true" />

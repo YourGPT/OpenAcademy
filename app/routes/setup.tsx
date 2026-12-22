@@ -433,9 +433,9 @@ export default function Setup({ loaderData: state }: Route.ComponentProps) {
 								>
 									<span>
 										Cloudflare Email Sending needs your domain on Cloudflare
-										DNS, with EMAIL_FROM on that domain. Or set SMTP_URL to use
-										any email provider. Until then, codes show in the Worker's
-										logs.
+										DNS, with EMAIL_FROM on that domain. If Email Sending can’t
+										send, we try SMTP_URL when configured. If both are
+										unavailable, codes appear in the Worker logs.
 									</span>
 								</Notice>
 							) : null}

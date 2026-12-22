@@ -30,6 +30,14 @@ import {
 } from "@/components/admin/bits";
 import { AdminHeader } from "@/components/admin/shell";
 import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
+import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
@@ -47,7 +55,7 @@ export async function loader({ params, context }: Route.LoaderArgs) {
 	const { env, db, session, site } = getAppContext(context);
 	if (!can(session?.user.role, "courses.edit")) throw data(null, { status: 403 });
 	if (!canReachCourse(session?.user, params.courseId)) throw data(null, { status: 403 });
-	const detail = await getCourse(db, { id: params.courseId }, "en");
+	const detail = await getCourse(db, { id: params.courseId });
 	if (!detail) throw data(null, { status: 404 });
 	const posters = Object.fromEntries(
 		await Promise.all(
@@ -102,6 +110,7 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 	const [tab, setTab] = useState<(typeof TABS)[number]>("Videos");
 	const [order, setOrder] = useState(d.lessons.map((l) => l.id));
 	const [details, setDetails] = useState(d.details);
+	const [editing, setEditing] = useState<(typeof d.lessons)[number] | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [titleError, setTitleError] = useState(false);
 	const titleRef = useRef<HTMLInputElement>(null);
@@ -366,9 +375,16 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 																	<span className="h-9 w-16 shrink-0 rounded bg-gradient-to-br from-zinc-800 to-blue-900" />
 																)}
 																<span className="flex min-w-0 flex-col">
-																	<span className="truncate font-medium">
+																	<button
+																		type="button"
+																		onClick={() =>
+																			setEditing(l)
+																		}
+																		aria-label={`Edit details for ${l.title}`}
+																		className="truncate text-start font-medium hover:underline"
+																	>
 																		{l.title}
-																	</span>
+																	</button>
 																	<span className="truncate text-xs text-muted-foreground">
 																		{[
 																			l.folder,
@@ -424,6 +440,13 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 																	/>
 																</DropdownMenuTrigger>
 																<DropdownMenuContent align="end">
+																	<DropdownMenuItem
+																		onSelect={() =>
+																			setEditing(l)
+																		}
+																	>
+																		Edit video details
+																	</DropdownMenuItem>
 																	{l.status !== "published" ? (
 																		<DropdownMenuItem
 																			onSelect={() =>
@@ -795,8 +818,118 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 				) : null}
 
 				{tab === "Learners" ? <CourseLearners learners={d.learners} /> : null}
+				{editing && (
+					<VideoDetails
+						key={editing.id}
+						lesson={editing}
+						close={() => setEditing(null)}
+					/>
+				)}
 			</main>
 		</>
+	);
+}
+
+function VideoDetails({
+	lesson,
+	close,
+}: {
+	lesson: Route.ComponentProps["loaderData"]["lessons"][number];
+	close: () => void;
+}) {
+	const revalidator = useRevalidator();
+	const [title, setTitle] = useState(lesson.title);
+	const [description, setDescription] = useState(lesson.description ?? "");
+	const [saving, setSaving] = useState(false);
+	const [error, setError] = useState("");
+	async function save(e: React.FormEvent) {
+		e.preventDefault();
+		if (!title.trim() || saving) return;
+		setSaving(true);
+		setError("");
+		try {
+			await api(`/admin/lessons/${lesson.id}`, {
+				method: "PATCH",
+				body: { title: title.trim(), description: description.trim() || null },
+			});
+			await revalidator.revalidate();
+			toast.success("Video details saved");
+			close();
+		} catch (e) {
+			setError(
+				e instanceof ApiError && e.status === 403
+					? "You no longer have permission to edit this video."
+					: "Couldn’t save the video details. Please try again.",
+			);
+			setSaving(false);
+		}
+	}
+	return (
+		<Dialog
+			open
+			onOpenChange={(open) => {
+				if (!open && !saving) close();
+			}}
+		>
+			<DialogContent className="max-h-[90dvh] overflow-y-auto" showCloseButton={!saving}>
+				<DialogHeader>
+					<DialogTitle>Edit video details</DialogTitle>
+					<DialogDescription>
+						Edit the original {localeName(lesson.originalLocale as Locale)} text.
+						Translations, video files and learner progress stay the same.
+					</DialogDescription>
+				</DialogHeader>
+				<form onSubmit={save} className="flex flex-col gap-4">
+					<label className="flex flex-col gap-1.5">
+						<span className="text-sm font-medium">Title</span>
+						<Input
+							dir="auto"
+							value={title}
+							required
+							maxLength={140}
+							onChange={(e) => setTitle(e.target.value)}
+							disabled={saving}
+						/>
+					</label>
+					<label className="flex flex-col gap-1.5">
+						<span className="text-sm font-medium">Description</span>
+						<Textarea
+							dir="auto"
+							rows={4}
+							value={description}
+							onChange={(e) => setDescription(e.target.value)}
+							disabled={saving}
+						/>
+					</label>
+					<p className="m-0 text-xs text-muted-foreground">
+						To change the thumbnail, include a <code>poster.webp</code> image when
+						replacing the video folder.
+					</p>
+					{error && (
+						<p role="alert" className="m-0 text-sm text-destructive">
+							{error}
+						</p>
+					)}
+					<DialogFooter>
+						<button
+							type="button"
+							onClick={close}
+							disabled={saving}
+							className={buttonClass.outline}
+						>
+							Cancel
+						</button>
+						<button
+							type="submit"
+							disabled={!title.trim() || saving}
+							className={buttonClass.primary}
+						>
+							{saving ? "Saving…" : "Save changes"}
+						</button>
+					</DialogFooter>
+				</form>
+			</DialogContent>
+		</Dialog>
 	);
 }
 

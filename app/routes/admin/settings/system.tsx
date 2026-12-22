@@ -553,6 +553,10 @@ export default function SystemSettings({ loaderData: d }: Route.ComponentProps) 
 							<span className="text-end text-muted-foreground">{h.value}</span>
 						</span>
 					))}
+					<p className="m-0 text-xs leading-relaxed text-muted-foreground">
+						Sign-in codes go through Cloudflare Email Sending first. If it can’t send,
+						we try SMTP when configured. If neither can send, check the Worker logs.
+					</p>
 					<span className="flex flex-wrap gap-2">
 						<button
 							type="button"

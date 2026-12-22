@@ -38,6 +38,26 @@ describe("roles", () => {
 });
 
 describe("languages", () => {
+	it("uses singular question and attempt labels on small exams", () => {
+		expect(translate("en", "exam.cardQuestions", { count: 1, min: 5 })).toBe(
+			"1 question · about 5 min",
+		);
+		expect(translate("en", "exam.cardQuestions", { count: 2, min: 5 })).toBe(
+			"2 questions · about 5 min",
+		);
+		expect(translate("en", "exam.cardPass", { count: 1, pct: 100 })).toBe(
+			"100% to pass · 1 try",
+		);
+		expect(translate("en", "exam.cardPass", { count: 3, pct: 80 })).toBe(
+			"80% to pass · 3 tries",
+		);
+		expect(translate("es", "exam.cardQuestions", { count: 1, min: 5 })).toContain(
+			"1 pregunta ·",
+		);
+		expect(translate("he", "exam.cardQuestions", { count: 1, min: 5 })).toContain("שאלה אחת");
+		expect(translate("hi", "exam.cardPass", { count: 1, pct: 100 })).toContain("1 मौका");
+	});
+
 	it("translates with plurals and falls back to English", () => {
 		expect(translate("en", "signIn.errors.mismatch", { count: 1 })).toBe(
 			"That code doesn't match. 1 try left.",

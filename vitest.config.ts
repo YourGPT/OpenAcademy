@@ -16,6 +16,8 @@ export default defineConfig(async () => {
 						ADMIN_EMAIL: "owner@academy.test",
 						SITE_URL: "http://academy.test",
 						EMAIL_FROM: "academy@academy.test",
+						// Never deliver test codes through a developer's SMTP relay.
+						SMTP_URL: "",
 						SESSION_SECRET: "test-session-secret-0123456789abcdef",
 						R2_ACCOUNT_ID: "",
 					},

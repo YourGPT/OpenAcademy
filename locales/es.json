@@ -128,6 +128,7 @@
 		"title": "Mi aprendizaje",
 		"sub": "Tus cursos, tu progreso y tus certificados.",
 		"empty": "Todavía no has empezado ningún curso.",
+		"caughtUp": "No tienes cursos en progreso.",
 		"certificatesEmpty": "Aprueba el examen de un curso para obtener un certificado que puedes compartir.",
 		"signedInAs": "Sesión iniciada como {email}",
 		"watched": "Visto",
@@ -274,8 +275,14 @@
 			"one": "Termina la lección y aprueba un examen corto. Tu certificado tiene su propio enlace para compartir y verificar.",
 			"other": "Termina las {count} lecciones y aprueba un examen corto. Tu certificado tiene su propio enlace para compartir y verificar."
 		},
-		"cardQuestions": "{count} preguntas · unos {min} min",
-		"cardPass": "{pct}% para aprobar · {tries} intentos",
+		"cardQuestions": {
+			"one": "1 pregunta · unos {min} min",
+			"other": "{count} preguntas · unos {min} min"
+		},
+		"cardPass": {
+			"one": "{pct}% para aprobar · 1 intento",
+			"other": "{pct}% para aprobar · {count} intentos"
+		},
 		"cardShare": "Compártelo en LinkedIn, X o Facebook",
 		"locked": {
 			"one": "Se desbloquea tras {count} lección más",

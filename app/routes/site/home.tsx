@@ -48,7 +48,7 @@ export async function loader({ params, request, context }: Route.LoaderArgs) {
 	}
 	const locale: Locale = params.lang && isLocale(params.lang) ? params.lang : site.defaultLocale;
 	const [courses, paths] = await Promise.all([
-		courseCards(env, db, locale),
+		courseCards(env, db, locale, site.locales),
 		listPaths(db, locale),
 	]);
 

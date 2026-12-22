@@ -20,7 +20,7 @@ if (!existsSync(path)) {
 		"# R2_ACCESS_KEY_ID=",
 		"# R2_SECRET_ACCESS_KEY=",
 		"",
-		"# Any email provider instead of Cloudflare Email Sending:",
+		"# Optional fallback if Cloudflare Email Sending is unavailable or fails:",
 		"# SMTP_URL=smtps://user:password@smtp.example.com:465",
 		"",
 		"# Turnstile's always-pass test keys:",

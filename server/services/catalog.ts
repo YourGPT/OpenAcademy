@@ -169,6 +169,7 @@ export interface LessonSummary {
 	id: string;
 	slug: string;
 	title: string;
+	description: string | null;
 	status: LessonStatus;
 	position: number;
 	durationSec: number | null;
@@ -180,7 +181,8 @@ export interface LessonSummary {
 	uploadId: string | null;
 }
 
-export async function getCourse(db: Db, idOrSlug: { id?: string; slug?: string }, locale: string) {
+/** With no display locale, edit the course and each lesson in their own original language. */
+export async function getCourse(db: Db, idOrSlug: { id?: string; slug?: string }, locale?: string) {
 	const course = await db
 		.select()
 		.from(courses)
@@ -204,12 +206,16 @@ export async function getCourse(db: Db, idOrSlug: { id?: string; slug?: string }
 	// Joined on the course, so a course with many lessons doesn't make a long ID list.
 	const [ltr, media, chapterRows] = await Promise.all([
 		db
-			.select({ t: lessonTranslations })
+			.select({
+				lessonId: lessonTranslations.lessonId,
+				locale: lessonTranslations.locale,
+				title: lessonTranslations.title,
+				description: lessonTranslations.description,
+			})
 			.from(lessonTranslations)
 			.innerJoin(lessons, eq(lessons.id, lessonTranslations.lessonId))
 			.where(eq(lessons.courseId, course.id))
-			.all()
-			.then((rows) => rows.map((r) => r.t)),
+			.all(),
 		mediaByLesson(db, ids),
 		db
 			.select({ id: chapters.id, lessonId: chapters.lessonId })
@@ -218,29 +224,30 @@ export async function getCourse(db: Db, idOrSlug: { id?: string; slug?: string }
 			.where(eq(lessons.courseId, course.id))
 			.all(),
 	]);
-	const t = pick(tr, locale, course.originalLocale);
+	const t = pick(tr, locale ?? course.originalLocale, course.originalLocale);
 	const ordered = course.newestFirst ? [...lessonRows].reverse() : lessonRows;
-	const lessonList: LessonSummary[] = ordered.map((l) => ({
-		id: l.id,
-		slug: l.slug,
-		title:
-			pick(
-				ltr.filter((x) => x.lessonId === l.id),
-				locale,
-				l.originalLocale,
-			)?.title ??
-			l.folder ??
-			l.slug,
-		status: l.status,
-		position: l.position,
-		durationSec: l.durationSec,
-		folder: l.folder,
-		originalLocale: l.originalLocale,
-		languages: media.get(l.id) ?? { audio: [], captions: [] },
-		chapterCount: chapterRows.filter((c) => c.lessonId === l.id).length,
-		posterKey: l.posterKey,
-		uploadId: l.uploadId,
-	}));
+	const lessonList: LessonSummary[] = ordered.map((l) => {
+		const text = pick(
+			ltr.filter((x) => x.lessonId === l.id),
+			locale ?? l.originalLocale,
+			l.originalLocale,
+		);
+		return {
+			id: l.id,
+			slug: l.slug,
+			title: text?.title ?? l.folder ?? l.slug,
+			description: text?.description ?? null,
+			status: l.status,
+			position: l.position,
+			durationSec: l.durationSec,
+			folder: l.folder,
+			originalLocale: l.originalLocale,
+			languages: media.get(l.id) ?? { audio: [], captions: [] },
+			chapterCount: chapterRows.filter((c) => c.lessonId === l.id).length,
+			posterKey: l.posterKey,
+			uploadId: l.uploadId,
+		};
+	});
 	return {
 		course,
 		title: t?.title ?? course.slug,

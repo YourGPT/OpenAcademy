@@ -128,6 +128,7 @@
 		"title": "My learning",
 		"sub": "Your courses, progress and certificates.",
 		"empty": "You haven't started a course yet.",
+		"caughtUp": "You have no courses in progress.",
 		"certificatesEmpty": "Pass a course exam to get a certificate you can share.",
 		"signedInAs": "Signed in as {email}",
 		"watched": "Watched",
@@ -274,8 +275,14 @@
 			"one": "Finish the lesson, then pass a short exam. Your certificate gets its own link to share and verify.",
 			"other": "Finish all {count} lessons, then pass a short exam. Your certificate gets its own link to share and verify."
 		},
-		"cardQuestions": "{count} questions · about {min} min",
-		"cardPass": "{pct}% to pass · {tries} tries",
+		"cardQuestions": {
+			"one": "1 question · about {min} min",
+			"other": "{count} questions · about {min} min"
+		},
+		"cardPass": {
+			"one": "{pct}% to pass · 1 try",
+			"other": "{pct}% to pass · {count} tries"
+		},
 		"cardShare": "Share on LinkedIn, X or Facebook",
 		"locked": {
 			"one": "Unlocks after {count} more lesson",
