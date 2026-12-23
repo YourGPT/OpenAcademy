@@ -24,7 +24,7 @@ import { refLinkId } from "../lib/visitor";
 import { audit, findOrCreateUser, setRole, toSessionUser } from "../services/accounts";
 import { track } from "../services/analytics";
 import { acceptInvite } from "../services/team";
-import { apiError, type HonoEnv, readJson } from "./types";
+import { apiError, type HonoEnv, readJson, requireUser } from "./types";
 
 /** Per IP: code requests an hour. Per email: codes an hour. Per IP: verify tries per 10 min. */
 export const LIMITS = {
@@ -134,7 +134,7 @@ auth.post("/verify", async (c) => {
 	// Someone invited to the team gets their role on sign-in.
 	if (purpose === "signin" && !user.role) {
 		const joined = await acceptInvite(db, user);
-		if (joined.role) user = { ...joined, firstSignIn: user.firstSignIn };
+		if (joined) user = { ...joined, firstSignIn: user.firstSignIn };
 	}
 	if (user.firstSignIn && !user.role && purpose !== "setup") {
 		await track(db, "signed_up", {
@@ -159,6 +159,15 @@ auth.post("/verify", async (c) => {
 	const cookie = await createSession(c.env, db, c.req.raw, user.id);
 	c.header("Set-Cookie", cookie, { append: true });
 	return c.json({ ok: true, user: toSessionUser(user) });
+});
+
+auth.post("/accept-invite", requireUser, async (c) => {
+	const body = await readJson<{ inviteId: string }>(c);
+	const id = body?.inviteId;
+	if (typeof id !== "string" || !id || id.length > 64) return apiError(c, 400, "invalid_invite");
+	const joined = await acceptInvite(c.get("db"), c.get("session")!.user, id);
+	if (!joined) return apiError(c, 409, "invite_unavailable");
+	return c.json({ ok: true });
 });
 
 auth.post("/sign-out", async (c) => {

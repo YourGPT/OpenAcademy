@@ -29,6 +29,8 @@ export const handle = { footer: false };
 export async function loader({ params, context, request }: Route.LoaderArgs) {
 	const { env, db, session, site } = getAppContext(context);
 	const locale: Locale = params.lang && isLocale(params.lang) ? params.lang : site.defaultLocale;
+	if (!site.locales.includes(locale)) throw data(null, { status: 404 });
+	const offered = new Set<string>(site.locales);
 	const staff = can(session?.user.role, "admin.access");
 	const detail = await getCourse(db, { slug: params.courseSlug }, locale);
 	if (!detail || (detail.course.visibility === "hidden" && !staff))
@@ -39,7 +41,19 @@ export async function loader({ params, context, request }: Route.LoaderArgs) {
 	const settings = await getSettings(db, ["languages.fallback", "access.mode", "tutor"]);
 	const lesson = await getLesson(db, summary.id, locale);
 	if (!lesson?.lesson.videoKey) throw data(null, { status: 404 });
-	const resolved = resolveLanguages(summary, locale, settings["languages.fallback"]);
+	// The MP4 always contains its original audio. Only enabled tracks can be
+	// chosen, used as caption fallbacks or sent to the learner's browser.
+	const resolved = resolveLanguages(
+		{
+			originalLocale: summary.originalLocale,
+			languages: {
+				audio: summary.languages.audio.filter((code) => offered.has(code)),
+				captions: summary.languages.captions.filter((code) => offered.has(code)),
+			},
+		},
+		locale,
+		settings["languages.fallback"],
+	);
 
 	// Lessons a learner can see in this language.
 	const visible = detail.lessons.filter(
@@ -68,7 +82,9 @@ export async function loader({ params, context, request }: Route.LoaderArgs) {
 	const entries = async (map: Record<string, string>) =>
 		Object.fromEntries(
 			await Promise.all(
-				Object.entries(map).map(async ([k, v]) => [k, (await sign(v))!] as const),
+				Object.entries(map)
+					.filter(([code]) => offered.has(code))
+					.map(async ([k, v]) => [k, (await sign(v))!] as const),
 			),
 		);
 	const [videoUrl, posterUrl, storyboardUrl, audioUrls, captionUrls, chapterImages] =
@@ -113,7 +129,9 @@ export async function loader({ params, context, request }: Route.LoaderArgs) {
 			title: c.title,
 			imageUrl: chapterImages[i],
 		})),
-		transcripts: lesson.transcripts,
+		transcripts: Object.fromEntries(
+			Object.entries(lesson.transcripts).filter(([code]) => offered.has(code)),
+		),
 		resolved,
 		// ?t=40 starts at 0:40 (rewatch links after the exam); otherwise resume where they left off.
 		position: startParam ?? (mine && !mine.completedAt ? mine.positionSec : 0),
@@ -178,7 +196,13 @@ export function meta({ loaderData: d }: Route.MetaArgs) {
 	];
 }
 
-export default function LessonPage({ loaderData: d }: Route.ComponentProps) {
+export default function LessonPage({ loaderData }: Route.ComponentProps) {
+	// Reset track choices on lesson changes and when a language is switched off.
+	const { site } = useRootData();
+	return <Lesson key={`${loaderData.lesson.id}:${site.locales.join(",")}`} d={loaderData} />;
+}
+
+function Lesson({ d }: { d: Route.ComponentProps["loaderData"] }) {
 	const t = useT();
 	const locale = useLocale();
 	const navigate = useNavigate();
@@ -206,10 +230,7 @@ export default function LessonPage({ loaderData: d }: Route.ComponentProps) {
 	}, [d.resolved.audio, d.resolved.captions, d.position]);
 
 	const languages = Object.fromEntries(
-		["en", "es", "hi", "he"].map((code) => [
-			code,
-			{ code, name: localeName(code as Locale), dir: localeDir(code as Locale) },
-		]),
+		site.locales.map((code) => [code, { code, name: localeName(code), dir: localeDir(code) }]),
 	);
 
 	const save = useCallback(
@@ -465,9 +486,11 @@ export default function LessonPage({ loaderData: d }: Route.ComponentProps) {
 							<Info className="mt-px size-4 shrink-0 text-info" aria-hidden="true" />
 							<span className="flex flex-col">
 								<span className="font-semibold">{t("lesson.fbTitle", { O })}</span>
-								{d.resolved.fallback === "captions"
+								{captions === locale
 									? t("lesson.fbCaps", { L, O })
-									: t("lesson.fbNone", { L, O })}
+									: captions === d.lesson.originalLocale
+										? t("lesson.fbNone", { L, O })
+										: null}
 							</span>
 						</div>
 					) : null}
@@ -485,7 +508,7 @@ export default function LessonPage({ loaderData: d }: Route.ComponentProps) {
 							{d.lesson.title}
 						</h1>
 						{d.lesson.description ? (
-							<p className="m-0 text-[15px] leading-relaxed text-zinc-600">
+							<p className="m-0 whitespace-pre-wrap text-[15px] leading-relaxed text-zinc-600 [overflow-wrap:anywhere]">
 								{d.lesson.description}
 							</p>
 						) : null}

@@ -66,6 +66,7 @@ export async function loadPageView(
 	const extras = await pageExtras(env, db, {
 		sections,
 		locale,
+		locales: site.locales,
 		theme,
 		courses: opts.courses,
 		preview,

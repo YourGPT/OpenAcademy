@@ -164,7 +164,7 @@ Learners have no role and can't open the admin. Invite team members in Settings 
 
 ## Local development
 
-Needs Node 20.19 or later.
+Use Node 22.19.0 or later to run the bundled Wrangler CLI.
 
 ```bash
 npm install

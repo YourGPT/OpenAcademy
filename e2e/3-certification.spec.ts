@@ -117,6 +117,11 @@ test("a learner passes, downloads the PDF, shares the image, and the verify page
 		headers: { origin: test.info().project.use.baseURL! },
 	});
 	expect(watched.ok()).toBe(true);
+	await open(page, "/my-learning");
+	await expect(
+		page.getByText("You have no courses in progress.", { exact: false }),
+	).toBeVisible();
+	await expect(page.getByText(/haven't started a course/)).toHaveCount(0);
 
 	await open(page, "/courses/getting-started");
 	await card.getByRole("link", { name: "Take the exam" }).click();

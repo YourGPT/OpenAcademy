@@ -63,7 +63,12 @@ const NEEDS_COURSES = new Set([
 	"home.paths",
 ]);
 
-export async function courseCards(env: AppEnv, db: Db, locale: string): Promise<CourseCard[]> {
+export async function courseCards(
+	env: AppEnv,
+	db: Db,
+	locale: string,
+	locales: readonly string[],
+): Promise<CourseCard[]> {
 	const [list, examRows] = await Promise.all([
 		listCourses(db, locale, { publicOnly: true }),
 		db.select({ courseId: exams.courseId }).from(exams).where(eq(exams.enabled, true)).all(),
@@ -82,7 +87,7 @@ export async function courseCards(env: AppEnv, db: Db, locale: string): Promise<
 				pathSlug: c.pathSlug,
 				lessons: c.publishedCount,
 				durationSec: c.durationSec,
-				languages: c.languages.map((l) => l.code),
+				languages: c.languages.map((l) => l.code).filter((code) => locales.includes(code)),
 				first: c.firstLessonSlug,
 				posterUrl: first?.posterKey ? await signMediaUrl(env, db, first.posterKey) : null,
 				hasExam: withExam.has(c.id),
@@ -97,6 +102,7 @@ export async function pageExtras(
 	opts: {
 		sections: RenderSection[];
 		locale: string;
+		locales: readonly string[];
 		theme: Theme;
 		/** Courses already loaded by the page (the home page). */
 		courses?: CourseCard[];
@@ -114,7 +120,7 @@ export async function pageExtras(
 		opts.courses
 			? Promise.resolve(opts.courses)
 			: needCourses
-				? courseCards(env, db, opts.locale)
+				? courseCards(env, db, opts.locale, opts.locales)
 				: [],
 		opts.preview || types.has("paths") || types.has("home.paths")
 			? listPaths(db, opts.locale)
@@ -138,11 +144,10 @@ export async function pageExtras(
 		// A hidden course's videos stay hidden here too, as on its lesson pages.
 		if (!course || (course.visibility === "hidden" && !team)) continue;
 		const courseSlug = course.slug;
-		const capLang = lesson.captions[opts.locale]
-			? opts.locale
-			: lesson.captions[lesson.lesson.originalLocale]
-				? lesson.lesson.originalLocale
-				: null;
+		const capLang =
+			[opts.locale, lesson.lesson.originalLocale].find(
+				(code) => opts.locales.includes(code) && lesson.captions[code],
+			) ?? null;
 		videos[id] = {
 			title: lesson.title,
 			courseSlug,

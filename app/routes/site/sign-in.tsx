@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 import { Link, redirect, useNavigate, useRevalidator, useSearchParams } from "react-router";
 import { BrandMark } from "@/components/brand";
 import { SignInFlow } from "@/components/sign-in/sign-in-flow";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { useLocale, useRootData, useT } from "@/lib/i18n";
 import { localizedPath, safeNext } from "@/lib/paths";
 import type { RootData } from "@/root";
@@ -20,22 +20,22 @@ export const handle = { footer: false };
 export async function loader({ request, context }: Route.LoaderArgs) {
 	const { session, db } = getAppContext(context);
 	const params = new URL(request.url).searchParams;
-	if (session) {
-		const next = safeNext(params.get("next"), params.get("invite") ? "/admin" : "/");
-		throw redirect(next);
-	}
-	// A team invite link: the email is filled in, and they land in the admin.
+	// Reading the email link never changes a role. A signed-in learner can accept it here.
 	const inviteId = params.get("invite");
 	if (inviteId) {
+		if (inviteId.length > 64) return { invite: null, inviteExpired: true };
 		const invite = await db
 			.select()
 			.from(teamInvites)
-			.where(eq(teamInvites.id, inviteId.slice(0, 64)))
+			.where(eq(teamInvites.id, inviteId))
 			.get();
 		if (invite && !invite.acceptedAt && !inviteExpired(invite))
-			return { invite: { email: invite.email, role: ROLE_LABELS[invite.role] } };
+			return {
+				invite: { id: invite.id, email: invite.email, role: ROLE_LABELS[invite.role] },
+			};
 		return { invite: null, inviteExpired: true };
 	}
+	if (session) throw redirect(safeNext(params.get("next"), "/"));
 	return { invite: null };
 }
 
@@ -53,17 +53,41 @@ export function meta({ matches }: Route.MetaArgs) {
 export default function SignInPage({ loaderData }: Route.ComponentProps) {
 	const t = useT();
 	const locale = useLocale();
-	const { site } = useRootData();
+	const { site, user } = useRootData();
 	const navigate = useNavigate();
 	const revalidator = useRevalidator();
 	const [params] = useSearchParams();
 	const [done, setDone] = useState(false);
-	// Signed in with another email than the invite's: no role was given.
-	const [mismatch, setMismatch] = useState<string | null>(null);
-	const [attempt, setAttempt] = useState(0);
+	// A fresh sign-in may have used another address before the root session revalidates.
+	const [otherEmail, setOtherEmail] = useState<string | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
 	const home = localizedPath("/", locale, site.defaultLocale);
 	const invite = loaderData?.invite ?? null;
+	const mismatch =
+		otherEmail ?? (invite && user && invite.email !== user.email ? user.email : null);
 	const next = safeNext(params.get("next"), invite ? "/admin" : home);
+
+	async function inviteAction(action: "accept-invite" | "sign-out") {
+		if (!invite || busy) return;
+		setBusy(true);
+		setError(null);
+		try {
+			await api(`/auth/${action}`, {
+				method: "POST",
+				body: action === "accept-invite" ? { inviteId: invite.id } : undefined,
+			});
+			if (action === "sign-out") window.location.reload();
+			else window.location.replace("/admin");
+		} catch (e) {
+			setError(
+				e instanceof ApiError && (e.status === 409 || e.status === 401)
+					? "This invite or your session has changed. Reload the page to check it."
+					: "Couldn’t finish that step. Please try again.",
+			);
+			setBusy(false);
+		}
+	}
 
 	useEffect(() => {
 		if (!done) return;
@@ -107,6 +131,11 @@ export default function SignInPage({ loaderData }: Route.ComponentProps) {
 				</section>
 				<section className="flex flex-[1_1_520px] flex-col items-center justify-center px-16 py-14 max-md:px-6 max-md:py-10">
 					<main className="flex w-full max-w-[380px] flex-col gap-5">
+						{error && (
+							<p className="text-sm text-destructive" role="alert">
+								{error}
+							</p>
+						)}
 						{mismatch && invite ? (
 							<div className="flex flex-col gap-4" role="alert">
 								<div className="flex flex-col gap-1.5">
@@ -128,13 +157,8 @@ export default function SignInPage({ loaderData }: Route.ComponentProps) {
 								</div>
 								<button
 									type="button"
-									onClick={async () => {
-										await api("/auth/sign-out", { method: "POST" }).catch(
-											() => {},
-										);
-										setMismatch(null);
-										setAttempt((n) => n + 1);
-									}}
+									disabled={busy}
+									onClick={() => inviteAction("sign-out")}
 									className="flex h-10 items-center justify-center rounded-lg bg-primary text-sm font-medium text-primary-foreground"
 								>
 									Sign out and use {invite.email}
@@ -150,6 +174,36 @@ export default function SignInPage({ loaderData }: Route.ComponentProps) {
 									Continue as {mismatch}
 								</button>
 							</div>
+						) : user && invite ? (
+							<>
+								<h2 className="m-0 text-2xl font-semibold">
+									{user.role
+										? "You’re already on the team"
+										: `Join ${site.name} as ${invite.role}`}
+								</h2>
+								<p className="m-0 text-sm text-muted-foreground">
+									Signed in as <bdi>{user.email}</bdi>.{" "}
+									{user.role
+										? "Your current role will stay the same."
+										: "Accept the invitation to open the admin."}
+								</p>
+								{!user.role && (
+									<button
+										type="button"
+										disabled={busy}
+										onClick={() => inviteAction("accept-invite")}
+										className="flex h-10 items-center justify-center rounded-lg bg-primary text-sm font-medium text-primary-foreground disabled:opacity-60"
+									>
+										{busy ? "Joining…" : "Accept invitation"}
+									</button>
+								)}
+								<Link
+									to={user.role ? "/admin" : home}
+									className="text-center text-sm underline"
+								>
+									{user.role ? "Open admin" : "Back to academy"}
+								</Link>
+							</>
 						) : done ? (
 							<div className="flex flex-col gap-5" role="status">
 								<span className="flex size-11 items-center justify-center rounded-full bg-success-soft text-success">
@@ -183,15 +237,20 @@ export default function SignInPage({ loaderData }: Route.ComponentProps) {
 										whoever invited you to send it again.
 									</p>
 								) : null}
-								<SignInFlow
-									key={attempt}
-									variant="page"
-									initialEmail={invite?.email}
-									onSignedIn={(user) => {
-										if (invite && !user.role) setMismatch(user.email);
-										else setDone(true);
-									}}
-								/>
+								{user ? (
+									<Link to={home}>Back to academy</Link>
+								) : (
+									<SignInFlow
+										variant="page"
+										initialEmail={invite?.email}
+										onSignedIn={(user) => {
+											if (invite && user.email !== invite.email)
+												setOtherEmail(user.email);
+											else if (invite && !user.role) window.location.reload();
+											else setDone(true);
+										}}
+									/>
+								)}
 							</>
 						)}
 					</main>

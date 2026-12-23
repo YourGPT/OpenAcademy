@@ -357,7 +357,13 @@ describe("review fixes", () => {
 		};
 		const sections = resolvePage(doc, "en", "en", {}).sections;
 		const extras = (viewer: { signedIn: boolean; staff: boolean }) =>
-			pageExtras(env, db, { sections, locale: "en", theme: defaultTheme(), viewer });
+			pageExtras(env, db, {
+				sections,
+				locale: "en",
+				locales: ["en"],
+				theme: defaultTheme(),
+				viewer,
+			});
 
 		await setSetting(db, "access.mode", "email", null);
 		const visitor = await extras({ signedIn: false, staff: false });

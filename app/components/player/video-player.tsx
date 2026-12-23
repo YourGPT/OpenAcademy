@@ -501,10 +501,16 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 						</span>
 
 						<DropdownMenu>
-							<DropdownMenuTrigger className="flex h-7 items-center gap-1 rounded-md bg-white/10 px-2 text-xs font-medium hover:bg-white/20">
+							<DropdownMenuTrigger
+								aria-label={languages[audio]?.name ?? labels.original}
+								disabled={
+									!languages[originalLocale] && !Object.keys(audioUrls).length
+								}
+								className="flex h-7 items-center gap-1 rounded-md bg-white/10 px-2 text-xs font-medium hover:bg-white/20"
+							>
 								<Volume2 className="size-3.5" aria-hidden="true" />
 								<span className="max-sm:hidden">
-									{languages[audio]?.name ?? audio}
+									{languages[audio]?.name ?? labels.original}
 								</span>
 								<ChevronDown className="size-3" aria-hidden="true" />
 							</DropdownMenuTrigger>
@@ -515,7 +521,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 									onValueChange={props.onAudioChange}
 								>
 									{[
-										originalLocale,
+										...(languages[originalLocale] ? [originalLocale] : []),
 										...Object.keys(audioUrls).filter(
 											(c) => c !== originalLocale,
 										),

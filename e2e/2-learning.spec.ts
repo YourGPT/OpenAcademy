@@ -80,6 +80,54 @@ test("an admin uploads a folder straight to storage and publishes it", async ({ 
 	await context.close();
 });
 
+test("edit published video details, hide disabled tracks and restore them without uploading again", async ({
+	browser,
+}) => {
+	const admin = await browser.newContext({ storageState: adminState });
+	const page = await admin.newPage();
+	await open(page, "/admin/courses");
+	await page.getByRole("link", { name: "Getting started" }).first().click();
+	await page.getByRole("button", { name: "More for Welcome to the academy" }).click();
+	await page.getByRole("menuitem", { name: "Edit video details" }).click();
+	const dialog = page.getByRole("dialog");
+	await dialog.getByLabel("Title").fill("  ");
+	await expect(dialog.getByRole("button", { name: "Save changes" })).toBeDisabled();
+	await dialog.getByLabel("Title").fill("First walkthrough");
+	await dialog.getByLabel("Description").fill("Create a workspace.\nInvite a teammate.");
+	await dialog.getByRole("button", { name: "Save changes" }).click();
+	await expect(dialog).toBeHidden();
+	await reload(page);
+	await page.getByRole("button", { name: "Edit details for First walkthrough" }).click();
+	await expect(dialog.getByLabel("Description")).toHaveValue(
+		"Create a workspace.\nInvite a teammate.",
+	);
+	await dialog.getByLabel("Title").fill("Welcome to the academy");
+	await dialog.getByRole("button", { name: "Save changes" }).click();
+	await expect(dialog).toBeHidden();
+	await open(page, "/admin/languages");
+	const spanish = page.getByRole("switch", { name: "Spanish for learners" });
+	await spanish.click();
+	await expect(spanish).toHaveAttribute("aria-checked", "false");
+	const learner = await browser.newContext();
+	const lesson = await learner.newPage();
+	try {
+		await open(lesson, "/courses/getting-started");
+		await lesson.getByRole("link", { name: "Start the course" }).click();
+		await expect(lesson.getByText("Create a workspace. Invite a teammate.")).toBeVisible();
+		for (const name of ["English", "Captions"]) {
+			await lesson.locator("main").getByRole("button", { name, exact: true }).click();
+			await expect(lesson.getByRole("menuitemradio", { name: /English/ })).toBeVisible();
+			await expect(lesson.getByRole("menuitemradio", { name: /Español/ })).toHaveCount(0);
+			await lesson.keyboard.press("Escape");
+		}
+	} finally {
+		await spanish.click();
+		await expect(spanish).toHaveAttribute("aria-checked", "true");
+		await admin.close();
+		await learner.close();
+	}
+});
+
 test("a learner watches it in Español with captions, resumes, and asks the tutor", async ({
 	browser,
 	baseURL,

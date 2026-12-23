@@ -162,6 +162,91 @@ test("builds a page in two languages and publishes it", async ({ browser }) => {
 	await admin.close();
 });
 
+test("System explains how sign-in email delivery falls back to SMTP", async ({ browser }) => {
+	const admin = await browser.newContext({ storageState: adminState });
+	const page = await admin.newPage();
+	await open(page, "/admin/settings/system");
+	await expect(
+		page.getByText(/Sign-in codes go through Cloudflare Email Sending first/),
+	).toBeVisible();
+	await admin.close();
+});
+
+test("a quote author stays light on a dark section", async ({ browser, baseURL }) => {
+	const admin = await browser.newContext({ storageState: adminState });
+	const headers = { origin: baseURL! };
+	const created = await admin.request.post("/api/admin/pages", {
+		headers,
+		data: { name: "Quote test", slug: "quote-test", starter: "blank" },
+	});
+	expect(created.ok()).toBe(true);
+	const { id } = await created.json();
+	const quote = {
+		id: "squote",
+		type: "quote",
+		style: { bg: "dark", width: "normal", spacing: "m", align: "left" },
+		show: { desktop: true, phone: true, signedIn: false },
+		data: {},
+		text: { en: { quote: "Example", author: "Test author", role: "Coach" } },
+	};
+	const save = await admin.request.put(`/api/admin/pages/${id}`, {
+		headers,
+		data: { doc: { title: { en: "Test" }, description: {}, sections: [quote] } },
+	});
+	expect(save.ok()).toBe(true);
+	const page = await admin.newPage();
+	await open(page, "/quote-test?preview=1");
+	const author = page.getByText("Test author", { exact: true });
+	await expect(author).toBeVisible();
+	expect(
+		await author.evaluate(
+			(el) => getComputedStyle(el).color === getComputedStyle(el.closest("figure")!).color,
+		),
+	).toBe(true);
+	await admin.close();
+});
+
+test("an existing learner can accept an invitation while a different signed-in user sees a warning", async ({
+	browser,
+	baseURL,
+}) => {
+	const email = "existing.learner@playwright.test";
+	const learner = await browser.newContext();
+	await signInContext(learner, email);
+	const admin = await browser.newContext({ storageState: adminState });
+	const invited = await admin.request.post("/api/admin/team/invite", {
+		data: { emails: email, role: "editor" },
+		headers: { origin: baseURL! },
+	});
+	expect(invited.ok()).toBe(true);
+	const owner = await admin.newPage();
+	await open(owner, "/admin/settings/team");
+	// The owner’s resend action addresses the exact invite used in the local simulated email.
+	const [sent] = await Promise.all([
+		owner.waitForResponse((res) => res.url().endsWith("/resend")),
+		owner
+			.getByRole("row")
+			.filter({ hasText: email })
+			.getByRole("button", { name: "Resend" })
+			.click(),
+	]);
+	expect(sent.ok()).toBe(true);
+	const link = `/sign-in?invite=${new URL(sent.url()).pathname.split("/").at(-2)}`;
+	await open(owner, link);
+	await expect(owner.getByRole("alert")).toContainText("This invite is for another email");
+	await expect(owner.getByRole("button", { name: "Accept invitation" })).toHaveCount(0);
+	const page = await learner.newPage();
+	await open(page, link);
+	expect((await (await learner.request.get("/api/me")).json()).user.role).toBeNull();
+	await page.getByRole("button", { name: "Accept invitation" }).click();
+	await expect(page).toHaveURL(/\/admin$/);
+	await expect(page.getByRole("navigation", { name: "Admin" })).toBeVisible();
+	await open(page, link);
+	await expect(page.getByText(/expired or was already used/)).toBeVisible();
+	await learner.close();
+	await admin.close();
+});
+
 test("invites a teammate as an Editor of one course", async ({ browser }) => {
 	test.setTimeout(120_000);
 	const email = "teammate.e2e@playwright.test";
@@ -201,7 +286,12 @@ test("invites a teammate as an Editor of one course", async ({ browser }) => {
 	const member = page.getByRole("row", { name: new RegExp(email.replace(/\./g, "\\.")) });
 	await expect(member.getByRole("combobox")).toHaveValue("editor");
 	await expect(member).toContainText("Getting started");
-	await expect(page.getByText(/joined the team as Editor/)).toBeVisible();
+	await expect(
+		page
+			.getByRole("listitem")
+			.filter({ hasText: email })
+			.getByText("joined the team as Editor", { exact: true }),
+	).toBeVisible();
 	await teammate.close();
 	await admin.close();
 });

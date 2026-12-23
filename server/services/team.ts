@@ -3,7 +3,7 @@
  * is a row in team_invites; its ID is the token in the emailed sign-in link, valid 7 days. The
  * role is given when that email signs in.
  */
-import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, desc, eq, exists, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { auditLog, courses, teamInvites, users } from "../../db/schema";
 import type { Db } from "../db";
 import type { AppEnv } from "../env";
@@ -104,15 +104,16 @@ async function sendInviteEmail(
 ) {
 	const academy = (await getSetting(db, "academy")).name;
 	const role = ROLE_LABELS[invite.role];
+	const roleName = invite.role === "support" ? "Support team member" : role;
 	const message = noticeEmail({
 		locale: "en",
 		academy,
 		subject: `${opts.inviterName} invited you to run ${academy}`,
 		lines: [
-			`${opts.inviterName} added you to the ${academy} team as ${role === "Admin" ? "an" : "a"} ${role}.`,
-			"Sign in with this email address. We'll send you a 6-digit code; there's no password. This link works for 7 days.",
+			`${opts.inviterName} invited you to join the ${academy} team as ${/^[aeiou]/i.test(roleName) ? "an" : "a"} ${roleName}.`,
+			"Open the invitation with this email address. If you’re signed out, we’ll send you a 6-digit code. This link works for 7 days.",
 		],
-		button: { label: "Sign in to the admin", url: inviteUrl(opts.origin, invite.id) },
+		button: { label: "Open invitation", url: inviteUrl(opts.origin, invite.id) },
 	});
 	const result = await sendEmail(
 		env,
@@ -186,38 +187,55 @@ export async function resendInvite(
 	});
 }
 
-/** An open invite for this email, if it hasn't expired. */
-export async function openInvite(db: Db, email: string): Promise<InviteRow | null> {
-	const rows = await db
-		.select()
-		.from(teamInvites)
-		.where(and(eq(teamInvites.email, email), isNull(teamInvites.acceptedAt)))
-		.orderBy(desc(teamInvites.createdAt))
-		.all();
-	return rows.find((r) => !inviteExpired(r)) ?? null;
-}
-
-/** On sign-in: an invited email gets its role. People who already have a role keep theirs. */
+/** A verified sign-in can use the pending invite. An existing session must supply the exact link. */
 export async function acceptInvite(
 	db: Db,
-	user: typeof users.$inferSelect,
-): Promise<typeof users.$inferSelect> {
-	if (user.role) return user;
-	const invite = await openInvite(db, user.email);
-	if (!invite) return user;
-	const updated = (await db
-		.update(users)
-		.set({
-			role: invite.role,
-			courseAccess: invite.role === "editor" ? invite.courseAccess : null,
-		})
-		.where(eq(users.id, user.id))
-		.returning()
-		.get())!;
-	await db
-		.update(teamInvites)
-		.set({ acceptedAt: new Date() })
-		.where(eq(teamInvites.id, invite.id));
+	user: Pick<typeof users.$inferSelect, "id" | "email" | "role">,
+	inviteId?: string,
+): Promise<typeof users.$inferSelect | null> {
+	if (user.role) return null;
+	const pending = and(
+		eq(teamInvites.email, user.email),
+		isNull(teamInvites.acceptedAt),
+		gte(teamInvites.createdAt, new Date(Date.now() - INVITE_TTL_MS)),
+		inviteId === undefined ? undefined : eq(teamInvites.id, inviteId),
+	);
+	const invite = await db
+		.select()
+		.from(teamInvites)
+		.where(pending)
+		.orderBy(desc(teamInvites.createdAt))
+		.get();
+	if (!invite) return null;
+	// Recheck the exact invitation and the user's role at the write. In this D1 batch
+	// changes() counts the preceding UPDATE, so a stale link can't consume an invite.
+	const [[updated]] = await db.batch([
+		db
+			.update(users)
+			.set({
+				role: invite.role,
+				courseAccess: invite.role === "editor" ? invite.courseAccess : null,
+			})
+			.where(
+				and(
+					eq(users.id, user.id),
+					eq(users.email, user.email),
+					isNull(users.role),
+					exists(
+						db
+							.select({ id: teamInvites.id })
+							.from(teamInvites)
+							.where(and(eq(teamInvites.id, invite.id), pending)),
+					),
+				),
+			)
+			.returning(),
+		db
+			.update(teamInvites)
+			.set({ acceptedAt: new Date() })
+			.where(and(eq(teamInvites.id, invite.id), sql`changes() = 1`)),
+	]);
+	if (!updated) return null;
 	await audit(db, user.id, "team.join", user.id, {
 		text: `joined the team as ${ROLE_LABELS[invite.role]}`,
 	});

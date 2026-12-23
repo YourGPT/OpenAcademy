@@ -15,6 +15,7 @@ import {
 	themeFile,
 } from "../server/lib/theme";
 import { publishedPage } from "../server/services/pages";
+import { inviteMembers } from "../server/services/team";
 import { loadTheme } from "../server/services/theme";
 import { call, json, signIn } from "./helpers";
 
@@ -350,6 +351,94 @@ describe("appearance, pages, components and team", () => {
 		expect((await publishedPage(env, db, "promo", "en"))?.sections[0].values.heading).toBe(
 			"Join us live",
 		);
+	});
+
+	it("describes the role and invitation in the simulated text and HTML email", async () => {
+		const actor = await db.select().from(users).where(eq(users.role, "owner")).get();
+		const messages: { text: string; html: string }[] = [];
+		const mail = {
+			...env,
+			EMAIL: {
+				send: async (message: { text: string; html: string }) => {
+					messages.push(message);
+				},
+			} as unknown as SendEmail,
+		};
+		for (const role of ["editor", "admin", "viewer"] as const) {
+			await inviteMembers(mail, db, {
+				actor: actor!,
+				origin: "http://academy.test",
+				emails: [`copy-${role}@academy.test`],
+				role,
+				courseAccess: null,
+			});
+		}
+		expect(messages).toHaveLength(3);
+		for (const [i, label] of ["an Editor", "an Admin", "a Viewer"].entries()) {
+			expect(messages[i].text).toContain(`as ${label}.`);
+			expect(messages[i].html).toContain(`as ${label}.`);
+			expect(messages[i].text).toContain(
+				"Open invitation: http://academy.test/sign-in?invite=",
+			);
+		}
+	});
+
+	it("accepts only the current invite for the signed-in account and keeps the course scope", async () => {
+		const email = "active-session@academy.test";
+		const cookie = await signIn(email);
+		const other = await signIn("other-session@academy.test");
+		const issue = async () => {
+			const res = await call("/admin/team/invite", {
+				cookie: owner,
+				body: { emails: email, role: "editor", courseAccess: [courseA] },
+			});
+			expect(res.status).toBe(200);
+			const row = await db
+				.select()
+				.from(teamInvites)
+				.where(eq(teamInvites.email, email))
+				.get();
+			return row!.id;
+		};
+		const accept = async (inviteId: string, session?: string) =>
+			(await call("/auth/accept-invite", { cookie: session, body: { inviteId } })).status;
+		const stale = await issue();
+		const valid = await issue();
+		expect(await accept(valid)).toBe(401);
+		expect(await accept(valid, owner)).toBe(409);
+		expect(await accept(valid, other)).toBe(409);
+		expect(await accept(stale, cookie)).toBe(409);
+		expect((await json(await call("/me", { cookie }))).user.role).toBeNull();
+		expect((await json(await call("/me", { cookie: owner }))).user.role).toBe("owner");
+		expect(await accept(valid, cookie)).toBe(200);
+		expect((await json(await call("/me", { cookie }))).user).toMatchObject({
+			role: "editor",
+			courseAccess: [courseA],
+		});
+		expect(await accept(valid, cookie)).toBe(409);
+		expect(
+			(await db.select().from(teamInvites).where(eq(teamInvites.id, valid)).get())
+				?.acceptedAt,
+		).toBeTruthy();
+	});
+
+	it("leaves a signed-in learner unchanged if the invitation expired or was cancelled", async () => {
+		const email = "expired-session@academy.test";
+		const cookie = await signIn(email);
+		const [expired, cancelled] = await db
+			.insert(teamInvites)
+			.values([
+				{ email, role: "admin" as const, createdAt: new Date(Date.now() - 8 * 86400000) },
+				{ email, role: "support" as const },
+			])
+			.returning();
+		await db.delete(teamInvites).where(eq(teamInvites.id, cancelled.id));
+		for (const inviteId of [expired.id, cancelled.id]) {
+			expect((await call("/auth/accept-invite", { cookie, body: { inviteId } })).status).toBe(
+				409,
+			);
+		}
+		expect((await json(await call("/me", { cookie }))).user.role).toBeNull();
 	});
 
 	it("invites a teammate with a role limited to some courses", async () => {
