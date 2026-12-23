@@ -52,9 +52,14 @@ interface StreamApi {
 	videos: Record<string, VideoState>;
 	/** UIDs deleted on Stream: they answer 404. */
 	gone: Set<string>;
-	/** How many of the next copy calls, or signed-URL calls, fail with a 500. */
+	/** How many of the next copy calls, or signed-URL calls, fail (with failStatus, or a 500). */
 	failCopy: number;
+	failStatus: number;
 	failSigned: number;
+	/** How many of the next DELETE calls are rate-limited (429). */
+	limitDelete: number;
+	/** Runs while Stream is accepting a copy, before it answers. */
+	onCopy: (() => Promise<void>) | null;
 	/** DELETE answers 200 with no body, as Stream can. */
 	emptyDelete: boolean;
 	copies: () => number;
@@ -68,7 +73,10 @@ async function mockStream(jwk: JsonWebKey): Promise<StreamApi> {
 		videos: {},
 		gone: new Set(),
 		failCopy: 0,
+		failStatus: 500,
 		failSigned: 0,
+		limitDelete: 0,
+		onCopy: null,
 		emptyDelete: false,
 		copies: () =>
 			api.calls.filter((c) => c.method === "POST" && c.path.endsWith("/stream/copy")).length,
@@ -84,20 +92,29 @@ async function mockStream(jwk: JsonWebKey): Promise<StreamApi> {
 		if (path.startsWith("/accounts?")) return reply([{ id: "acc1" }]);
 		const m = /^\/accounts\/(acc[12])\/stream(?:\/([^/?]+))?(\?.*)?$/.exec(path);
 		if (!m) return reply(null, 404);
-		const [, , item] = m;
+		const [, account, item] = m;
 		if (!item) return reply([]);
-		if (item === "keys") return reply({ id: "key1", jwk: btoa(JSON.stringify(jwk)) });
+		if (item === "keys")
+			return reply({
+				id: account === "acc1" ? "key1" : "key2",
+				jwk: btoa(JSON.stringify(jwk)),
+			});
 		if (item === "copy") {
 			if (api.failCopy > 0) {
 				api.failCopy--;
-				return reply(null, 500);
+				return reply(null, api.failStatus);
 			}
+			await api.onCopy?.();
 			const uid = `uid${++n}`;
 			api.videos[uid] = { readyToStream: false, status: { state: "downloading" } };
 			return reply({ uid });
 		}
 		if (api.gone.has(item)) return reply(null, 404);
 		if (method === "DELETE") {
+			if (api.limitDelete > 0) {
+				api.limitDelete--;
+				return reply(null, 429);
+			}
 			api.gone.add(item);
 			return api.emptyDelete ? new Response("", { status: 200 }) : reply({});
 		}
@@ -134,6 +151,7 @@ describe("video delivery", () => {
 		await db
 			.update(lessons)
 			.set({
+				status: "published",
 				videoKey: VIDEO,
 				streamUid: null,
 				streamStatus: null,
@@ -314,7 +332,7 @@ describe("video delivery", () => {
 			startStreamCopy(streamEnv, db, { lessonId, origin: ORIGIN, runId: "run-2" }),
 		]);
 		expect(stream.copies()).toBe(1);
-		expect(results.filter((r) => r === "Another job is copying it.")).toHaveLength(1);
+		expect(results.filter((r) => r.startsWith("Another job is copying it"))).toHaveLength(1);
 		// A copy already under way is followed, not repeated.
 		await startStreamCopy(streamEnv, db, { lessonId, origin: ORIGIN, runId: "run-3" });
 		expect(stream.copies()).toBe(1);
@@ -466,6 +484,169 @@ describe("video delivery", () => {
 		stream.emptyDelete = true;
 		stream.videos.uid9 = { readyToStream: true, status: { state: "ready" } };
 		await expect(deleteVideo(streamEnv, "acc1", "uid9")).resolves.toBeUndefined();
+	});
+
+	it("leaves copies in the old account when the account changes", async () => {
+		await fresh();
+		const old = await readyCopy();
+		const otherAccount = { ...streamEnv, R2_ACCOUNT_ID: "acc2" } as AppEnv;
+		await checkStream(otherAccount, db, ownerId);
+		await startStreamCopy(otherAccount, db, { lessonId, origin: ORIGIN, runId: "acc2-run" });
+		expect(await lesson()).toMatchObject({ streamAccount: "acc2", streamStatus: "copying" });
+		expect(jobs.sent.map((m) => m.body)).not.toContainEqual(
+			expect.objectContaining({ kind: "stream-delete", streamUid: old }),
+		);
+		expect(stream.calls.some((c) => c.method === "DELETE")).toBe(false);
+
+		// A failed copy in the account in use does go when the lesson is copied again.
+		const failedUid = (await lesson()).streamUid!;
+		await db
+			.update(lessons)
+			.set({ streamStatus: "failed", streamClaim: null })
+			.where(eq(lessons.id, lessonId));
+		await startStreamCopy(otherAccount, db, { lessonId, origin: ORIGIN, runId: "acc2-again" });
+		expect(jobs.sent.map((m) => m.body)).toContainEqual(
+			expect.objectContaining({
+				kind: "stream-delete",
+				streamUid: failedUid,
+				accountId: "acc2",
+			}),
+		);
+	});
+
+	it("an old check can't bring back the previous account or key", async () => {
+		await fresh();
+		await startStreamCopy(streamEnv, db, { lessonId, origin: ORIGIN, runId: "before" });
+		const uid = (await lesson()).streamUid!;
+		const otherAccount = { ...streamEnv, R2_ACCOUNT_ID: "acc2" } as AppEnv;
+		await checkStream(otherAccount, db, ownerId);
+		// The check queued in acc1 runs after the switch, and finds its copy ready.
+		stream.videos[uid] = { readyToStream: true, status: { state: "ready" } };
+		await checkStreamCopy(streamEnv, db, { lessonId, streamUid: uid, checks: 0 });
+		expect(await getSetting(db, "video.stream")).toMatchObject({
+			accountId: "acc2",
+			keyId: "key2",
+			customerHost: null,
+		});
+
+		// The playback host, if lost while a copy became ready, comes back with the hourly job.
+		await fresh();
+		await readyCopy();
+		const s = await getSetting(db, "video.stream");
+		await setSetting(db, "video.stream", { ...s, customerHost: null }, ownerId);
+		await syncStreamCopies(streamEnv, db);
+		expect(await getSetting(db, "video.stream")).toMatchObject({
+			accountId: "acc1",
+			keyId: "key1",
+			customerHost: "customer-abc123.cloudflarestream.com",
+		});
+	});
+
+	it("tries again when Stream rate-limits a copy or a delete", async () => {
+		await fresh();
+		stream.failCopy = 1;
+		stream.failStatus = 429;
+		await expect(
+			startStreamCopy(streamEnv, db, { lessonId, origin: ORIGIN, runId: "limited" }),
+		).rejects.toThrow();
+		// Not marked failed: the same job carries on when the queue retries it.
+		expect(await lesson()).toMatchObject({ streamStatus: "copying", streamClaim: "limited" });
+		await startStreamCopy(streamEnv, db, { lessonId, origin: ORIGIN, runId: "limited" });
+		expect(await lesson()).toMatchObject({ streamStatus: "copying" });
+		expect((await lesson()).streamUid).toMatch(/^uid\d+$/);
+
+		stream.videos.uid50 = { readyToStream: true, status: { state: "ready" } };
+		stream.limitDelete = 1;
+		await expect(
+			deleteStreamCopy(streamEnv, db, { streamUid: "uid50", accountId: "acc1" }),
+		).rejects.toThrow();
+		expect(stream.gone.has("uid50")).toBe(false);
+		expect(
+			await deleteStreamCopy(streamEnv, db, { streamUid: "uid50", accountId: "acc1" }),
+		).toContain("Deleted");
+	});
+
+	it("a copy retried after an account switch is recorded in the new account", async () => {
+		await fresh();
+		stream.failCopy = 1;
+		stream.failStatus = 429;
+		await expect(
+			startStreamCopy(streamEnv, db, { lessonId, origin: ORIGIN, runId: "switched" }),
+		).rejects.toThrow();
+		expect(await lesson()).toMatchObject({ streamAccount: "acc1", streamClaim: "switched" });
+		// The owner switches accounts before the queue retries the job.
+		const otherAccount = { ...streamEnv, R2_ACCOUNT_ID: "acc2" } as AppEnv;
+		await checkStream(otherAccount, db, ownerId);
+		await startStreamCopy(otherAccount, db, { lessonId, origin: ORIGIN, runId: "switched" });
+		const copied = stream.calls.filter((c) => c.path.endsWith("/stream/copy"));
+		expect(copied.at(-1)?.path).toBe("/accounts/acc2/stream/copy");
+		const uid = (await lesson()).streamUid!;
+		expect(await lesson()).toMatchObject({ streamAccount: "acc2", streamStatus: "copying" });
+		// Its check looks in acc2, where the copy is, and finds it.
+		stream.videos[uid] = { readyToStream: true, status: { state: "ready" } };
+		expect(
+			await checkStreamCopy(otherAccount, db, { lessonId, streamUid: uid, checks: 0 }),
+		).toBe("Ready on Stream.");
+		expect(stream.calls.at(-1)?.path).toBe(`/accounts/acc2/stream/${uid}`);
+	});
+
+	it("drops a copy whose video was replaced while Stream was accepting it", async () => {
+		// The lesson's video changes between the claim and Stream's answer.
+		await fresh();
+		stream.onCopy = async () => {
+			stream.onCopy = null;
+			await db
+				.update(lessons)
+				.set({ videoKey: "uploads/race/video.mp4" })
+				.where(eq(lessons.id, lessonId));
+		};
+		expect(
+			await startStreamCopy(streamEnv, db, { lessonId, origin: ORIGIN, runId: "race" }),
+		).toMatch(/changed while copying/);
+		const dropped = jobs.sent.at(-1)?.body;
+		expect(dropped).toMatchObject({ kind: "stream-delete", accountId: "acc1" });
+		expect((await lesson()).streamUid).toBeNull();
+
+		// Replaced by a draft upload while copying: publishing forgets the claim.
+		await fresh();
+		const [upload] = await db
+			.insert(uploads)
+			.values({
+				courseId,
+				status: "ready",
+				folder: "draft",
+				manifest: {
+					folder: "draft",
+					originalLocale: "en",
+					video: "video.mp4",
+					poster: null,
+					storyboard: null,
+					audio: {},
+					captions: {},
+					chapters: [],
+					files: [{ path: "video.mp4", size: 1 }],
+				},
+			})
+			.returning();
+		stream.onCopy = async () => {
+			stream.onCopy = null;
+			const replaced = await publishUpload(streamEnv, db, upload.id, {
+				title: "Draft",
+				courseId,
+				position: "last",
+				status: "draft",
+				chapters: [],
+				replaceLessonId: lessonId,
+			});
+			expect(replaced.ok).toBe(true);
+		};
+		await startStreamCopy(streamEnv, db, { lessonId, origin: ORIGIN, runId: "draft-race" });
+		const after = await lesson();
+		expect(after).toMatchObject({ status: "draft", streamUid: null, streamStatus: null });
+		const uid = `uid${stream.copies()}`;
+		expect(jobs.sent.map((m) => m.body)).toContainEqual(
+			expect.objectContaining({ kind: "stream-delete", streamUid: uid }),
+		);
 	});
 
 	it("only the Owner chooses Stream, and only with a token", async () => {

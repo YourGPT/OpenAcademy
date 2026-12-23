@@ -94,12 +94,27 @@ export function chapterAt(chapters: PlayerChapter[], t: number): PlayerChapter |
 	return current;
 }
 
+/** The file behind a signed link: the same until the lesson's video is replaced. */
+export function mediaFile(url: string): string {
+	return url.split("?")[0];
+}
+
 /**
  * The lesson video. Extra-language audio is a separate .m4a: the video plays muted and the
  * audio element follows it, re-synced on play, pause, seek, rate change and stalls.
+ *
+ * Signed links change whenever the page reloads its data; the player keeps the ones it started
+ * with, so a refresh never restarts the video. A different video (the lesson's was replaced)
+ * starts a fresh player.
  */
 export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 	function VideoPlayer(props, ref) {
+		return <VideoPlayerForFile key={mediaFile(props.videoUrl)} ref={ref} {...props} />;
+	},
+);
+
+const VideoPlayerForFile = forwardRef<PlayerHandle, VideoPlayerProps>(
+	function VideoPlayerForFile(props, ref) {
 		const {
 			videoUrl,
 			posterUrl,
@@ -115,8 +130,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 		} = props;
 		const videoRef = useRef<HTMLVideoElement>(null);
 		const audioRef = useRef<HTMLAudioElement>(null);
-		// Signed links change whenever the page reloads its data. The player keeps the ones it
-		// started with, so a refresh never restarts the video (they last hours).
+		// The links this video started with (they last hours): see VideoPlayer.
 		const [hlsUrl] = useState(props.hlsUrl ?? null);
 		const [videoSrc] = useState(videoUrl);
 		const [startAt] = useState(props.startAt);
@@ -140,12 +154,43 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 		const started = useRef(false);
 		/** Set while the video waits for its audio track to buffer. */
 		const holdForAudio = useRef(false);
+		/**
+		 * Whether the learner has it playing. Kept here because a failing video already reads as
+		 * paused when its error fires (Chrome), and switching to the MP4 must keep it playing.
+		 */
+		const wantsPlay = useRef(false);
+		/** The last place the learner picked (Start over, the seek bar, the arrows). Zero counts. */
+		const chosen = useRef<number | null>(null);
+		/** Where playback starts: the learner's pick, else the saved place. */
+		const startPosition = useCallback(
+			() => chosen.current ?? (startAt && startAt > 1 ? startAt : 0),
+			[startAt],
+		);
+
+		/** Every seek the learner makes goes through here. */
+		const jump = useCallback((seconds: number) => {
+			const v = videoRef.current;
+			if (!v) return;
+			const at = Math.max(0, seconds);
+			chosen.current = at;
+			v.currentTime = at;
+			setTime(at);
+		}, []);
+
+		/** Skips from where the video is, or, before it has loaded, from where it will start. */
+		function skip(by: number) {
+			const v = videoRef.current;
+			if (!v) return;
+			const from = started.current ? v.currentTime : startPosition();
+			const end = v.duration || props.durationSec || Number.POSITIVE_INFINITY;
+			jump(Math.min(end, from + by));
+		}
 
 		useImperativeHandle(ref, () => ({
 			seek(seconds, play) {
 				const v = videoRef.current;
 				if (!v) return;
-				v.currentTime = Math.max(0, seconds);
+				jump(seconds);
 				if (play) void v.play().catch(() => {});
 			},
 			currentTime: () => videoRef.current?.currentTime ?? 0,
@@ -158,9 +203,10 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 				setDuration(v.duration || props.durationSec || 0);
 				if (started.current) return;
 				started.current = true;
-				if (startAt && startAt > 1) v.currentTime = startAt;
+				const at = startPosition();
+				if (at > 0) v.currentTime = at;
 			},
-			[props.durationSec, startAt],
+			[props.durationSec, startPosition],
 		);
 
 		useEffect(() => {
@@ -241,11 +287,10 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 			let hls: { destroy: () => void; startLoad: (at?: number) => void } | null = null;
 			const begin = () => {
 				if (!hls) return;
-				// The learner's saved place, or wherever they jumped to before pressing Play.
-				const at =
-					v.currentTime > 0 ? v.currentTime : startAt && startAt > 1 ? startAt : -1;
+				// The saved place, or wherever the learner jumped to before pressing Play (0 too).
+				const at = startPosition();
 				started.current = true;
-				hls.startLoad(at);
+				hls.startLoad(at > 0 ? at : -1);
 			};
 			const fallBack = () => {
 				if (done) return;
@@ -253,8 +298,8 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 				// Read the place first: destroy() resets the video. Before playback started, the
 				// saved place still applies.
 				resumeAt.current = {
-					time: started.current && v.currentTime > 0 ? v.currentTime : (startAt ?? 0),
-					play: started.current && !v.paused,
+					time: started.current && v.currentTime > 0 ? v.currentTime : startPosition(),
+					play: wantsPlay.current,
 				};
 				v.removeEventListener("play", begin);
 				hls?.destroy();
@@ -291,7 +336,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 				v.removeEventListener("play", begin);
 				hls?.destroy();
 			};
-		}, [hlsUrl, source, startAt]);
+		}, [hlsUrl, source, startPosition]);
 
 		function toggle() {
 			const v = videoRef.current;
@@ -299,6 +344,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 			if (holdForAudio.current) {
 				// The video is held for its audio but shows as playing: this is a pause.
 				holdForAudio.current = false;
+				wantsPlay.current = false;
 				setPlaying(false);
 				props.onPlayState?.(false);
 				audioRef.current?.pause();
@@ -313,9 +359,8 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 			const v = videoRef.current;
 			if (!v) return false;
 			if (key === " " || key === "k" || key === "K") toggle();
-			else if (key === "ArrowRight")
-				v.currentTime = Math.min(v.duration || 0, v.currentTime + 5);
-			else if (key === "ArrowLeft") v.currentTime = Math.max(0, v.currentTime - 5);
+			else if (key === "ArrowRight") skip(5);
+			else if (key === "ArrowLeft") skip(-5);
 			else if (key === "m" || key === "M") setMuted((m) => !m);
 			else return false;
 			return true;
@@ -407,6 +452,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 						props.onTime?.(t);
 					}}
 					onPlay={() => {
+						wantsPlay.current = true;
 						setPlaying(true);
 						props.onPlayState?.(true);
 						syncAudio();
@@ -414,6 +460,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 					onPause={() => {
 						// Waiting for the audio to buffer isn't a pause the learner chose.
 						if (holdForAudio.current) return;
+						wantsPlay.current = false;
 						setPlaying(false);
 						props.onPlayState?.(false);
 						audioRef.current?.pause();
@@ -497,18 +544,13 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 						onPointerMove={(e) => setHover(timeFromEvent(e))}
 						onPointerLeave={() => setHover(null)}
 						onPointerDown={(e) => {
-							const { t } = timeFromEvent(e);
-							if (videoRef.current) videoRef.current.currentTime = t;
+							jump(timeFromEvent(e).t);
 						}}
 						onKeyDown={(e) => {
 							if (e.key === "ArrowRight" || e.key === "ArrowLeft")
 								e.stopPropagation();
-							const v = videoRef.current;
-							if (!v) return;
-							if (e.key === "ArrowRight")
-								v.currentTime = Math.min(total, v.currentTime + 5);
-							if (e.key === "ArrowLeft")
-								v.currentTime = Math.max(0, v.currentTime - 5);
+							if (e.key === "ArrowRight") skip(5);
+							if (e.key === "ArrowLeft") skip(-5);
 						}}
 						className="relative flex h-4 cursor-pointer items-center gap-[3px]"
 					>

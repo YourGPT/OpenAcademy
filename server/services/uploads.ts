@@ -247,8 +247,12 @@ export async function publishUpload(
 		if (!existing || existing.courseId !== course.id)
 			return { ok: false, error: "lesson_not_found" };
 		previousUploadId = existing.uploadId;
-		// A new video replaces the old one: its Stream copy is out of date.
-		if (existing.streamUid && existing.videoKey !== fileKey(uploadId, m.video))
+		// A new video replaces the old one: its Stream copy is out of date. That includes a copy
+		// still starting (claimed, no UID yet): forgetting the claim stops it being saved.
+		if (
+			(existing.streamUid || existing.streamStatus) &&
+			existing.videoKey !== fileKey(uploadId, m.video)
+		)
 			await forgetStreamCopy(env, db, existing);
 		await db.delete(lessonMedia).where(eq(lessonMedia.lessonId, lessonId));
 		await db.delete(chapters).where(eq(chapters.lessonId, lessonId));

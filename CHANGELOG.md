@@ -13,6 +13,9 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - The hourly job follows copies in progress, releases claims left by a job that died, and looks up a few ready copies on Stream: a copy deleted there goes back to R2 until it's sent again. A check that finds the copy gone does the same.
 - The player: hls.js fetches no video until Play (Stream bills what it delivers); a refreshed page keeps the links the player started with, so playback doesn't restart; and if HLS fails, the MP4 picks up where it was (or at the saved place, if playback hadn't started).
 - The SQL database download keeps the Stream settings without the private signing key. Successful empty answers from Stream (such as some DELETEs) count as success.
+- Switching Stream accounts leaves the copies in the old account alone; only failed or outdated copies in the account in use are deleted. A check job that started before the switch saves only the playback host, and only for its own account, so it can't put back the old account or key. If the host is lost, the hourly job sets it again.
+- A copy whose lesson got a new video while Stream was accepting it (replaced by a draft too) is deleted instead of kept. Stream's rate limits (429) and timeouts (408) are retried, not treated as refusals, and a retry after the owner switched accounts records the copy in the account it's really in.
+- The player: "Start over" and other jumps before playback starts (to 0 too) beat the saved place, on hls.js, Safari's HLS and the MP4. A lesson whose video is replaced while the page is open gets a fresh player on the new video, while new links to the same video still don't restart it. Switching to the MP4 after an HLS error keeps playing even when the browser already shows the video as paused.
 - README: how to turn Stream on, and what R2 and Stream cost.
 
 ## 1.2.1 (unreleased): fixes from the UI test pass

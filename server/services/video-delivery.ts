@@ -9,7 +9,7 @@
  * another), and every check carries the UID it's about, so an old check can't touch a newer copy.
  */
 import { and, asc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
-import { lessons, lessonTranslations } from "../../db/schema";
+import { lessons, lessonTranslations, settings } from "../../db/schema";
 import type { Db } from "../db";
 import type { AppEnv } from "../env";
 import { inChunks } from "../lib/chunks";
@@ -58,9 +58,16 @@ const VERIFY_PER_HOUR = 20;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const notFound = (error: unknown) => error instanceof StreamError && error.status === 404;
-/** Stream turned the request down: trying again won't help. */
+/**
+ * Stream turned the request down: trying again won't help. Not a timeout (408) or a rate limit
+ * (429): those throw, and the queue tries the job again later.
+ */
 const refused = (error: unknown) =>
-	error instanceof StreamError && error.status >= 400 && error.status < 500;
+	error instanceof StreamError &&
+	error.status >= 400 &&
+	error.status < 500 &&
+	error.status !== 408 &&
+	error.status !== 429;
 
 /** Whether lessons play from Stream now: chosen in System, with a token and a passed check. */
 export async function streamDelivery(
@@ -235,7 +242,10 @@ export async function startStreamCopy(
 		await queueCheck(env, lesson.id, lesson.streamUid, 0);
 		return `Following ${lesson.streamUid}.`;
 	}
-	const mine = Boolean(job.runId) && lesson.streamClaim === job.runId;
+	// This job's own claim carries on only while it's for the same video and account. If the
+	// owner switched accounts (or the video changed) before a retry, the job claims it afresh,
+	// which records the account the copy will really be in.
+	const mine = same && Boolean(job.runId) && lesson.streamClaim === job.runId;
 	const claimedAt = lesson.streamClaimedAt?.getTime() ?? 0;
 	if (
 		same &&
@@ -262,16 +272,20 @@ export async function startStreamCopy(
 			.where(
 				and(
 					eq(lessons.id, lesson.id),
+					// Still the lesson that was read: published, with the same video.
+					eq(lessons.status, "published"),
+					eq(lessons.videoKey, lesson.videoKey),
 					sql`${lessons.streamClaim} IS ${lesson.streamClaim}`,
 					sql`${lessons.streamUid} IS ${lesson.streamUid}`,
 					sql`${lessons.streamStatus} IS ${lesson.streamStatus}`,
 				),
 			)
 			.returning({ claim: lessons.streamClaim });
-		if (!claimed.length) return "Another job is copying it.";
-		// An earlier copy (failed, of a replaced video, or in another account) goes.
-		if (lesson.streamUid)
-			await queueStreamDelete(env, lesson.streamUid, lesson.streamAccount ?? accountId);
+		if (!claimed.length) return "Another job is copying it, or the lesson changed.";
+		// An earlier copy in this account (failed, or of a replaced video) goes. One in another
+		// account stays there, as the README says: the owner may still use that account.
+		if (lesson.streamUid && lesson.streamAccount === accountId)
+			await queueStreamDelete(env, lesson.streamUid, accountId);
 		lesson.streamClaim = claimed[0].claim;
 	}
 
@@ -295,7 +309,8 @@ export async function startStreamCopy(
 			.where(and(eq(lessons.id, lesson.id), eq(lessons.streamClaim, lesson.streamClaim!)));
 		return `Stream refused it: ${message(error)}`;
 	}
-	// Saved before anything else can fail, so no retry ever uploads it twice.
+	// Saved before anything else can fail, so no retry ever uploads it twice. Only while the
+	// lesson still has the video that was copied (it may have been replaced meanwhile).
 	const saved = await db
 		.update(lessons)
 		.set({ streamUid: uid })
@@ -305,6 +320,8 @@ export async function startStreamCopy(
 				eq(lessons.streamClaim, lesson.streamClaim!),
 				isNull(lessons.streamUid),
 				eq(lessons.streamKey, lesson.videoKey),
+				eq(lessons.videoKey, lesson.videoKey),
+				eq(lessons.streamAccount, accountId),
 			),
 		)
 		.returning({ id: lessons.id });
@@ -328,6 +345,29 @@ async function markMissing(db: Db, lessonId: string, uid: string) {
 			streamError: "The video is no longer on Stream. Send it again.",
 		})
 		.where(and(eq(lessons.id, lessonId), eq(lessons.streamUid, uid)));
+}
+
+/**
+ * Saves the playback host Stream reported, and nothing else, into the settings of the account
+ * it came from: a job that started before Check Stream switched accounts can't put the old
+ * account or key back.
+ */
+async function saveCustomerHost(db: Db, accountId: string, hls: string | null | undefined) {
+	const host = customerHostOf(hls ?? null);
+	if (!host) return;
+	await db
+		.update(settings)
+		.set({
+			value: sql`json_set(${settings.value}, '$.customerHost', ${host})`,
+			updatedAt: new Date(),
+		})
+		.where(
+			and(
+				eq(settings.key, "video.stream"),
+				sql`json_extract(${settings.value}, '$.accountId') = ${accountId}`,
+				sql`json_extract(${settings.value}, '$.customerHost') IS NOT ${host}`,
+			),
+		);
 }
 
 /** Job: is this copy ready? Saves the result, or checks again later. */
@@ -369,9 +409,7 @@ export async function checkStreamCopy(
 				streamCheckedAt: new Date(),
 			})
 			.where(thisCopy);
-		const host = customerHostOf(state.hls);
-		if (host && host !== stream.customerHost && accountId === stream.accountId)
-			await setSetting(db, "video.stream", { ...stream, customerHost: host }, null);
+		await saveCustomerHost(db, accountId, state.hls);
 		return "Ready on Stream.";
 	}
 	const checks = job.checks ?? 0;
@@ -470,6 +508,8 @@ export async function syncStreamCopies(env: AppEnv, db: Db): Promise<string> {
 	for (const r of ready) {
 		try {
 			const state = await videoState(env, stream.accountId, r.uid!);
+			// Lost if Check Stream ran just as a copy became ready: set it again.
+			if (!stream.customerHost) await saveCustomerHost(db, stream.accountId, state.hls);
 			await db
 				.update(lessons)
 				.set(

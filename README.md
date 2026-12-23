@@ -107,7 +107,7 @@ To use Stream:
 2. Add it to your Worker as the secret `STREAM_API_TOKEN`. Stream uses `R2_ACCOUNT_ID` as the account; without it, it uses the only account the token can see.
 3. In **Settings › System**, choose **Check Stream**, then **Cloudflare Stream**, then **Send existing videos to Stream**. Videos published after that are copied on their own.
 
-Your academy's address must be reachable from the internet, because Stream fetches each video from it. If you point the token at another Cloudflare account, **Send existing videos to Stream** copies everything into the new account; copies in the old one stay there. Deleting a lesson deletes its Stream copy too. Going back to R2 keeps the copies on Stream, and their storage cost, until you delete them in the Stream dashboard.
+Your academy's address must be reachable from the internet, because Stream fetches each video from it. If you point the token at another Cloudflare account, **Send existing videos to Stream** copies everything into the new account. Copies in the old account stay there, and so does their storage cost, until you delete them in that account's Stream dashboard. Deleting a lesson deletes its Stream copy too. Going back to R2 keeps the copies on Stream, and their storage cost, until you delete them in the Stream dashboard.
 
 ### What each costs
 
