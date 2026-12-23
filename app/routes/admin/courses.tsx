@@ -9,11 +9,11 @@ import { data, Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 import {
 	buttonClass,
+	CourseStatus,
 	EmptyState,
 	formatDuration,
 	LangChips,
 	PageTitle,
-	Pill,
 	VisibilityLabel,
 } from "@/components/admin/bits";
 import { AdminHeader } from "@/components/admin/shell";
@@ -58,7 +58,8 @@ export default function Courses({ loaderData }: Route.ComponentProps) {
 	const rows = useMemo(
 		() =>
 			loaderData.courses.filter((c) => {
-				if (filter === "Published" && c.publishedCount === 0) return false;
+				if (filter === "Published" && (c.publishedCount === 0 || c.visibility === "hidden"))
+					return false;
 				if (filter === "Drafts" && c.publishedCount > 0) return false;
 				return !q.trim() || c.title.toLowerCase().includes(q.trim().toLowerCase());
 			}),
@@ -261,9 +262,10 @@ export default function Courses({ loaderData }: Route.ComponentProps) {
 												)}
 											>
 												<span className="flex flex-col items-start gap-1">
-													<Pill tone={c.publishedCount ? "ok" : "off"}>
-														{c.publishedCount ? "Published" : "Draft"}
-													</Pill>
+													<CourseStatus
+														published={c.publishedCount > 0}
+														visibility={c.visibility}
+													/>
 													{c.inReview ? (
 														<span className="text-xs text-amber-800">
 															{c.inReview}{" "}

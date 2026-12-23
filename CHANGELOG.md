@@ -18,6 +18,16 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - The player: "Start over" and other jumps before playback starts (to 0 too) beat the saved place, on hls.js, Safari's HLS and the MP4. A lesson whose video is replaced while the page is open gets a fresh player on the new video, while new links to the same video still don't restart it. Switching to the MP4 after an HLS error keeps playing even when the browser already shows the video as paused.
 - README: how to turn Stream on, and what R2 and Stream cost.
 
+### Fixes from the retest
+
+- A failed exam shows its result (score, questions missed, tries left) with "Try again" when there's no wait between tries. Before, it went straight back to the start form.
+- Reviewing a folder: the browser finds each chapter's image in the video, and sets the order and start times from it. A chapter starts where the captions say its title, else at the biggest change of picture. If any image has no clear match, the times stay evenly spaced and are marked as estimates. Chapters kept from a replaced video, and the admin's own edits, are left alone.
+- "Delete course" is always on a course's Details tab. With videos in the course it's off, and says to delete them first.
+- A hidden course shows "Hidden" instead of "Published", in the list and on its page, and the Published filter leaves it out.
+- Web addresses in course and video descriptions are links.
+- Hebrew names line up with the other languages on Languages and Review.
+- `/favicon.ico` serves the academy's favicon, or a default one, instead of a 404.
+
 ## 1.2.1 (unreleased): fixes from the UI test pass
 
 - Switching language from the account menu after signing in on the home page went to `/es/_` and an error page. Data requests for `/` and other paths ending in a slash (`/_.data`) are now read correctly, and the switch uses the address bar.

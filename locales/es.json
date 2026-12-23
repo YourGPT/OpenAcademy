@@ -332,6 +332,8 @@
 		"failTitle": "Casi: {score} de {total}",
 		"failNeed": "Necesitas {pass} para aprobar.",
 		"failBody": "Vuelve a ver estos capítulos e inténtalo de nuevo en {hours} horas.",
+		"failReady": "Vuelve a ver estos capítulos e inténtalo de nuevo cuando quieras.",
+		"tryAgain": "Intentarlo de nuevo",
 		"triesLeft": {
 			"one": "Te queda {count} intento.",
 			"other": "Te quedan {count} intentos."

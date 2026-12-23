@@ -12,6 +12,7 @@ import { files } from "./files";
 import { queue, scheduled } from "./jobs";
 import { serveObject, verifyMediaSignature } from "./lib/media";
 import { getSession } from "./lib/session";
+import { getSetting } from "./lib/settings";
 import { getSiteInfo } from "./services/site";
 import { loadTheme } from "./services/theme";
 
@@ -19,6 +20,8 @@ const requestHandler = createRequestHandler(
 	() => import("virtual:react-router/server-build"),
 	import.meta.env.MODE,
 );
+
+const DEFAULT_FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="11" fill="#18181b"/><g transform="translate(10 10) scale(1.1667)" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/></g></svg>`;
 
 const app = new Hono<{ Bindings: AppEnv }>();
 
@@ -55,6 +58,17 @@ app.get("/media/*", async (c) => {
 		return c.text("This link has expired. Reload the page.", 403);
 	}
 	return serveObject(c.env.FILES, key, c.req.raw);
+});
+
+/**
+ * Browsers ask for this on their own. The academy's favicon, else the default mark: the same
+ * graduation cap on a dark tile as BrandMark (from Lucide, ISC license).
+ */
+app.get("/favicon.ico", async (c) => {
+	const key = await getSetting(getDb(c.env.DB), "branding.faviconKey");
+	c.header("cache-control", "public, max-age=3600");
+	if (key) return c.redirect(`/files/${key}`);
+	return c.body(DEFAULT_FAVICON, 200, { "content-type": "image/svg+xml" });
 });
 
 app.all("*", async (c) => {

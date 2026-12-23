@@ -50,6 +50,19 @@ export const VISIBILITY = {
 	hidden: { label: "Hidden", icon: EyeOff },
 } as const;
 
+/** A course's badge. Hidden wins over Published: learners can't see a hidden course. */
+export function CourseStatus({
+	published,
+	visibility,
+}: {
+	published: boolean;
+	visibility: keyof typeof VISIBILITY;
+}) {
+	if (!published) return <Pill tone="off">Draft</Pill>;
+	if (visibility === "hidden") return <Pill tone="off">Hidden</Pill>;
+	return <Pill tone="ok">Published</Pill>;
+}
+
 export function VisibilityLabel({ value }: { value: keyof typeof VISIBILITY }) {
 	const v = VISIBILITY[value];
 	return (

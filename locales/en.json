@@ -332,6 +332,8 @@
 		"failTitle": "Almost: {score} of {total}",
 		"failNeed": "You need {pass} to pass.",
 		"failBody": "Rewatch these chapters, then try again in {hours} hours.",
+		"failReady": "Rewatch these chapters, then try again when you're ready.",
+		"tryAgain": "Try again",
 		"triesLeft": {
 			"one": "{count} try left.",
 			"other": "{count} tries left."

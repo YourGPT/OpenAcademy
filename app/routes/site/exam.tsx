@@ -84,7 +84,8 @@ export async function loader({ params, context, request }: Route.LoaderArgs) {
 		exam &&
 		state.lastAttempt &&
 		!state.lastAttempt.passed &&
-		(state.status === "waiting" || state.status === "out-of-tries")
+		// "ready" too: with no wait between tries, a failed learner is ready again at once.
+		["waiting", "out-of-tries", "ready"].includes(state.status)
 	) {
 		const row = await db
 			.select()
@@ -145,6 +146,8 @@ function usePath() {
 function ExamIntro({ d }: { d: Data }) {
 	const t = useT();
 	const path = usePath();
+	// After a failed try: the result first, then the start form when they choose to go again.
+	const [tryingAgain, setTryingAgain] = useState(false);
 	const back = (
 		<Link
 			to={path(`/courses/${d.course.slug}`)}
@@ -202,11 +205,11 @@ function ExamIntro({ d }: { d: Data }) {
 			</>
 		);
 	}
-	if ((d.status === "waiting" || d.status === "out-of-tries") && d.last) {
+	if (d.last && !tryingAgain) {
 		return (
 			<>
 				{back}
-				<FailResult d={d} result={d.last} />
+				<FailResult d={d} result={d.last} onTryAgain={() => setTryingAgain(true)} />
 			</>
 		);
 	}
@@ -339,7 +342,15 @@ function StartForm({ d }: { d: Data }) {
 
 type Result = MissedResult;
 
-function FailResult({ d, result }: { d: Data; result: Result }) {
+function FailResult({
+	d,
+	result,
+	onTryAgain,
+}: {
+	d: Data;
+	result: Result;
+	onTryAgain: () => void;
+}) {
 	const t = useT();
 	const locale = useLocale();
 	const timeZone = useTimeZone();
@@ -364,15 +375,27 @@ function FailResult({ d, result }: { d: Data; result: Result }) {
 					<p className="m-0 text-sm text-zinc-700">{t("exam.lastTry")}</p>
 				) : (
 					<p className="m-0 text-sm leading-relaxed text-zinc-700">
-						{t("exam.failBody", { hours: result.cooldownHours })}{" "}
+						{d.status === "ready"
+							? t("exam.failReady")
+							: t("exam.failBody", { hours: result.cooldownHours })}{" "}
 						{t("exam.triesLeft", { count: result.triesLeft })} {t("exam.nextDraw")}
-						{when ? (
+						{when && d.status === "waiting" ? (
 							<span className="mt-1 block font-medium">
 								{t("exam.waiting", { when })}
 							</span>
 						) : null}
 					</p>
 				)}
+				{d.status === "ready" ? (
+					<button
+						type="button"
+						onClick={onTryAgain}
+						className="flex h-10 items-center gap-2 self-start rounded-lg bg-zinc-900 px-4 text-sm font-medium text-zinc-50 hover:bg-zinc-800"
+					>
+						<GraduationCap className="size-4" aria-hidden="true" />
+						{t("exam.tryAgain")}
+					</button>
+				) : null}
 			</section>
 			<MissedList courseSlug={d.course.slug} result={result} />
 			{d.status === "waiting" ? (

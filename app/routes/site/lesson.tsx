@@ -11,6 +11,7 @@ import { ArrowLeft, ArrowRight, Check, CircleDashed, Info, Lock, PlayCircle } fr
 import { useCallback, useEffect, useRef, useState } from "react";
 import { data, Link, useNavigate } from "react-router";
 import { toast } from "sonner";
+import { LinkedText } from "@/components/linked-text";
 import { TutorPanel } from "@/components/player/tutor-panel";
 import {
 	chapterAt,
@@ -512,7 +513,7 @@ function Lesson({ d }: { d: Route.ComponentProps["loaderData"] }) {
 						</h1>
 						{d.lesson.description ? (
 							<p className="m-0 whitespace-pre-wrap text-[15px] leading-relaxed text-zinc-600 [overflow-wrap:anywhere]">
-								{d.lesson.description}
+								<LinkedText text={d.lesson.description} />
 							</p>
 						) : null}
 					</div>

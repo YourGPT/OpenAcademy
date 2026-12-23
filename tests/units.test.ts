@@ -1,5 +1,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { splitLinks } from "../app/components/linked-text";
+import { type Frame, matchFrame, placeChapters, titleSpokenAt } from "../app/lib/chapter-times";
 import { localizedPath, safeNext, splitLocale } from "../app/lib/paths";
 import { translate } from "../locales";
 import { getDb } from "../server/db";
@@ -200,5 +202,68 @@ describe("email senders", () => {
 		);
 		expect(result.via).toBe("log");
 		expect(result.errors[0]).toContain("E_SENDER_NOT_VERIFIED");
+	});
+});
+
+describe("links in descriptions", () => {
+	it("finds web addresses and leaves the sentence's punctuation out", () => {
+		expect(splitLinks("Docs: https://a.test/x?y=1. (See https://b.test/w_(z)) end")).toEqual([
+			{ text: "Docs: " },
+			{ text: "https://a.test/x?y=1", href: "https://a.test/x?y=1" },
+			{ text: ". (See " },
+			{ text: "https://b.test/w_(z)", href: "https://b.test/w_(z)" },
+			{ text: ") end" },
+		]);
+	});
+	it("never links anything but http and https", () => {
+		const text = "javascript:alert(1) data:text/html,x <b>hi</b> ftp://a.test";
+		expect(splitLinks(text)).toEqual([{ text }]);
+	});
+});
+
+describe("chapter times from the video", () => {
+	/** Four pictures, 10 seconds each, a frame a second. */
+	const picture = (n: number) => Array.from({ length: 30 }, (_, i) => (i * 7 + n * 90) % 256);
+	const frames: Frame[] = Array.from({ length: 40 }, (_, time) => ({
+		time,
+		pixels: picture(Math.floor(time / 10)),
+	}));
+	const image = (file: string, title: string, n: number) => ({ file, title, pixels: picture(n) });
+
+	it("orders chapters by the video, and starts them at the change of picture", () => {
+		const images = [
+			image("chapters/end.webp", "End", 2),
+			image("chapters/intro.webp", "Intro", 0),
+			image("chapters/middle.webp", "Middle", 1),
+		];
+		const found = placeChapters(frames, images, []);
+		expect(found?.map((c) => c.file)).toEqual([
+			"chapters/intro.webp",
+			"chapters/middle.webp",
+			"chapters/end.webp",
+		]);
+		expect(found?.map((c) => c.startSec)).toEqual([0, 10, 20]);
+	});
+	it("starts a chapter where the captions say its title, even across two cues", () => {
+		const cues = [
+			{ start: 1, text: "Live now" }, // before the previous chapter's image: not this one
+			{ start: 6.4, text: "Next: live" },
+			{ start: 7, text: "now, in the app." },
+		];
+		expect(titleSpokenAt(cues, "Live now", 3, 12)).toBe(6.4);
+		const middle = [image("a", "Intro", 0), image("b", "Live now", 1)];
+		const late = frames.map((f) => (f.time < 3 ? f : { ...f, pixels: picture(1) }));
+		expect(placeChapters(late, middle, [{ start: 2.7, text: "Live now" }])?.[1].startSec).toBe(
+			2,
+		);
+	});
+	it("gives up when an image isn't in the video, or two show the same moment", () => {
+		expect(
+			matchFrame(
+				frames,
+				picture(0).map((v) => 255 - v),
+			),
+		).toBeNull();
+		expect(placeChapters(frames, [image("a", "A", 0), image("b", "B", 0)], [])).toBeNull();
 	});
 });

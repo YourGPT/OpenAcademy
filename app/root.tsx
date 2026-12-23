@@ -98,7 +98,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 				/>
 				<Meta />
 				<Links />
-				{data?.site.faviconUrl ? <link rel="icon" href={data.site.faviconUrl} /> : null}
+				<link rel="icon" href={data?.site.faviconUrl ?? "/favicon.ico"} />
 				{data?.preview ? <meta name="robots" content="noindex" /> : null}
 				{theme ? (
 					// The template's colors, corners and fonts, then the academy's own CSS.
