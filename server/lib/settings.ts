@@ -48,6 +48,23 @@ export interface SettingValues {
 		error: string | null;
 		corsOrigin: string | null;
 	};
+	/** Where lessons play from: R2 (the uploaded MP4) or Cloudflare Stream (adaptive HLS). */
+	"video.delivery": "r2" | "stream";
+	/**
+	 * Cloudflare Stream: the account, the key that signs playback tokens, the customer host that
+	 * serves them, and the last check. Holds a private key, so it's never exported.
+	 */
+	"video.stream": {
+		accountId: string | null;
+		keyId: string | null;
+		/** The signing key's JWK, base64-encoded as Stream returns it. */
+		jwk: string | null;
+		/** customer-<code>.cloudflarestream.com, learned from the first video that's ready. */
+		customerHost: string | null;
+		checkedAt: number | null;
+		ok: boolean;
+		error: string | null;
+	};
 	/** Stands in for SESSION_SECRET until it is set as a Worker secret. */
 	"auth.fallbackSecret": string | null;
 	/** The academy's certificate design (see server/certificates/design.ts). Courses can override it. */
@@ -103,6 +120,16 @@ export const SETTING_DEFAULTS: SettingValues = {
 	"languages.options": { matchBrowser: true, keepProgress: true },
 	"email.status": { via: null, lastSentAt: null, lastError: null, lastErrorAt: null },
 	"r2.status": { checkedAt: null, ok: false, error: null, corsOrigin: null },
+	"video.delivery": "r2",
+	"video.stream": {
+		accountId: null,
+		keyId: null,
+		jwk: null,
+		customerHost: null,
+		checkedAt: null,
+		ok: false,
+		error: null,
+	},
 	"auth.fallbackSecret": null,
 	"certificates.design": null,
 	beforeCall: {

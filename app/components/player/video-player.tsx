@@ -38,7 +38,10 @@ export interface PlayerHandle {
 }
 
 export interface VideoPlayerProps {
+	/** The MP4 in R2. Plays when there's no HLS link, and if HLS fails. */
 	videoUrl: string;
+	/** Adaptive HLS from Cloudflare Stream (a signed manifest link), when the lesson is there. */
+	hlsUrl?: string | null;
 	posterUrl: string | null;
 	storyboardUrl: string | null;
 	durationSec: number | null;
@@ -72,6 +75,9 @@ export interface VideoPlayerProps {
 }
 
 const DRIFT = 0.3;
+
+/** hls.js, for browsers without native HLS. Kept out of the server build (Workers size limits). */
+const loadHls = import.meta.env.SSR ? null : () => import("hls.js");
 
 export function formatTime(seconds: number): string {
 	const s = Math.max(0, Math.floor(seconds || 0));
@@ -109,9 +115,21 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 		} = props;
 		const videoRef = useRef<HTMLVideoElement>(null);
 		const audioRef = useRef<HTMLAudioElement>(null);
+		// Signed links change whenever the page reloads its data. The player keeps the ones it
+		// started with, so a refresh never restarts the video (they last hours).
+		const [hlsUrl] = useState(props.hlsUrl ?? null);
+		const [videoSrc] = useState(videoUrl);
+		const [startAt] = useState(props.startAt);
+		// Stream's HLS when there is a link; the R2 MP4 otherwise, or once HLS fails.
+		const [source, setSource] = useState<"hls" | "mp4">(hlsUrl ? "hls" : "mp4");
+		/** Where to pick up after switching from HLS to the MP4. */
+		const resumeAt = useRef<{ time: number; play: boolean } | null>(null);
 		const wrapRef = useRef<HTMLDivElement>(null);
 		const [playing, setPlaying] = useState(false);
-		const [time, setTime] = useState(0);
+		// hls.js waits for Play, so show the saved place until then (the MP4 seeks there on load).
+		const [time, setTime] = useState(() =>
+			props.hlsUrl && props.startAt && props.startAt > 1 ? props.startAt : 0,
+		);
 		const [duration, setDuration] = useState(props.durationSec ?? 0);
 		const [muted, setMuted] = useState(false);
 		const [fullscreen, setFullscreen] = useState(false);
@@ -137,12 +155,12 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 		/** Duration and the resume point. Also run on mount: the server-rendered video may load first. */
 		const applyStart = useCallback(
 			(v: HTMLVideoElement) => {
+				setDuration(v.duration || props.durationSec || 0);
 				if (started.current) return;
 				started.current = true;
-				setDuration(v.duration || props.durationSec || 0);
-				if (props.startAt && props.startAt > 1) v.currentTime = props.startAt;
+				if (startAt && startAt > 1) v.currentTime = startAt;
 			},
-			[props.durationSec, props.startAt],
+			[props.durationSec, startAt],
 		);
 
 		useEffect(() => {
@@ -213,6 +231,67 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 			document.addEventListener("fullscreenchange", onChange);
 			return () => document.removeEventListener("fullscreenchange", onChange);
 		}, []);
+
+		// HLS: Safari plays it natively; other browsers through hls.js, loaded only when needed.
+		// hls.js waits for Play before it fetches any video: Stream bills what it delivers.
+		useEffect(() => {
+			const v = videoRef.current;
+			if (!v || !hlsUrl || source !== "hls") return;
+			let done = false;
+			let hls: { destroy: () => void; startLoad: (at?: number) => void } | null = null;
+			const begin = () => {
+				if (!hls) return;
+				// The learner's saved place, or wherever they jumped to before pressing Play.
+				const at =
+					v.currentTime > 0 ? v.currentTime : startAt && startAt > 1 ? startAt : -1;
+				started.current = true;
+				hls.startLoad(at);
+			};
+			const fallBack = () => {
+				if (done) return;
+				done = true;
+				// Read the place first: destroy() resets the video. Before playback started, the
+				// saved place still applies.
+				resumeAt.current = {
+					time: started.current && v.currentTime > 0 ? v.currentTime : (startAt ?? 0),
+					play: started.current && !v.paused,
+				};
+				v.removeEventListener("play", begin);
+				hls?.destroy();
+				hls = null;
+				setSource("mp4");
+			};
+			if (v.canPlayType("application/vnd.apple.mpegurl")) {
+				v.src = hlsUrl;
+				v.addEventListener("error", fallBack, { once: true });
+			} else {
+				(loadHls ? loadHls() : Promise.reject(new Error("hls.js is browser-only")))
+					.then(({ default: Hls }) => {
+						if (done) return;
+						if (!Hls.isSupported()) return fallBack();
+						const player = new Hls({
+							capLevelToPlayerSize: true,
+							autoStartLoad: false,
+						});
+						player.on(Hls.Events.ERROR, (_event, data) => {
+							if (data.fatal) fallBack();
+						});
+						player.loadSource(hlsUrl);
+						player.attachMedia(v);
+						hls = player;
+						// Pressed Play while hls.js was still loading.
+						if (!v.paused) begin();
+						else v.addEventListener("play", begin, { once: true });
+					})
+					.catch(fallBack);
+			}
+			return () => {
+				done = true;
+				v.removeEventListener("error", fallBack);
+				v.removeEventListener("play", begin);
+				hls?.destroy();
+			};
+		}, [hlsUrl, source, startAt]);
 
 		function toggle() {
 			const v = videoRef.current;
@@ -307,12 +386,21 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(
 				{/* biome-ignore lint/a11y/useMediaCaption: captions are drawn over the video from the VTT files */}
 				<video
 					ref={videoRef}
-					src={videoUrl}
+					src={source === "mp4" ? videoSrc : undefined}
 					poster={posterUrl ?? undefined}
 					preload="metadata"
 					playsInline
 					onClick={toggle}
-					onLoadedMetadata={(e) => applyStart(e.currentTarget)}
+					onLoadedMetadata={(e) => {
+						applyStart(e.currentTarget);
+						// Switched from HLS to the MP4: same place, same state.
+						const resume = resumeAt.current;
+						if (resume) {
+							resumeAt.current = null;
+							e.currentTarget.currentTime = resume.time;
+							if (resume.play) void e.currentTarget.play().catch(() => {});
+						}
+					}}
 					onTimeUpdate={(e) => {
 						const t = e.currentTarget.currentTime;
 						setTime(t);

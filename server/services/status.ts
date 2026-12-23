@@ -57,13 +57,14 @@ export async function getServices(env: AppEnv, db: Db): Promise<ServiceRow[]> {
 		}),
 		probe(() => env.FILES.head("__academy_probe")),
 		probe(() => env.KV.get("__academy_probe")),
-		getSettings(db, ["email.status", "r2.status"]).catch(() => null),
+		getSettings(db, ["email.status", "r2.status", "video.delivery"]).catch(() => null),
 	]);
 
 	const senders = emailSenders(env);
 	const emailStatus = stored?.["email.status"];
 	const keys = r2KeyPresence(env);
 	const r2Status = stored?.["r2.status"];
+	const videoDelivery = stored?.["video.delivery"] ?? "r2";
 	const tablesReady = d1.ok && (d1.value?.tables ?? 0) >= 3;
 
 	const email: ServiceRow = (() => {
@@ -170,8 +171,13 @@ export async function getServices(env: AppEnv, db: Db): Promise<ServiceRow[]> {
 			name: "Video streaming",
 			cf: "Stream",
 			usedFor: "Adaptive video, audio tracks",
-			status: env.STREAM_API_TOKEN ? "On" : "Optional · off",
-			tone: env.STREAM_API_TOKEN ? "ok" : "off",
+			status:
+				videoDelivery === "stream" && env.STREAM_API_TOKEN
+					? "Plays lessons"
+					: env.STREAM_API_TOKEN
+						? "Token set · R2 plays lessons"
+						: "Optional · off",
+			tone: videoDelivery === "stream" && env.STREAM_API_TOKEN ? "ok" : "off",
 		},
 		{
 			id: "turnstile",
@@ -277,7 +283,7 @@ export function getEnvRows(env: AppEnv): EnvRow[] {
 		{
 			name: "STREAM_API_TOKEN",
 			kind: "Secret · optional",
-			what: "Adaptive streaming with Cloudflare Stream. Without it, videos play from R2.",
+			what: "Lets lessons play from Cloudflare Stream (choose it under Video delivery). Without it, videos play from R2.",
 			set: Boolean(env.STREAM_API_TOKEN),
 			value: env.STREAM_API_TOKEN ? "hidden" : "",
 		},
