@@ -1,0 +1,12 @@
+{
+	"name": "Midnight",
+	"description": "An example theme from the repo: Studio's layout with ocean blue and sharp corners.",
+	"base": "studio",
+	"preset": "ocean",
+	"mode": "dark",
+	"radius": "sharp",
+	"font": "geist",
+	"headerLayout": "classic",
+	"footerLayout": "columns",
+	"footerDark": false
+}

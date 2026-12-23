@@ -1,0 +1,109 @@
+{
+	"name": "yourgpt-academy",
+	"version": "1.3.0",
+	"private": true,
+	"description": "An open-source video academy with an AI tutor beside every lesson. Runs on your own Cloudflare account.",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/YourGPT/OpenAcademy"
+	},
+	"type": "module",
+	"engines": {
+		"node": ">=22.19.0"
+	},
+	"scripts": {
+		"predev": "node scripts/dev-vars.mjs && npm run db:migrate:local",
+		"dev": "react-router dev",
+		"build": "react-router build",
+		"preview": "npm run build && vite preview",
+		"deploy": "npm run db:migrate:remote && wrangler deploy && node scripts/session-secret.mjs",
+		"db:generate": "drizzle-kit generate",
+		"db:migrate:local": "wrangler d1 migrations apply DB --local",
+		"db:migrate:remote": "wrangler d1 migrations apply DB --remote",
+		"db:seed": "wrangler d1 execute DB --local --file db/seed.sql",
+		"cf-typegen": "wrangler types",
+		"typegen": "wrangler types && react-router typegen",
+		"typecheck": "npm run typegen && tsc -b",
+		"lint": "biome check .",
+		"format": "biome format --write .",
+		"lint:fix": "biome check --write .",
+		"test": "vitest run",
+		"test:watch": "vitest",
+		"test:e2e": "playwright test",
+		"check": "npm run lint && npm run typecheck && npm test",
+		"fonts": "node scripts/woff-to-ttf.mjs"
+	},
+	"cloudflare": {
+		"bindings": {
+			"ADMIN_EMAIL": {
+				"description": "Your email address. It becomes the academy's Owner, and only this address can finish the setup wizard."
+			},
+			"SITE_URL": {
+				"description": "The academy's public address, such as `https://academy.example.com`. Use your `*.workers.dev` address until you add a custom domain."
+			},
+			"EMAIL_FROM": {
+				"description": "The sender for sign-in codes, such as `academy@example.com`. For [Cloudflare Email Sending](https://developers.cloudflare.com/email-service/), it must be on a domain you have onboarded."
+			},
+			"R2_ACCOUNT_ID": {
+				"description": "Your Cloudflare account ID, shown on the right of the Workers & Pages overview. Used with an R2 API token so admins can upload videos straight to R2. You can add it after deploy."
+			},
+			"TURNSTILE_SITE_KEY": {
+				"description": "Optional. The public site key of a [Turnstile](https://developers.cloudflare.com/turnstile/) widget. Set `TURNSTILE_SECRET` too to turn on the bot check on sign-in."
+			}
+		}
+	},
+	"dependencies": {
+		"@fontsource-variable/geist": "^5.3.1",
+		"@fontsource-variable/geist-mono": "^5.3.1",
+		"@fontsource-variable/inter": "^5.3.2",
+		"@fontsource-variable/noto-sans-devanagari": "^5.3.2",
+		"@fontsource-variable/noto-sans-hebrew": "^5.3.1",
+		"@resvg/resvg-wasm": "^2.6.2",
+		"aws4fetch": "^1.0.20",
+		"class-variance-authority": "^0.7.1",
+		"clsx": "^2.1.1",
+		"cn": "^0.5.2",
+		"drizzle-orm": "^0.45.4",
+		"hls.js": "^1.7.5",
+		"hono": "^5.0.3",
+		"input-otp": "^1.5.0",
+		"isbot": "^5.2.6",
+		"lucide-react": "^1.94.0",
+		"pdf-lib": "^1.17.1",
+		"qrcode-generator": "^2.0.4",
+		"radix-ui": "^1.9.1",
+		"react": "^19.3.1",
+		"react-dom": "^19.3.1",
+		"react-router": "^8.5.5",
+		"satori": "^0.67.1",
+		"sonner": "^2.0.8",
+		"tailwind-merge": "^3.7.3",
+		"vaul": "^1.1.2",
+		"worker-mailer": "^1.3.1"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.6.11",
+		"@cloudflare/vite-plugin": "^1.72.3",
+		"@cloudflare/vitest-plugin": "^1.13.0",
+		"@fontsource/geist": "^5.3.1",
+		"@fontsource/geist-mono": "^5.3.1",
+		"@fontsource/instrument-serif": "^5.3.1",
+		"@fontsource/noto-sans-devanagari": "^5.3.2",
+		"@fontsource/noto-sans-hebrew": "^5.3.1",
+		"@playwright/test": "^1.66.1",
+		"@react-router/dev": "^8.5.5",
+		"@tailwindcss/vite": "^4.3.5",
+		"@types/node": "^24.0.0",
+		"@types/react": "^19.2.0",
+		"@types/react-dom": "^19.2.0",
+		"drizzle-kit": "^0.31.11",
+		"tailwindcss": "^4.3.5",
+		"tw-animate-css": "^1.5.0",
+		"typescript": "^7.1.2",
+		"vite": "^8.4.4",
+		"vite-tsconfig-paths": "^6.1.1",
+		"vitest": "~4.1.12",
+		"wrangler": "^4.176.0"
+	}
+}

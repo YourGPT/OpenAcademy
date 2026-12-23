@@ -1,0 +1,23 @@
+{
+	"extends": "./tsconfig.json",
+	"include": [
+		"vite.config.ts",
+		"vitest.config.ts",
+		"react-router.config.ts",
+		"drizzle.config.ts",
+		"playwright.config.ts",
+		"scripts/**/*.mjs",
+		"e2e/**/*.ts"
+	],
+	"compilerOptions": {
+		"composite": true,
+		"strict": true,
+		"types": ["node"],
+		"lib": ["ES2024", "DOM"],
+		"target": "ES2022",
+		"module": "ES2022",
+		"moduleResolution": "bundler",
+		"allowJs": true,
+		"checkJs": false
+	}
+}

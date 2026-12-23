@@ -1,0 +1,89 @@
+# Changelog
+
+This project uses [semantic versioning](https://semver.org). The admin's Settings › System page checks GitHub releases for a newer version.
+
+## 1.3.0 (unreleased): video delivery
+
+- Settings › System › Video delivery: R2 (the default) or Cloudflare Stream. Stream needs `STREAM_API_TOKEN` and a "Check Stream", which finds the account and makes the key that signs playback tokens. The key is never exported.
+- With Stream chosen, a queue job copies each published video from R2 to Stream: Stream fetches a signed link, and a check job follows the copy until it's ready (hourly as a backstop). The R2 copy stays. "Send existing videos to Stream" copies the rest, and failed copies again.
+- A lesson plays from Stream (adaptive HLS with a signed token, under the same access rules as R2) when Stream is chosen and its copy is ready and matches the lesson's current video. Otherwise it plays from R2, and the player falls back to R2 at the same moment if HLS fails. Per-language audio, captions, chapters and progress are unchanged. Safari plays HLS natively; other browsers load hls.js only when needed.
+- Deleting a lesson deletes its Stream copy, and replacing its folder deletes the old copy.
+- Lessons get `stream_status`, `stream_error` and `stream_key` (migration `0007`).
+- Copies never repeat: one job claims each lesson (`stream_claim`), Stream's UID is saved the moment Stream accepts the copy, and a retry of the same job carries on with that copy. Checks carry the copy's UID, so an old check can't touch a newer copy. Each copy records its Stream account, and copies in another account don't count (migration `0008`).
+- The hourly job follows copies in progress, releases claims left by a job that died, and looks up a few ready copies on Stream: a copy deleted there goes back to R2 until it's sent again. A check that finds the copy gone does the same.
+- The player: hls.js fetches no video until Play (Stream bills what it delivers); a refreshed page keeps the links the player started with, so playback doesn't restart; and if HLS fails, the MP4 picks up where it was (or at the saved place, if playback hadn't started).
+- The SQL database download keeps the Stream settings without the private signing key. Successful empty answers from Stream (such as some DELETEs) count as success.
+- README: how to turn Stream on, and what R2 and Stream cost.
+
+## 1.2.1 (unreleased): fixes from the UI test pass
+
+- Switching language from the account menu after signing in on the home page went to `/es/_` and an error page. Data requests for `/` and other paths ending in a slash (`/_.data`) are now read correctly, and the switch uses the address bar.
+- Editors limited to some courses can no longer change the academy-wide course tutor (widget code, project, caption sync, handoff address). On Course tutor they see only their courses' videos and questions, and can write suggested questions only for those videos.
+- "Talk to a person" marks the question the learner just asked as handed off, instead of counting it a second time. Handoffs also keep the chapter and language.
+- The course editor's Learners tab lists who started the course, how far they got, the language they watch in, and whether they passed or got the certificate.
+- The Classic home page shows the learner's next lesson (in any course they've watched, link-only ones included) with "Continue" and their progress, or the first lesson for visitors, with a glimpse of the tutor. Classic course cards have the design's top band, with the first lesson's poster when there is one.
+- Layout: the Classic header no longer wraps or cuts off the academy's name at 1024px (the menu moves into the burger below 1024px and search shrinks to an icon below 1280px); the lesson tutor sits beside the video at laptop widths, and its question box grows instead of cutting off the text; the certificate page fits on phones; the Learners table fits at 1024px.
+- Studio and dark templates: text and buttons over video posters stay white (dark templates had turned them dark).
+- Page builder: a section saved as a component stays in the preview. Saving a component says how many live pages it updates, and which pages use it only in unpublished changes.
+- Signing in from an invite with a different email explains that the invite is for another address, and offers to sign out and use it. The 403 page says who you're signed in as and offers to sign out. Error pages have a title.
+- The video player: Space and K play and pause, the arrows skip 5 seconds and M mutes, on the player and anywhere on the page when nothing else has focus. Focus stays on the player after the big play button, and pausing while the audio track buffers now pauses.
+- Course details: an empty title is marked on the field, and a refused save changes nothing. Save errors are in words, not codes.
+- No more hydration error on Course tutor; dates there and on Settings › System are formatted the same on the server and in the browser. Leftover "arrives in milestone" text removed from Settings › General.
+- Deleting an account also removes the learner's tutor questions, events, sign-in codes, pending team invites and rate-limit counters, and the certificate PDF and images in R2. The audit log keeps its entries, with the email masked.
+- Publishing a folder again (a retry or a double click) updates its lesson instead of making a second one that shares its files. A unique index on `lessons.upload_id` (migration `0006`) stops two at once, and deleting a lesson keeps files another lesson still uses.
+- Large academies: queries no longer list more IDs than D1's 100-value limit. Before, the catalog, Languages, course pages, exam banks, the data export and certification failed once there were about 100 lessons, chapters or questions. Lists now go in slices of 90 (`server/lib/chunks.ts`) or are joined on the course.
+- Exam answers and flags are saved in place in the database, so two answers saved at once both stay.
+- A video counts as watched only when 90% of it has played. Seeking to the end no longer counts, so it no longer unlocks the exam.
+- Editors limited to some courses can't publish a folder into another course, or change which languages the academy offers and its missing-language rule. The Languages page shows them only their courses' titles.
+- A page's video section follows the lesson page's rules: when "Who can watch" asks for sign-in, signed-out visitors get the poster and a link to the lesson; videos from hidden courses aren't shown.
+- Text typed into a form before the page finishes loading is kept. Browser tests wait for the page to hydrate (`data-hydrated` on `<html>`) through one helper, `e2e/helpers.ts`.
+
+## 1.2.0 (unreleased): M5 Customization
+
+- Templates: Classic, Editorial and Studio, plus templates from the repo's `themes/` folder. Switching keeps the logo, menus, pages and translations.
+- The Appearance editor: site name, tagline, logo, dark logo and favicon; five color themes in light, warm, dark or automatic mode; corners; Geist, Inter or serif headings; header layout and parts (announcement bar, search, language switcher, sign-in, a button); footer layout, columns, social links and the "Powered by YourGPT" badge; the home page's sections; the header menu; custom CSS and `<head>` code. Texts per language, a live preview of the real site at three widths, Discard and Publish. Theme files to export and import. The published theme is cached in KV.
+- Pages: a page builder with 16 section types and your components, text per language with the default language filling gaps, styles (background, width, spacing, alignment), who sees each section (desktop, phones, signed-in learners), autosave, publish now or at a set time, duplicate and delete. Pages live at `/<address>` and `/<language>/<address>`, in the sitemap. The home page, All courses (new, at `/courses`) and Before your call take sections around their own content.
+- Components: sections saved as shared components, and code components (HTML, CSS and fields) in a sandboxed iframe with a strict content policy; scripts only when the Owner allows them. Changing one updates every published page that uses it. Two examples ship in `components/`.
+- Team members: invites by email with a role, editors limited to some courses (checked by the API), role changes, removal, moving ownership, the permissions grid and team activity.
+- Learner pages get a footer, and the header follows the theme (with a menu on phones).
+
+## 1.1.0 (unreleased): M4 Growth
+
+- Events in D1 (signed up, course started, video halfway and completed, course completed, exam passed, certificate shared, tutor question, call booked, link opened), kept 90 days and rolled up daily.
+- Overview: active learners, videos watched, course completion and tutor questions for 7, 30 or 90 days, videos per day, learners by language, what people who booked a call did, the top tutor questions, and what needs attention.
+- Learners: search, filters by where they came from and language, progress, questions and last active, a side panel with their courses, certificate, questions and booked call, CSV export, and invites by email.
+- Audiences: rule-based lists with a live count, sent every hour through the job queue to a webhook, n8n, Zapier or Make, signed with HMAC-SHA256, with who joined and who left, retried by the queue on failure. Starter audiences, "Send now", CSV export, and learner events sent on to a webhook every hour.
+- Share links at the site root (`/webinar-dec`), opening "Before your call" or a course in a set language or the visitor's own, with an email gate, an expiry and visit counts.
+- "Before your call": the primer videos, what the call covers and the tutor; with Calendly or Cal.com connected, a personal link per booking with the meeting, add to calendar, reschedule, cancel, and a form for the host, tracking what they watch without sign-in.
+
+## 1.0.0 (unreleased): M3 Certification
+
+- Course exams: a multiple-choice bank per course, 15 questions drawn per attempt (unseen first), 12 right to pass, 3 tries 24 hours apart, answers saved as you go, A–D keys, flags and a question map. Offered in a language only when every question has it, and unlocked when every lesson is watched to 90%.
+- After the exam: the score, the questions missed with the right answer and a link to rewatch the chapter, and a reminder email when the next try opens.
+- Certificates with random `YGA-XXXX-XXXX` IDs stored in D1. One renderer in the Worker (Satori, resvg, pdf-lib) makes the A4 PDF, the 3508 × 2480 image for posts and the verify page's preview, with Devanagari and Hebrew shaped properly.
+- The learner's certificate page: fix the name for 7 days, add to LinkedIn profile, share on LinkedIn, X or Facebook, copy the link, download the PDF and the image.
+- The public `/verify/:id` page (valid, expired, revoked, unknown), with JSON-LD and a social preview image.
+- Admin › Certification: totals, exams by course, recently certified; per course the exam rules, the question bank with CSV import and export per language and a question editor; the certificate designer (Classic, Modern, Badge, Minimal or your own artwork with draggable fields, colors, fonts, layout, what to show, text per language, signatures, expiry) with a live preview and a sample PDF; and the issued list with search, CSV export, revoke and restore.
+- Templates in code in `certificates/`, and a Templates page that shows them all.
+
+## 0.2.0 (unreleased): M2 Learning
+
+- Folder uploads from the admin's browser straight to R2 through presigned URLs (multipart for large files, 15-minute links for one file each). In local development without an R2 token, files go through the Worker.
+- The folder is checked in the browser and on the server, then reviewed: title, course, position, languages found, chapters with thumbnails, start times and titles per language.
+- Courses, the course editor (videos, order, status, language coverage, visibility, newest first, learning path) and Languages (which languages learners can choose, the default, the missing-language rule, hand translation of titles).
+- The Classic home page with learning paths and ⌘K search, the course page and the lesson player: chapters, a storyboard when scrubbing, per-language audio kept in sync with the video, captions, a transcript from the VTT, and resume.
+- My learning: continue watching, completed courses, course news, data export and account deletion.
+- The course tutor panel: suggested questions, the lesson's context sent to the YourGPT widget, "Talk to a person" by email, and caption sync to the chatbot's knowledge.
+- Signed media links with range requests, and public courses in the sitemap.
+
+## 0.1.0 (unreleased): M1 Foundation
+
+- One Worker: Hono serves `/api/*`, React Router renders every page on the server.
+- D1 schema for every goal area, with migrations applied by `npm run deploy`.
+- Bindings for D1, R2, KV, the job queue and its dead-letter queue, Email Sending and an hourly cron.
+- The Deploy to Cloudflare button, with `SESSION_SECRET` made at deploy.
+- The first-run setup wizard, including the R2 key check and the bucket's CORS rule.
+- Email-code sign-in: a popup, the `/sign-in` page and a bottom sheet on phones. Codes go through Email Sending, else `SMTP_URL`, else the Worker's logs. Rate limits per email and IP, and Turnstile when configured.
+- The account menu, with language and course-news settings.
+- The admin shell with five roles, Settings › General and Settings › System.
+- Menus and buttons in English, Español, हिन्दी and עברית, with right-to-left layout for Hebrew.

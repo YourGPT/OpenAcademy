@@ -1,0 +1,31 @@
+import { cloudflare } from "@cloudflare/vite-plugin";
+import { reactRouter } from "@react-router/dev/vite";
+import tailwindcss from "@tailwindcss/vite";
+import { defineConfig } from "vite";
+import { countMigrations, readBucketName, readPackageVersion } from "./scripts/read-wrangler.mjs";
+
+export default defineConfig({
+	plugins: [
+		cloudflare({
+			viteEnvironment: { name: "ssr" },
+			// End-to-end tests use their own local database (scripts/e2e-server.mjs).
+			persistState: process.env.ACADEMY_STATE_DIR
+				? { path: process.env.ACADEMY_STATE_DIR }
+				: true,
+		}),
+		tailwindcss(),
+		reactRouter(),
+	],
+	resolve: {
+		tsconfigPaths: true,
+	},
+	define: {
+		// The R2 binding doesn't expose its bucket's name, and presigned URLs and CORS need it.
+		__R2_BUCKET__: JSON.stringify(readBucketName()),
+		__APP_VERSION__: JSON.stringify(readPackageVersion()),
+		__MIGRATIONS__: JSON.stringify(countMigrations()),
+	},
+	server: {
+		port: 5173,
+	},
+});
