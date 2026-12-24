@@ -4,6 +4,7 @@ import {
 	type BlockField,
 	type BlockType,
 	blockDef,
+	EMAIL_LIMITS,
 	type EmailBlock,
 	type EmailBrand,
 	type EmailDoc,
@@ -13,6 +14,7 @@ import {
 	emailDef,
 	emailProblems,
 	emailVars,
+	fieldLimit,
 	newBlock,
 	sampleVars,
 } from "@server/lib/email-model";
@@ -118,6 +120,10 @@ function problemText(p: EmailProblem): string {
 			return `Keep {code} in the ${localeName(p.detail as Locale)} subject, so it shows in the notification.`;
 		case "link_required":
 			return "This email needs a button that opens {link}, with a label in the default language.";
+		case "too_long":
+			return `${p.detail}${p.locale ? ` in ${localeName(p.locale as Locale)}` : ""} is too long. The limit is ${p.max?.toLocaleString("en")} characters.`;
+		case "too_many_blocks":
+			return `An email can have up to ${p.max} blocks. Remove some.`;
 	}
 }
 
@@ -186,10 +192,24 @@ export function EmailEditor(p: EmailEditorProps) {
 		return () => window.removeEventListener("beforeunload", warn);
 	}, [dirty]);
 
-	const pick = useCallback((id: string) => {
-		setSelected(id);
-		setPanel("block");
+	const blocksRef = useRef<HTMLElement>(null);
+	const panelRef = useRef<HTMLElement>(null);
+	/** On a phone the columns are stacked, so what was opened has to be scrolled to. */
+	const showPanel = useCallback((next: "email" | "library" | "block", back = false) => {
+		setPanel(next);
+		if (!window.matchMedia("(max-width: 767px)").matches) return;
+		requestAnimationFrame(() =>
+			(back ? blocksRef : panelRef).current?.scrollIntoView({ block: "start" }),
+		);
 	}, []);
+	const closePanel = () => showPanel("email", true);
+	const pick = useCallback(
+		(id: string) => {
+			setSelected(id);
+			showPanel("block");
+		},
+		[showPanel],
+	);
 	const update = (id: string, patch: Partial<EmailBlock>) =>
 		setDoc((d) => ({
 			...d,
@@ -207,10 +227,11 @@ export function EmailEditor(p: EmailEditorProps) {
 	const remove = (id: string) => {
 		setDoc((d) => ({ ...d, blocks: d.blocks.filter((b) => b.id !== id) }));
 		setSelected(null);
-		setPanel("library");
+		showPanel("library");
 	};
 
 	async function save() {
+		const sent = doc;
 		setBusy("save");
 		try {
 			const res = await api<{ doc: EmailDoc }>(`/admin/emails/${p.kind}/template`, {
@@ -218,7 +239,8 @@ export function EmailEditor(p: EmailEditorProps) {
 				body: { doc },
 			});
 			setSavedDoc(res.doc);
-			setDoc(res.doc);
+			// What was typed while it saved stays, as an unsaved change.
+			setDoc((now) => (now === sent ? res.doc : now));
 			toast.success("Saved. The next email uses it.");
 		} catch (error) {
 			const found =
@@ -320,7 +342,10 @@ export function EmailEditor(p: EmailEditorProps) {
 				</button>
 			</header>
 			<div className="flex min-h-0 flex-1 max-md:flex-col max-md:overflow-y-auto">
-				<aside className="flex w-[240px] shrink-0 flex-col border-e bg-white max-lg:w-[210px] max-md:w-full max-md:border-b max-md:border-e-0">
+				<aside
+					ref={blocksRef}
+					className="flex w-[240px] shrink-0 flex-col border-e bg-white max-lg:w-[210px] max-md:w-full max-md:border-b max-md:border-e-0"
+				>
 					<div className="flex items-center justify-between px-4 pb-2 pt-4">
 						<h2 className="m-0 text-[13px] font-semibold">Blocks</h2>
 						<span className="text-xs text-muted-foreground">Drag to reorder</span>
@@ -363,7 +388,7 @@ export function EmailEditor(p: EmailEditorProps) {
 						/>
 						<button
 							type="button"
-							onClick={() => setPanel("library")}
+							onClick={() => showPanel("library")}
 							className={cn(
 								"mt-2 flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed text-[13px] font-medium",
 								panel === "library"
@@ -378,7 +403,7 @@ export function EmailEditor(p: EmailEditorProps) {
 					<div className="flex flex-col gap-2 border-t p-3 text-xs text-muted-foreground">
 						<button
 							type="button"
-							onClick={() => setPanel("email")}
+							onClick={() => showPanel("email")}
 							className={cn(
 								"flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[13px] font-medium text-foreground",
 								panel === "email" ? "border-zinc-900" : "hover:bg-zinc-50",
@@ -417,7 +442,10 @@ export function EmailEditor(p: EmailEditorProps) {
 						/>
 					</div>
 				</main>
-				<aside className="flex w-[340px] shrink-0 flex-col overflow-y-auto border-s bg-white max-lg:w-[290px] max-md:w-full max-md:overflow-visible max-md:border-s-0 max-md:border-t">
+				<aside
+					ref={panelRef}
+					className="flex w-[340px] shrink-0 flex-col overflow-y-auto border-s bg-white max-lg:w-[290px] max-md:w-full max-md:overflow-visible max-md:border-s-0 max-md:border-t"
+				>
 					{problems.length ? (
 						<div
 							role="alert"
@@ -441,7 +469,7 @@ export function EmailEditor(p: EmailEditorProps) {
 									),
 								);
 							}}
-							onClose={() => setPanel("email")}
+							onClose={closePanel}
 						/>
 					) : panel === "block" && current ? (
 						<BlockSettings
@@ -450,7 +478,11 @@ export function EmailEditor(p: EmailEditorProps) {
 							lang={lang}
 							defaultLocale={p.defaultLocale}
 							vars={vars}
-							required={current.type === "code" && def.needs === "code"}
+							required={
+								current.type === "code" &&
+								def.needs === "code" &&
+								doc.blocks.filter((b) => b.type === "code").length === 1
+							}
 							onChange={(patch) => update(current.id, patch)}
 							onDuplicate={() =>
 								insert({
@@ -459,7 +491,7 @@ export function EmailEditor(p: EmailEditorProps) {
 								})
 							}
 							onRemove={() => remove(current.id)}
-							onClose={() => setPanel("email")}
+							onClose={closePanel}
 						/>
 					) : (
 						<div className="flex flex-col gap-4 p-4">
@@ -470,6 +502,7 @@ export function EmailEditor(p: EmailEditorProps) {
 								label={`Subject · ${localeName(lang)}`}
 								value={doc.subject[lang] ?? ""}
 								placeholder={doc.subject[p.defaultLocale]}
+								max={EMAIL_LIMITS.line}
 								vars={vars.filter((x) => !x.url)}
 								onChange={(value) =>
 									setDoc((d) => ({
@@ -485,6 +518,7 @@ export function EmailEditor(p: EmailEditorProps) {
 								hint="Shown after the subject in the inbox. Empty: the email's first words."
 								value={doc.preheader[lang] ?? ""}
 								placeholder={doc.preheader[p.defaultLocale]}
+								max={EMAIL_LIMITS.line}
 								vars={vars.filter((x) => !x.url)}
 								onChange={(value) =>
 									setDoc((d) => ({
@@ -792,6 +826,7 @@ function BlockSettings({
 							label={f.perLanguage ? `${f.label} · ${localeName(lang)}` : f.label}
 							hint={f.help}
 							multiline={f.kind === "text"}
+							max={fieldLimit(f.kind)}
 							value={value}
 							placeholder={
 								f.perLanguage ? block.text[defaultLocale]?.[f.key] : undefined
@@ -859,6 +894,7 @@ function TextField({
 	value,
 	placeholder,
 	multiline = false,
+	max,
 	vars,
 	onChange,
 }: {
@@ -868,6 +904,7 @@ function TextField({
 	value: string;
 	placeholder?: string;
 	multiline?: boolean;
+	max: number;
 	vars: EmailVar[];
 	onChange: (value: string) => void;
 }) {
@@ -899,6 +936,16 @@ function TextField({
 			) : (
 				<input {...props} className={inputClass} />
 			)}
+			{value.length > max * 0.9 ? (
+				<span
+					className={cn(
+						"text-xs",
+						value.length > max ? "text-red-700" : "text-muted-foreground",
+					)}
+				>
+					{value.length.toLocaleString("en")} of {max.toLocaleString("en")} characters
+				</span>
+			) : null}
 			{vars.length ? (
 				<span className="flex flex-wrap gap-1">
 					{vars.map((x) => (

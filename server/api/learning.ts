@@ -32,7 +32,7 @@ import { audit } from "../services/accounts";
 import { touchActive, track } from "../services/analytics";
 import { getCourse, listCourses } from "../services/catalog";
 import { courseCompleted, teamLocale } from "../services/email-events";
-import { emailOn, notify } from "../services/emails";
+import { emailOn, emailStatus, notify } from "../services/emails";
 import { courseWatch } from "../services/exams";
 import { getSiteInfo } from "../services/site";
 import { allCourses, lessonBody } from "./course-scope";
@@ -278,12 +278,13 @@ learning.post("/tutor/handoff", requireUser, async (c) => {
 	const site = await getSiteInfo(db);
 	// The same question within the hour is the same request, such as a retry.
 	const asking = await sha256Hex(`${user.id}:${lesson?.id ?? ""}:${question}`);
-	const status = await notify(
+	const key = `tutor-handoff:${asking.slice(0, 24)}:${Math.floor(Date.now() / 3600_000)}`;
+	let status = await notify(
 		c.env,
 		db,
 		{
 			kind: "tutor-handoff",
-			key: `tutor-handoff:${asking.slice(0, 24)}:${Math.floor(Date.now() / 3600_000)}`,
+			key,
 			to,
 			replyTo: user.email,
 			locale: await teamLocale(db, site, to),
@@ -295,6 +296,7 @@ learning.post("/tutor/handoff", requireUser, async (c) => {
 		},
 		{ now: true },
 	);
+	if (status === "duplicate") status = (await emailStatus(db, key)) ?? status;
 	// Usually the learner asked the tutor first: mark that question as handed off rather than
 	// counting it twice.
 	const asked = await db
@@ -340,7 +342,7 @@ learning.post("/tutor/handoff", requireUser, async (c) => {
 			handedOff: true,
 		});
 	}
-	return c.json({ ok: true, delivered: status === "sent" || status === "duplicate" });
+	return c.json({ ok: true, delivered: status === "sent" });
 });
 
 // The chatbot is academy-wide: editors limited to some courses can't change it.

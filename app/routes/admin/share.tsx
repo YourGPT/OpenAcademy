@@ -686,7 +686,8 @@ function BookingDialog({
 						: tool === "cal"
 							? { calSecret: secret }
 							: {}),
-					emailInvitees,
+					// Only a change made here: Settings › Emails has the same switch.
+					...(emailInvitees === d.booking.emailInvitees ? {} : { emailInvitees }),
 					...extra,
 				},
 			},

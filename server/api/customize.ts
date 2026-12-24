@@ -516,8 +516,14 @@ customize.post("/team/invites/:id/resend", requirePermission("team.manage"), asy
 		.where(eq(teamInvites.id, c.req.param("id")))
 		.get();
 	if (!invite || invite.acceptedAt) return apiError(c, 404, "not_found");
-	await resendInvite(c.env, db, invite, c.get("session")!.user, siteOrigin(c.env, c.req.raw));
-	return c.json({ ok: true });
+	const sent = await resendInvite(
+		c.env,
+		db,
+		invite,
+		c.get("session")!.user,
+		siteOrigin(c.env, c.req.raw),
+	);
+	return c.json({ ok: true, sent });
 });
 
 customize.delete("/team/invites/:id", requirePermission("team.manage"), async (c) => {

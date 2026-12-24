@@ -28,6 +28,10 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - Each event sends at most once, each email is retried on its own, and one failure doesn't stop the others.
 - Fixed: the notification switches in Settings › General were saved but did nothing. They now control the matching emails.
 - Fixed: team invites, handoffs and call notes were always in English, and the exam reminder's link ignored the academy's default language.
+- The editor says when a text, subject or number of blocks is over the limit instead of cutting it, and keeps what's typed while a save is running.
+- "Talk to a person" promises a reply by email only when the email went out. Team invites say when their email didn't.
+- Invited learners get emails in the academy's default language until they first sign in, then in the language they signed in with.
+- Settings › General saves only what was changed there, so an older tab can't undo a switch changed under Emails.
 - Tables `email_templates` and `email_sends` (migration `0009`).
 
 ### Fixes from the retest

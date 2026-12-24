@@ -2,6 +2,7 @@ import { type Locale, localeName } from "@locales/index";
 import { getAppContext } from "@server/context";
 import { emailSenders } from "@server/lib/email";
 import {
+	EMAIL_LIMITS,
 	EMAILS,
 	type EmailDef,
 	type EmailGroup,
@@ -9,6 +10,7 @@ import {
 	emailDef,
 	INACTIVE_DAYS,
 	isEmailKind,
+	longFooters,
 } from "@server/lib/email-model";
 import { can } from "@server/lib/permissions";
 import { getSettings } from "@server/lib/settings";
@@ -284,6 +286,7 @@ function LookForm({ d }: { d: Route.ComponentProps["loaderData"] }) {
 		Number(days) >= INACTIVE_DAYS.min &&
 		Number(days) <= INACTIVE_DAYS.max;
 	const validColors = [brand.accent, brand.background].every((x) => /^#[0-9a-f]{6}$/i.test(x));
+	const tooLong = longFooters(brand.footer) as Locale[];
 	const dirty =
 		JSON.stringify(brand) !== JSON.stringify(d.brand) || days !== String(d.inactiveDays);
 
@@ -364,6 +367,12 @@ function LookForm({ d }: { d: Route.ComponentProps["loaderData"] }) {
 								})
 							}
 						/>
+						{tooLong.length ? (
+							<span role="alert" className="text-xs text-red-700">
+								The footer in {tooLong.map(localeName).join(", ")} is too long. The
+								limit is {EMAIL_LIMITS.footer.toLocaleString("en")} characters.
+							</span>
+						) : null}
 					</Field>
 				</div>
 				<Field
@@ -383,7 +392,7 @@ function LookForm({ d }: { d: Route.ComponentProps["loaderData"] }) {
 				</Field>
 				<button
 					type="submit"
-					disabled={!dirty || saving || !validDays || !validColors}
+					disabled={!dirty || saving || !validDays || !validColors || tooLong.length > 0}
 					className={cn(buttonClass.primary, "self-start")}
 				>
 					{saving ? "Saving…" : "Save look and timing"}

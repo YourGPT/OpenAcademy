@@ -64,7 +64,7 @@
 		"certificate-revoked": {
 			"subject": "Tu certificado de {course} fue revocado",
 			"body": "{academy} revocó tu certificado {certificateId} de {course}.\n\nMotivo: {reason}",
-			"note": "Si crees que es un error, responde a este email."
+			"note": "Si crees que es un error, responde a este correo."
 		},
 		"new-video": {
 			"subject": "Nuevo en {course}: {video}",
@@ -80,7 +80,7 @@
 		},
 		"call-booked": {
 			"subject": "Antes de tu llamada con {academy}",
-			"body": "Tu llamada está reservada.\n\nAntes de vernos, unos vídeos cortos responden a las preguntas más habituales. Míralos en tu propia página, en tu idioma.",
+			"body": "Tu llamada está reservada.\n\nAntes de vernos, unos videos cortos responden a las preguntas más habituales. Míralos en tu propia página, en tu idioma.",
 			"button": "Ver antes de la llamada"
 		},
 		"call-focus": {

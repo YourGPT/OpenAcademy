@@ -13,6 +13,7 @@ import {
 	emailProblems,
 	INACTIVE_DAYS,
 	isEmailKind,
+	longFooters,
 	sampleVars,
 } from "../lib/email-model";
 import { hit } from "../lib/rate-limit";
@@ -30,6 +31,8 @@ emailsAdmin.put("/emails/settings", requirePermission("emails.edit"), async (c) 
 	if (!body) return apiError(c, 400, "invalid_body");
 	const db = c.get("db");
 	const actor = c.get("session")!.user.id;
+	const long = longFooters((body.brand as { footer?: unknown } | null | undefined)?.footer);
+	if (long.length) return apiError(c, 422, "footer_too_long", { locales: long });
 	if (body.inactiveDays !== undefined) {
 		const days = Number(body.inactiveDays);
 		if (!Number.isInteger(days) || days < INACTIVE_DAYS.min || days > INACTIVE_DAYS.max)

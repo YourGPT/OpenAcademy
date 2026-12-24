@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { open, reload, signInContext } from "./helpers";
@@ -114,4 +115,129 @@ test("an unsubscribe link that isn't valid says so", async ({ page }) => {
 	await open(page, "/unsubscribe?u=someone&s=wrong");
 	await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 	await expect(page.getByRole("button", { name: /turn/i })).toHaveCount(0);
+});
+
+test("keeps what's typed while saving, and refuses text that's too long", async ({ browser }) => {
+	const page = await adminPage(browser);
+	await open(page, "/admin/emails/welcome");
+	const subject = page.getByLabel("Subject · English");
+	const save = page.getByRole("button", { name: "Save", exact: true });
+
+	let release = () => {};
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	await page.route("**/api/admin/emails/welcome/template", async (route) => {
+		if (route.request().method() === "PUT") await held;
+		await route.continue();
+	});
+	await subject.fill("First version");
+	await save.click();
+	await expect(page.getByRole("button", { name: "Saving…" })).toBeVisible();
+	await subject.fill("Second version");
+	release();
+	await expect(page.getByText("Saved. The next email uses it.")).toBeVisible();
+	await expect(subject).toHaveValue("Second version");
+	await expect(page.getByText("Unsaved changes")).toBeVisible();
+	await save.click();
+	await expect(page.getByText("Unsaved changes")).toHaveCount(0);
+	await reload(page);
+	await expect(subject).toHaveValue("Second version");
+
+	await subject.fill("x".repeat(340));
+	await expect(page.getByRole("alert")).toContainText(
+		"Subject in English is too long. The limit is 300 characters.",
+	);
+	await expect(page.getByText("340 of 300 characters")).toBeVisible();
+	await expect(save).toBeDisabled();
+
+	await page.getByRole("button", { name: "Reset to default" }).click();
+	await page.getByRole("dialog").getByRole("button", { name: "Reset" }).click();
+	await expect(page.getByText("Back to the default, in every language.")).toBeVisible();
+	await page.context().close();
+});
+
+test("a second code block can be removed, the last one can't", async ({ browser }) => {
+	const page = await adminPage(browser);
+	await open(page, "/admin/emails/sign-in-code");
+	const blocks = page.getByRole("button", { name: "Sign-in code", exact: true });
+	const remove = page.getByRole("button", { name: "Remove", exact: true });
+	await blocks.click();
+	await expect(page.getByText("This email doesn't work without the code")).toBeVisible();
+	await expect(remove).toHaveCount(0);
+	await page.getByRole("button", { name: "Add block" }).click();
+	await page.getByRole("button", { name: /^Sign-in code The 6 digits/ }).click();
+	await expect(blocks).toHaveCount(2);
+	await remove.click();
+	await expect(blocks).toHaveCount(1);
+	await page.context().close();
+});
+
+test("on a phone, the panel of what's tapped comes into view", async ({ browser }) => {
+	const page = await adminPage(browser);
+	await page.setViewportSize({ width: 375, height: 812 });
+	await open(page, "/admin/emails/welcome");
+	await page.getByRole("button", { name: "Add block" }).click();
+	await expect(page.getByRole("heading", { name: "Add a block" })).toBeInViewport();
+	await page.getByRole("button", { name: "Close", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Blocks", exact: true })).toBeInViewport();
+	await page.getByRole("button", { name: "Button", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Button", exact: true })).toBeInViewport();
+	await page.context().close();
+});
+
+test("an older General tab doesn't undo a switch changed under Emails", async ({ browser }) => {
+	const general = await adminPage(browser);
+	await open(general, "/admin/settings");
+	const emails = await general.context().newPage();
+	await open(emails, "/admin/settings/emails");
+	const send = emails.getByRole("switch", { name: "Send Folder ready for review" });
+	await expect(send).toBeChecked();
+	await send.click();
+	await expect(emails.getByText("“Folder ready for review” is off.")).toBeVisible();
+
+	const name = general.locator("label", { hasText: /^Name/ }).getByRole("textbox");
+	const before = await name.inputValue();
+	await name.fill(`${before} 2`);
+	await general.getByRole("button", { name: /^Save/ }).click();
+	await expect(general.getByText("Settings saved")).toBeVisible();
+	await reload(emails);
+	await expect(send).not.toBeChecked();
+
+	// The General tab took over the newer switch, so saving again keeps it too.
+	await name.fill(before);
+	await general.getByRole("button", { name: /^Save/ }).click();
+	await expect(name).toHaveValue(before);
+	await reload(general);
+	await expect(name).toHaveValue(before);
+	await reload(emails);
+	await expect(send).not.toBeChecked();
+	await send.click();
+	await expect(emails.getByText("“Folder ready for review” is on.")).toBeVisible();
+	await general.context().close();
+});
+
+test("turning course news back on survives a reload", async ({ browser }) => {
+	const context = await browser.newContext();
+	const { id } = await signInContext(context, `news-${Date.now()}@playwright.test`);
+	// Signed like the link in an email, with this computer's development key.
+	const vars = readFileSync(new URL("../.dev.vars", import.meta.url), "utf8");
+	const secret = /^SESSION_SECRET=["']?([^"'\n]+)/m.exec(vars)![1];
+	const sig = createHmac("sha256", secret)
+		.update(`unsubscribe:${id}`)
+		.digest("base64url")
+		.slice(0, 32);
+	const page = await context.newPage();
+	await open(page, `/unsubscribe?u=${id}&s=${sig}`);
+	const on = page.getByRole("button", { name: "Turn course news back on" });
+	await on.click();
+	await expect(page.getByText("Course news is on again.")).toBeVisible();
+	await expect(page).toHaveURL(/news=on/);
+	await reload(page);
+	await expect(page.getByText("Course news is on again.")).toBeVisible();
+	await expect(on).toHaveCount(0);
+	// The link in the email still unsubscribes.
+	await open(page, `/unsubscribe?u=${id}&s=${sig}`);
+	await expect(on).toBeVisible();
+	await context.close();
 });

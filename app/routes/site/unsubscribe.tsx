@@ -16,7 +16,8 @@ export const handle = { footer: false };
 export async function loader({ request, context }: Route.LoaderArgs) {
 	const { env, db } = getAppContext(context);
 	const params = new URL(request.url).searchParams;
-	return { valid: !!(await unsubscribeUser(env, db, params.get("u"), params.get("s"))) };
+	const user = await unsubscribeUser(env, db, params.get("u"), params.get("s"));
+	return { valid: !!user, optedIn: !!user?.newsOptIn };
 }
 
 export function meta({ matches }: Route.MetaArgs) {
@@ -35,8 +36,10 @@ export default function Unsubscribe({ loaderData }: Route.ComponentProps) {
 	const t = useT();
 	const locale = useLocale();
 	const { site } = useRootData();
-	const [params] = useSearchParams();
-	const [state, setState] = useState<"working" | "off" | "on" | "error">("working");
+	const [params, setParams] = useSearchParams();
+	// "Turn back on" is kept in the address, so a reload doesn't unsubscribe them again.
+	const kept = params.get("news") === "on" && loaderData.optedIn;
+	const [state, setState] = useState<"working" | "off" | "on" | "error">(kept ? "on" : "working");
 	const query = params.toString();
 	const started = useRef(false);
 	const change = useCallback(
@@ -45,17 +48,26 @@ export default function Unsubscribe({ loaderData }: Route.ComponentProps) {
 			try {
 				await api(`/email/${action}?${query}`, { method: "POST" });
 				setState(action === "unsubscribe" ? "off" : "on");
+				setParams(
+					(prev) => {
+						const next = new URLSearchParams(prev);
+						if (action === "resubscribe") next.set("news", "on");
+						else next.delete("news");
+						return next;
+					},
+					{ replace: true, preventScrollReset: true },
+				);
 			} catch {
 				setState("error");
 			}
 		},
-		[query],
+		[query, setParams],
 	);
 	useEffect(() => {
 		if (!loaderData.valid || started.current) return;
 		started.current = true;
-		void change("unsubscribe");
-	}, [loaderData.valid, change]);
+		if (!kept) void change("unsubscribe");
+	}, [loaderData.valid, kept, change]);
 	const button =
 		"inline-flex h-10 items-center rounded-lg border px-4 text-sm font-medium text-foreground no-underline hover:bg-zinc-50";
 	return (

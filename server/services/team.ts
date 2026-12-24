@@ -104,9 +104,9 @@ async function sendInviteEmail(
 	db: Db,
 	invite: InviteRow,
 	opts: { origin: string; inviterName: string },
-) {
+): Promise<boolean> {
 	const locale = await teamLocale(db, await getSiteInfo(db), invite.email);
-	await notify(
+	const status = await notify(
 		env,
 		db,
 		{
@@ -123,6 +123,7 @@ async function sendInviteEmail(
 		},
 		{ now: true },
 	);
+	return status === "sent";
 }
 
 export async function inviteMembers(
@@ -135,8 +136,14 @@ export async function inviteMembers(
 		actor: { id: string; name: string | null; email: string; role: Role | null };
 		origin: string;
 	},
-): Promise<{ invited: string[]; skipped: { email: string; reason: string }[] }> {
+): Promise<{
+	invited: string[];
+	/** Invited, but the email with the link didn't go out. */
+	unsent: string[];
+	skipped: { email: string; reason: string }[];
+}> {
 	const invited: string[] = [];
+	const unsent: string[] = [];
 	const skipped: { email: string; reason: string }[] = [];
 	for (const email of input.emails) {
 		const existing = await db.select().from(users).where(eq(users.email, email)).get();
@@ -157,7 +164,7 @@ export async function inviteMembers(
 			})
 			.returning()
 			.get())!;
-		await sendInviteEmail(env, db, invite, {
+		const sent = await sendInviteEmail(env, db, invite, {
 			origin: input.origin,
 			inviterName: input.actor.name || input.actor.email,
 		});
@@ -165,27 +172,33 @@ export async function inviteMembers(
 			text: `invited ${email} as ${ROLE_LABELS[input.role]}`,
 		});
 		invited.push(email);
+		if (!sent) unsent.push(email);
 	}
-	return { invited, skipped };
+	return { invited, unsent, skipped };
 }
 
+/** Returns whether the email went out. */
 export async function resendInvite(
 	env: AppEnv,
 	db: Db,
 	invite: InviteRow,
 	actor: { id: string; name: string | null; email: string },
 	origin: string,
-) {
+): Promise<boolean> {
 	const fresh = (await db
 		.update(teamInvites)
 		.set({ createdAt: new Date() })
 		.where(eq(teamInvites.id, invite.id))
 		.returning()
 		.get())!;
-	await sendInviteEmail(env, db, fresh, { origin, inviterName: actor.name || actor.email });
+	const sent = await sendInviteEmail(env, db, fresh, {
+		origin,
+		inviterName: actor.name || actor.email,
+	});
 	await audit(db, actor.id, "team.invite_resend", invite.id, {
 		text: `sent the invite to ${invite.email} again`,
 	});
+	return sent;
 }
 
 /** A verified sign-in can use the pending invite. An existing session must supply the exact link. */
