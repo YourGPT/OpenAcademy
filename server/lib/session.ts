@@ -19,6 +19,8 @@ export interface SessionUser {
 	role: Role | null;
 	/** Editors limited to some courses: their course IDs. Null means all courses. */
 	courseAccess: string[] | null;
+	/** Invited by an admin, or booked a call: may watch when it's "Invited people only". */
+	invited: boolean;
 }
 
 export interface CurrentSession {
@@ -111,6 +113,7 @@ export async function getSession(
 			newsOptIn: users.newsOptIn,
 			role: users.role,
 			courseAccess: users.courseAccess,
+			invitedAt: users.invitedAt,
 		})
 		.from(sessions)
 		.innerJoin(users, eq(users.id, sessions.userId))
@@ -134,6 +137,7 @@ export async function getSession(
 			newsOptIn: row.newsOptIn,
 			role: row.role,
 			courseAccess: row.role === "editor" ? (row.courseAccess ?? null) : null,
+			invited: !!row.invitedAt,
 		},
 	};
 }

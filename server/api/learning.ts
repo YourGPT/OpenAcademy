@@ -27,6 +27,7 @@ import { getSetting, setSetting } from "../lib/settings";
 import { parseWidgetId } from "../lib/tutor";
 import { guestUserId } from "../lib/visitor";
 import { formatClock } from "../lib/vtt";
+import { watchGate } from "../services/access";
 import { deleteAccount } from "../services/account-deletion";
 import { audit } from "../services/accounts";
 import { touchActive, track } from "../services/analytics";
@@ -92,6 +93,8 @@ async function viewerId(c: Parameters<typeof requireUser>[0]): Promise<string | 
 learning.post("/progress", async (c) => {
 	const userId = await viewerId(c);
 	if (!userId) return apiError(c, 401, "sign_in_required");
+	const user = c.get("session")?.user;
+	if (user && (await watchGate(c.get("db"), user))) return apiError(c, 403, "not_invited");
 	const body = await readJson<{
 		lessonId: string;
 		positionSec: number;

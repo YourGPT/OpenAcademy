@@ -198,7 +198,9 @@
 		"watching": "Viendo",
 		"preview": "Vista previa: este video aún no está publicado. Solo tu equipo puede verlo.",
 		"signInRequired": "Inicia sesión para ver",
-		"signInRequiredSub": "Esta academia pide iniciar sesión con tu correo antes de ver los videos."
+		"signInRequiredSub": "Esta academia pide iniciar sesión con tu correo antes de ver los videos.",
+		"inviteRequired": "Solo para personas invitadas",
+		"inviteRequiredSub": "Has iniciado sesión como {email}, un correo que no tiene invitación. Pide a la academia que lo invite."
 	},
 	"tutor": {
 		"title": "Tutor del curso",

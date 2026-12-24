@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { components, pages, shareLinks, teamInvites } from "../../db/schema";
 import { isValidEmail, normalizeEmail, siteOrigin } from "../env";
 import { isReservedAddress } from "../lib/addresses";
+import { parseDate } from "../lib/dates";
 import {
 	builtinName,
 	cleanSection,
@@ -288,9 +289,9 @@ customize.post("/pages/:id/publish", requirePermission("pages.edit"), async (c) 
 	const body = await readJson<{ publishAt: string | null }>(c);
 	let publishAt: Date | null = null;
 	if (body?.publishAt) {
-		const t = Date.parse(body.publishAt);
-		if (!Number.isFinite(t)) return apiError(c, 400, "invalid_date");
-		publishAt = t > Date.now() ? new Date(t) : null;
+		const at = parseDate(body.publishAt);
+		if (!at) return apiError(c, 400, "invalid_date");
+		publishAt = at.getTime() > Date.now() ? at : null;
 	}
 	if (page.kind === "builtin") publishAt = null;
 	const db = c.get("db");

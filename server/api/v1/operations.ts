@@ -764,7 +764,7 @@ const ACADEMY_OPERATIONS: Operation[] = [
 		name: "get_learner",
 		title: "Get a learner",
 		description:
-			"One learner: progress in each course, certificates, latest questions to the tutor, and their booked call.",
+			"One learner: progress in each course, certificates, latest questions to the tutor, their booked call, and what they asked the host to focus on.",
 		method: "GET",
 		path: "/learners/{learnerId}",
 		access: "read",
@@ -779,6 +779,11 @@ const ACADEMY_OPERATIONS: Operation[] = [
 					createdAt: iso(d.createdAt),
 					lastActive: iso(d.lastActive),
 					courses: d.courses.map((c) => ({ ...c, lastAt: iso(c.lastAt) })),
+					callNotes: d.callNotes.map((n) => ({
+						...n,
+						meetingAt: iso(n.meetingAt),
+						sentAt: iso(n.sentAt),
+					})),
 					// Their personal link and the meeting's links open without signing in.
 					booking: d.booking
 						? {
@@ -982,7 +987,7 @@ const ACADEMY_OPERATIONS: Operation[] = [
 			timeZone: needed("IANA time zone, such as Europe/Madrid.", 64),
 			accessMode: choice(
 				["public", "email", "invite"],
-				"public: everyone. email: after signing in. invite: only people you added.",
+				"public: everyone. email: after signing in. invite: people invited with invite_learners, guests with a booked call, and the team.",
 			),
 			notifications: {
 				type: "object",

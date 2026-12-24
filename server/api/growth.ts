@@ -3,7 +3,7 @@
  * send now, CSV, the events webhook), Share links and the "Before your call" page settings.
  */
 
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { Hono } from "hono";
 import { audienceSends, audiences, courses, pages, shareLinks } from "../../db/schema";
 import { LOCALES } from "../../locales";
@@ -11,6 +11,7 @@ import type { Db } from "../db";
 import { type AppEnv, isValidEmail, normalizeEmail, siteOrigin } from "../env";
 import { queueAudienceSend } from "../jobs";
 import { randomToken } from "../lib/crypto";
+import { parseDate } from "../lib/dates";
 import { getSetting, type SettingValues, setSetting } from "../lib/settings";
 import { audit, ensureLearner } from "../services/accounts";
 import { eventCounts, TRACKED_EVENTS } from "../services/analytics";
@@ -95,7 +96,16 @@ export async function learnerList(db: Db, query: LearnerQuery) {
 export async function learnerDetail(env: AppEnv, db: Db, userId: string) {
 	const [f] = await learnerFacts(db, { userIds: [userId] });
 	if (!f) return null;
-	const [list, site] = await Promise.all([listCourses(db, "en"), getSiteInfo(db)]);
+	const [list, site, calls] = await Promise.all([
+		listCourses(db, "en"),
+		getSiteInfo(db),
+		db
+			.select({ meetingAt: shareLinks.meetingAt, focus: shareLinks.focus })
+			.from(shareLinks)
+			.where(and(eq(shareLinks.userId, userId), isNotNull(shareLinks.focus)))
+			.orderBy(desc(shareLinks.createdAt))
+			.all(),
+	]);
 	const titles = new Map(list.map((c) => [c.id, c]));
 	const questions = await db.$client
 		.prepare(
@@ -154,6 +164,22 @@ export async function learnerDetail(env: AppEnv, db: Db, userId: string) {
 					url: `${siteOrigin(env)}/b/${f.booking.slug}`,
 				}
 			: null,
+		/** What they asked the host to focus on, for each booked call. */
+		callNotes: calls.map(({ meetingAt, focus }) => {
+			const f = focus as {
+				topics?: string[];
+				teamSize?: string;
+				note?: string;
+				sentAt?: number;
+			};
+			return {
+				meetingAt: meetingAt?.getTime() ?? null,
+				topics: f.topics ?? [],
+				teamSize: f.teamSize ?? null,
+				note: f.note ?? "",
+				sentAt: f.sentAt ?? null,
+			};
+		}),
 		defaultLocale: site.defaultLocale,
 	};
 }
@@ -552,11 +578,16 @@ export async function shareLinkList(env: AppEnv, db: Db) {
 	}));
 }
 
+/** What `linkInput` would leave out. A language the link already has may have been turned off since. */
+function linkProblem(body: Record<string, unknown>, locales: string[], current?: string | null) {
+	if (body.expiresAt && !parseDate(body.expiresAt)) return "invalid_date";
+	const { locale } = body;
+	if (locale && locale !== current && !locales.includes(String(locale))) return "bad_locale";
+	return null;
+}
+
 function linkInput(body: Record<string, unknown>, locales: string[]) {
 	const target = body.target === "course" ? "course" : "before_call";
-	const expires = body.expiresAt
-		? Number(new Date(String(body.expiresAt))) || Number(body.expiresAt)
-		: null;
 	return {
 		name:
 			String(body.name ?? "")
@@ -568,7 +599,7 @@ function linkInput(body: Record<string, unknown>, locales: string[]) {
 			typeof body.locale === "string" && locales.includes(body.locale) ? body.locale : null,
 		requireEmail: body.requireEmail === true,
 		showTutor: body.showTutor !== false,
-		expiresAt: expires && Number.isFinite(expires) ? new Date(expires) : null,
+		expiresAt: body.expiresAt ? parseDate(body.expiresAt) : null,
 		enabled: body.enabled !== false,
 	};
 }
@@ -583,6 +614,8 @@ growth.post("/share-links", requirePermission("share.manage"), async (c) => {
 	const site = await getSiteInfo(db);
 	const slug = cleanSlug(body.slug ?? body.name);
 	if (!slug) return apiError(c, 422, "bad_slug");
+	const problem = linkProblem(body, site.locales as string[]);
+	if (problem) return apiError(c, 422, problem);
 	const values = linkInput(body, site.locales as string[]);
 	if (values.target === "course" && !values.courseId) return apiError(c, 422, "course_required");
 	const clash = await db
@@ -614,6 +647,8 @@ growth.put("/share-links/:id", requirePermission("share.manage"), async (c) => {
 	if (!row) return apiError(c, 404, "not_found");
 	const body = (await readJson<Record<string, unknown>>(c)) ?? {};
 	const site = await getSiteInfo(db);
+	const problem = linkProblem(body, site.locales as string[], row.locale);
+	if (problem) return apiError(c, 422, problem);
 	const values = linkInput(
 		{ ...row, expiresAt: row.expiresAt?.getTime() ?? null, ...body },
 		site.locales as string[],

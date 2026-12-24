@@ -198,7 +198,9 @@
 		"watching": "Watching",
 		"preview": "Preview: this video isn't published yet. Only your team can see it.",
 		"signInRequired": "Sign in to watch",
-		"signInRequiredSub": "This academy asks learners to sign in with their email before watching."
+		"signInRequiredSub": "This academy asks learners to sign in with their email before watching.",
+		"inviteRequired": "Invited people only",
+		"inviteRequiredSub": "You're signed in as {email}, which hasn't been invited. Ask the academy to invite this address."
 	},
 	"tutor": {
 		"title": "Course tutor",

@@ -3,7 +3,14 @@ import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { courses, courseTranslations, languages, pages, teamInvites, users } from "../db/schema";
 import { getDb } from "../server/db";
-import { newSection, type PageDoc, sectionProblems, starterDoc } from "../server/lib/page-model";
+import {
+	newSection,
+	nothingToShow,
+	type PageDoc,
+	sectionProblems,
+	starterDoc,
+} from "../server/lib/page-model";
+import { docProblems } from "../server/lib/page-resolve";
 import { fillTemplate, hiddenByDate, sandboxDocument } from "../server/lib/sandbox";
 import {
 	applyTemplate,
@@ -383,6 +390,51 @@ describe("appearance, pages, components and team", () => {
 		const buttons = newSection("buttons", { text: { buttons: [{ text: "Go", link: "" }] } });
 		expect(sectionProblems(buttons)).toEqual(["button"]);
 		expect(sectionProblems({ ...buttons, hidden: true })).toEqual([]);
+
+		const empty = [
+			"text",
+			"buttons",
+			"columns",
+			"quote",
+			"hero",
+			"faq",
+			"stats",
+			"cta",
+			"html",
+		];
+		for (const type of empty) {
+			expect(sectionProblems(newSection(type)), type).toEqual(["empty"]);
+			expect(nothingToShow(type, {}), type).toBe(true);
+		}
+		// These draw something of their own.
+		for (const type of ["courses", "paths", "tutor", "cert"])
+			expect(sectionProblems(newSection(type)), type).toEqual([]);
+		const rows = newSection("stats", { text: { items: [{ value: "", label: " " }] } });
+		expect(sectionProblems(rows)).toEqual(["empty"]);
+		expect(nothingToShow("quote", { author: "Someone" })).toBe(true);
+		expect(nothingToShow("cta", { text: "Only a line" })).toBe(false);
+	});
+
+	it("asks for a code component's required fields", () => {
+		const field = { label: "Title", type: "text", perLanguage: true, required: true } as const;
+		const components = {
+			c1: {
+				id: "c1",
+				kind: "code" as const,
+				name: "Box",
+				html: "",
+				css: "",
+				fields: [{ key: "title", ...field }],
+				section: null,
+			},
+		};
+		const section = { ...newSection("component"), componentId: "c1" };
+		const problems = (s: typeof section) =>
+			docProblems({ title: {}, description: {}, sections: [s] }, components).map(
+				(p) => p.problem,
+			);
+		expect(problems(section)).toEqual(["empty"]);
+		expect(problems({ ...section, text: { en: { title: "Hi" } } })).toEqual([]);
 	});
 
 	it("matches only links that open the page", () => {

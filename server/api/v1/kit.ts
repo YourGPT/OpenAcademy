@@ -141,6 +141,7 @@ export const answered = (res: Record<string, any>): Result => ({ data: without(r
 export const isoDate = (description: string): Field => ({
 	type: "string",
 	description: `${description} An ISO 8601 date, in UTC unless it has an offset.`,
+	date: true,
 	pattern: "^\\d{4}-\\d{2}-\\d{2}([T ][0-9:.]+(Z|[+-]\\d{2}:?\\d{2})?)?$",
 });
 

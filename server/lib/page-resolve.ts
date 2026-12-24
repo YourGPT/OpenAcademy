@@ -119,9 +119,11 @@ export const fieldsOf =
 /** What the page's visible sections still lack. A shared component's text is in the component. */
 export function docProblems(doc: PageDoc, components: ComponentLookup) {
 	return doc.sections.flatMap((section) => {
-		const shared = section.componentId ? components[section.componentId]?.section : null;
-		return sectionProblems(shared ? { ...shared, hidden: section.hidden } : section).map(
-			(problem) => ({ section, problem }),
-		);
+		const component = section.componentId ? components[section.componentId] : null;
+		const shared = component?.section;
+		return sectionProblems(
+			shared ? { ...shared, hidden: section.hidden } : section,
+			component?.kind === "code" ? component.fields : [],
+		).map((problem) => ({ section, problem }));
 	});
 }

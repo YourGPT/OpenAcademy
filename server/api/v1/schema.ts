@@ -1,3 +1,5 @@
+import { parseDate } from "../../lib/dates";
+
 /**
  * The part of JSON Schema the operations use. The same schema checks the input of the HTTP API and
  * the MCP tools, and is what openapi.json and tools/list publish.
@@ -11,6 +13,8 @@ export interface Field {
 	minLength?: number;
 	maxLength?: number;
 	pattern?: string;
+	/** An ISO 8601 date, which has to exist. */
+	date?: boolean;
 	minimum?: number;
 	maximum?: number;
 	default?: number;
@@ -31,7 +35,7 @@ export function objectField(properties: Fields, required: readonly string[] = []
 
 /** Standard JSON Schema: null as a type, and no unknown fields. */
 export function toJsonSchema(field: Field): Record<string, unknown> {
-	const { nullable, properties, required, items, open, ...rest } = field;
+	const { nullable, properties, required, items, open, date, ...rest } = field;
 	return {
 		...rest,
 		type: nullable ? [field.type, "null"] : field.type,
@@ -63,6 +67,7 @@ export function problems(field: Field, value: unknown, at = ""): string[] {
 				return [`${name} can have ${field.maxLength} characters at most.`];
 			if (field.pattern && !new RegExp(field.pattern).test(value))
 				return [`${name} isn't valid.`];
+			if (field.date && !parseDate(value)) return [`${name} isn't a real date.`];
 			return [];
 		}
 		case "integer":

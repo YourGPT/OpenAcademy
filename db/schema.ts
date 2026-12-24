@@ -57,6 +57,8 @@ export const users = sqliteTable(
 			.default("website"),
 		/** The share link that brought them, if any. */
 		sourceLinkId: text("source_link_id"),
+		/** An admin invited them, or they booked a call. Lets them watch when it's invite only. */
+		invitedAt: ts("invited_at"),
 		createdAt: createdAt(),
 		updatedAt: updatedAt(),
 		lastSignInAt: ts("last_sign_in_at"),

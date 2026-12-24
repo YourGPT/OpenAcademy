@@ -102,7 +102,7 @@ describe("pages with a key", () => {
 		expect(scheduled.body.data).toMatchObject({ status: "scheduled", publishAt });
 		expect(await live("later")).toBeNull();
 		expect((await post(`/pages/${id}/publish`, { publishAt: "2026-99-99" })).body.error).toBe(
-			"invalid_date",
+			"invalid_input",
 		);
 		await post(`/pages/${id}/publish`);
 		expect(await live("later")).not.toBeNull();

@@ -62,6 +62,7 @@ const pageId = id("Page ID, from list_pages. Built-in pages are home, courses an
 
 const PROBLEMS: Record<PageProblem, string> = {
 	placeholder: "It still has starter text to write over.",
+	empty: "Its main content, or a field it requires, is empty.",
 	video: "No video is picked.",
 	image: "No image is picked.",
 	embed: "It has no address to embed.",

@@ -372,6 +372,8 @@ certificationAdmin.put("/courses/:id/exam", requirePermission("certification.edi
 
 interface QuestionInput {
 	locale: string;
+	/** Several languages at once, instead of `locale` and its text. */
+	texts: Record<string, { prompt: string; options: string[]; explanation: string }>;
 	prompt: string;
 	options: string[];
 	explanation: string;
@@ -425,6 +427,23 @@ function cleanText(body: Partial<QuestionInput>) {
 	};
 }
 
+const hasText = (text: { prompt: string; options: string[] }) =>
+	!!text.prompt || text.options.some(Boolean);
+
+/** The texts sent, cleaned. Null when one is in a language that doesn't exist. */
+function sentTexts(body: Partial<QuestionInput>, fallback?: string) {
+	const sent =
+		body.texts && typeof body.texts === "object"
+			? Object.entries(body.texts)
+			: [[body.locale ?? fallback ?? "", body] as const];
+	const out = [];
+	for (const [locale, text] of sent) {
+		if (!isLocale(locale)) return null;
+		out.push({ locale, ...cleanText(text ?? {}) });
+	}
+	return out;
+}
+
 certificationAdmin.post(
 	"/courses/:id/exam/questions",
 	requirePermission("certification.edit"),
@@ -433,11 +452,11 @@ certificationAdmin.post(
 		const course = await courseOr404(db, c.req.param("id"));
 		if (!course) return apiError(c, 404, "not_found");
 		const body = (await readJson<QuestionInput>(c)) ?? {};
-		const locale = isLocale(body.locale) ? body.locale : course.originalLocale;
+		const texts = sentTexts(body, course.originalLocale);
+		if (!texts) return apiError(c, 422, "bad_locale");
 		const correct = int(body.correctOption, 0, OPTION_COUNT - 1);
 		if (correct === null) return apiError(c, 422, "bad_correct_option");
-		const text = cleanText(body);
-		if (!text.prompt) return apiError(c, 422, "prompt_required");
+		if (!texts.some((t) => t.prompt)) return apiError(c, 422, "prompt_required");
 		const links = await checkLinks(db, course.id, body.lessonId, body.chapterId);
 		if (!links) return apiError(c, 422, "bad_link");
 		const exam = await ensureExam(db, course.id);
@@ -455,7 +474,9 @@ certificationAdmin.post(
 				chapterId: links.chapter,
 			})
 			.returning();
-		await db.insert(examQuestionTranslations).values({ questionId: q.id, locale, ...text });
+		await db
+			.insert(examQuestionTranslations)
+			.values(texts.filter(hasText).map((t) => ({ questionId: q.id, ...t })));
 		return c.json({ ok: true, id: q.id });
 	},
 );
@@ -475,6 +496,8 @@ certificationAdmin.put(
 		const found = await questionWithCourse(db, c.req.param("id"));
 		if (!found) return apiError(c, 404, "not_found");
 		const body = (await readJson<QuestionInput>(c)) ?? {};
+		const texts = body.texts || body.locale !== undefined ? sentTexts(body) : [];
+		if (!texts) return apiError(c, 422, "bad_locale");
 		const updates: Partial<typeof examQuestions.$inferInsert> = {};
 		if (body.correctOption !== undefined) {
 			const correct = int(body.correctOption, 0, OPTION_COUNT - 1);
@@ -482,34 +505,33 @@ certificationAdmin.put(
 			updates.correctOption = correct;
 		}
 		if (body.lessonId !== undefined || body.chapterId !== undefined) {
-			const links = await checkLinks(
-				db,
-				found.exam.courseId,
-				body.lessonId ?? found.q.lessonId,
-				body.chapterId ?? null,
-			);
+			// Null clears a link. A chapter goes with its lesson.
+			const lessonId = body.lessonId === undefined ? found.q.lessonId : body.lessonId;
+			const chapterId =
+				body.chapterId === undefined && lessonId === found.q.lessonId
+					? found.q.chapterId
+					: body.chapterId;
+			const links = await checkLinks(db, found.exam.courseId, lessonId, chapterId);
 			if (!links) return apiError(c, 422, "bad_link");
 			updates.lessonId = links.lesson;
 			updates.chapterId = links.chapter;
 		}
 		if (Object.keys(updates).length)
 			await db.update(examQuestions).set(updates).where(eq(examQuestions.id, found.q.id));
-		if (body.locale !== undefined) {
-			if (!isLocale(body.locale)) return apiError(c, 422, "bad_locale");
-			const text = cleanText(body);
-			if (!text.prompt && !text.options.some(Boolean)) {
+		for (const { locale, ...text } of texts) {
+			if (!hasText(text)) {
 				await db
 					.delete(examQuestionTranslations)
 					.where(
 						and(
 							eq(examQuestionTranslations.questionId, found.q.id),
-							eq(examQuestionTranslations.locale, body.locale),
+							eq(examQuestionTranslations.locale, locale),
 						),
 					);
 			} else {
 				await db
 					.insert(examQuestionTranslations)
-					.values({ questionId: found.q.id, locale: body.locale, ...text })
+					.values({ questionId: found.q.id, locale, ...text })
 					.onConflictDoUpdate({
 						target: [
 							examQuestionTranslations.questionId,

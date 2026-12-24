@@ -41,7 +41,7 @@ import {
 	X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useBlocker } from "react-router";
+import { Link } from "react-router";
 import { toast } from "sonner";
 import { buttonClass, Pill } from "@/components/admin/bits";
 import {
@@ -57,6 +57,7 @@ import {
 	SortableList,
 	textareaClass,
 } from "@/components/admin/editor-bits";
+import { LeaveDialog, useLeaveGuard } from "@/components/admin/leave-guard";
 import {
 	Dialog,
 	DialogContent,
@@ -181,16 +182,7 @@ export function EmailEditor(p: EmailEditorProps) {
 		[doc, locales, p.defaultLocale],
 	);
 
-	const blocker = useBlocker(
-		({ currentLocation, nextLocation }) =>
-			dirty && currentLocation.pathname !== nextLocation.pathname,
-	);
-	useEffect(() => {
-		if (!dirty) return;
-		const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-		window.addEventListener("beforeunload", warn);
-		return () => window.removeEventListener("beforeunload", warn);
-	}, [dirty]);
+	const blocker = useLeaveGuard(() => dirty);
 
 	const blocksRef = useRef<HTMLElement>(null);
 	const panelRef = useRef<HTMLElement>(null);
@@ -569,35 +561,7 @@ export function EmailEditor(p: EmailEditorProps) {
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>
-			<Dialog
-				open={blocker.state === "blocked"}
-				onOpenChange={(open) => !open && blocker.reset?.()}
-			>
-				<DialogContent>
-					<DialogHeader>
-						<DialogTitle>Leave without saving?</DialogTitle>
-						<DialogDescription>
-							Your changes to this email will be lost.
-						</DialogDescription>
-					</DialogHeader>
-					<DialogFooter className="gap-2">
-						<button
-							type="button"
-							onClick={() => blocker.reset?.()}
-							className={buttonClass.outline}
-						>
-							Stay
-						</button>
-						<button
-							type="button"
-							onClick={() => blocker.proceed?.()}
-							className="inline-flex h-9 items-center rounded-lg bg-red-600 px-3.5 text-sm font-medium text-white hover:bg-red-700"
-						>
-							Leave
-						</button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
+			<LeaveDialog blocker={blocker}>Your changes to this email will be lost.</LeaveDialog>
 		</div>
 	);
 }

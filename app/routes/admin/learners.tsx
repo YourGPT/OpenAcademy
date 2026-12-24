@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { data, Link, useNavigation, useRevalidator, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { buttonClass, EmptyState, PageTitle } from "@/components/admin/bits";
+import { LocalDate } from "@/components/admin/local-date";
 import { AdminHeader } from "@/components/admin/shell";
 import {
 	Dialog,
@@ -421,6 +422,32 @@ function LearnerPanel({ learner: l }: { learner: Detail }) {
 						Open their pre-call page
 					</a>
 				</div>
+			) : null}
+			{l.callNotes.length ? (
+				<section className="flex flex-col gap-2">
+					<h3 className="m-0 text-sm font-semibold">What to cover on the call</h3>
+					<ul className="m-0 flex list-none flex-col gap-2 p-0">
+						{l.callNotes.map((n) => (
+							<li
+								key={`${n.meetingAt}-${n.sentAt}`}
+								className="flex flex-col gap-1 rounded-lg border p-3 text-sm"
+							>
+								{l.callNotes.length > 1 && n.meetingAt ? (
+									<span className="text-xs text-muted-foreground">
+										Call on <LocalDate at={n.meetingAt} time />
+									</span>
+								) : null}
+								{n.topics.length ? <span>{n.topics.join(", ")}</span> : null}
+								{n.teamSize ? <span>Team size: {n.teamSize}</span> : null}
+								{n.note ? (
+									<p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
+										<bdi>{n.note}</bdi>
+									</p>
+								) : null}
+							</li>
+						))}
+					</ul>
+				</section>
 			) : null}
 			<section className="flex flex-col gap-2">
 				<h3 className="m-0 text-sm font-semibold">Courses</h3>

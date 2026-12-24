@@ -46,6 +46,16 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - Keys can't manage keys, the team, ownership or deploy settings, and never see stored secrets. The SQL database download leaves keys out.
 - Table `api_keys` and column `audit_log.api_key_id` (migration `0010`).
 
+### Fixes from the hands-on test
+
+- "Invited people only" now lets in only people invited under Learners, guests with a booked call, and the team. Before, anyone who signed in could watch. **After updating, everyone else is asked to get an invite if this setting is on.** People already invited or booked keep their access (column `users.invited_at`, migration `0011`).
+- When a video asks for sign-in or an invite, its transcript and chapter pictures are held back too.
+- The page builder saves an edit made just before you leave, and asks if it can't. The component editors ask before dropping unsaved changes.
+- The list of unfinished sections includes every section with nothing in it, and code components with an empty required field. A section with nothing in it no longer leaves a blank band on the live page.
+- Exam questions: saving keeps the text typed in every language tab, and "No lesson" clears the rewatch link, in the admin and the API.
+- Share links and scheduled pages refuse dates that don't exist, and share links refuse languages the academy doesn't offer.
+- What a guest asks their host to cover is shown under Learners, even when its email is switched off or fails.
+
 ### Fixes from the retest
 
 - A failed exam shows its result (score, questions missed, tries left) with "Try again" when there's no wait between tries. Before, it went straight back to the start form.

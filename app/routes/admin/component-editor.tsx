@@ -21,11 +21,12 @@ import {
 	Sun,
 	Trash2,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { data, Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { inputClass, Segmented, savedMessage, saveLabel } from "@/components/admin/editor-bits";
 import { FieldInput } from "@/components/admin/field-input";
+import { LeaveDialog, useLeaveGuard } from "@/components/admin/leave-guard";
 import { PageBuilder } from "@/components/admin/page-builder";
 import { CodeFrame } from "@/components/code-frame";
 import { Switch } from "@/components/ui/switch";
@@ -186,7 +187,12 @@ function CodeEditor({ d }: { d: CodeData }) {
 			}),
 		[d.component],
 	);
-	const dirty = JSON.stringify({ name, html, css, fields }) !== saved;
+	const now = JSON.stringify({ name, html, css, fields });
+	/** What was last sent: the server may tidy it, such as spaces around the name. */
+	const [sent, setSent] = useState(saved);
+	const dirty = now !== saved && now !== sent;
+	const deleted = useRef(false);
+	const blocker = useLeaveGuard(() => dirty && !deleted.current);
 	const problems = useMemo(() => htmlProblems(html), [html]);
 	const values = useMemo(() => {
 		const out: Record<string, unknown> = {};
@@ -207,6 +213,7 @@ function CodeEditor({ d }: { d: CodeData }) {
 				method: "PUT",
 				body: { name, html, css, fields },
 			});
+			setSent(now);
 			toast.success(savedMessage(res.pagesUpdated, d.reach.drafts));
 			navigate(".", { replace: true });
 		} catch {
@@ -234,6 +241,7 @@ function CodeEditor({ d }: { d: CodeData }) {
 	async function remove() {
 		try {
 			await api(`/admin/components/${d.component.id}`, { method: "DELETE" });
+			deleted.current = true;
 			toast.success("Component deleted.");
 			navigate("/admin/settings/components");
 		} catch (error) {
@@ -249,6 +257,9 @@ function CodeEditor({ d }: { d: CodeData }) {
 	const lines = source.split("\n").length;
 	return (
 		<div className="flex h-svh flex-col bg-zinc-50">
+			<LeaveDialog blocker={blocker}>
+				Your changes to this component will be lost.
+			</LeaveDialog>
 			<header className="flex h-14 shrink-0 items-center gap-3 border-b bg-white px-4">
 				<Link
 					to="/admin/settings/components"

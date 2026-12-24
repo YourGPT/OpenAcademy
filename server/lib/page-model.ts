@@ -727,13 +727,42 @@ const TO_WRITE = {
 	length: "47 min",
 };
 
-export type PageProblem = "placeholder" | "video" | "image" | "embed" | "button";
+export type PageProblem = "placeholder" | "empty" | "video" | "image" | "embed" | "button";
+
+/** What each section is there for. One without any of it isn't finished. */
+const MAIN: Record<string, string[]> = {
+	text: ["heading", "body", "list"],
+	buttons: ["buttons"],
+	columns: ["columns"],
+	quote: ["quote"],
+	hero: ["heading"],
+	faq: ["items"],
+	stats: ["items"],
+	cta: ["heading"],
+	html: ["html"],
+};
+
+/** Like `isEmpty`, and a list whose rows are all blank is blank too. */
+function isBlank(v: unknown): boolean {
+	if (Array.isArray(v)) return v.every(isBlank);
+	if (v && typeof v === "object") return Object.values(v).every(isBlank);
+	return typeof v === "boolean" || isEmpty(v);
+}
+
+/** Whether a section would only leave an empty band, or a quote's marks, on the live page. */
+export function nothingToShow(type: string, values: Record<string, unknown>): boolean {
+	if (!MAIN[type]) return false;
+	if (type === "quote") return isBlank(values.quote);
+	return (sectionType(type)?.fields ?? [])
+		.filter((f) => f.type !== "link")
+		.every((f) => isBlank(values[f.key]));
+}
 
 /**
- * What a visible section still lacks: starter text, a video, image or address nobody picked, or
- * a button that goes nowhere.
+ * What a visible section still lacks: its content, a video, image or address nobody picked, or a
+ * button that goes nowhere. Or it still has starter text. `fields`: a code component's own.
  */
-export function sectionProblems(section: SectionDoc): PageProblem[] {
+export function sectionProblems(section: SectionDoc, fields: FieldDef[] = []): PageProblem[] {
 	if (section.hidden) return [];
 	const { type, data } = section;
 	const texts = Object.values(section.text);
@@ -744,6 +773,12 @@ export function sectionProblems(section: SectionDoc): PageProblem[] {
 			? starter.has(v.trim())
 			: Boolean(v) && typeof v === "object" && Object.values(v as object).some(hasStarter);
 	if (texts.some(hasStarter)) out.push("placeholder");
+	const blankEverywhere = (key: string) => [data, ...texts].every((t) => isBlank(t[key]));
+	if (
+		MAIN[type]?.every(blankEverywhere) ||
+		fields.some((f) => f.required && f.type !== "bool" && blankEverywhere(f.key))
+	)
+		out.push("empty");
 	if (type === "video" && isEmpty(data.lessonId)) out.push("video");
 	if (type === "image" && isEmpty(data.image)) out.push("image");
 	if (type === "embed" && isEmpty(data.url)) out.push("embed");

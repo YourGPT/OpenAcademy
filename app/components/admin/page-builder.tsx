@@ -51,6 +51,7 @@ import {
 	textareaClass,
 } from "@/components/admin/editor-bits";
 import { FieldInput, type PickerData } from "@/components/admin/field-input";
+import { LeaveDialog, useLeaveGuard } from "@/components/admin/leave-guard";
 import { LocalDate } from "@/components/admin/local-date";
 import {
 	Dialog,
@@ -117,6 +118,7 @@ const GROUPS: SectionGroup[] = ["Basic", "Academy", "Marketing", "Advanced"];
 
 const PROBLEM: Record<PageProblem, string> = {
 	placeholder: "still has starter text",
+	empty: "isn't filled in yet",
 	video: "has no video picked, so learners won't see it",
 	image: "has no image, so learners won't see it",
 	embed: "has no address, so learners won't see it",
@@ -168,7 +170,6 @@ export function PageBuilder({
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const [components, setComponents] = useState(initialComponents);
 	const frame = useRef<HTMLIFrameElement>(null);
-	const first = useRef(true);
 	const byId = useMemo(() => Object.fromEntries(components.map((c) => [c.id, c])), [components]);
 	const fields = useCallback(
 		(s: SectionDoc): FieldDef[] => fieldsFor(s, s.componentId ? byId[s.componentId] : null),
@@ -223,28 +224,33 @@ export function PageBuilder({
 		},
 	);
 
-	// Pages save as you go; published pages change only when you publish.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: saves when the page's content changes
-	useEffect(() => {
-		if (first.current) {
-			first.current = false;
-			return;
-		}
-		if (target.mode !== "page") {
-			setSave("dirty");
-			return;
-		}
-		setSave("dirty");
-		const timer = setTimeout(async () => {
-			setSave("saving");
+	// Pages save as you go; published pages change only when you publish. Components save on Save.
+	const now = JSON.stringify({ doc, name, slug });
+	const latest = useRef(now);
+	latest.current = now;
+	/** What the server has, as last sent. */
+	const stored = useRef(now);
+	const saving = useRef<Promise<boolean> | null>(null);
+	const unsaved = () => stored.current !== latest.current;
+
+	/** Saves what's changed now, one save at a time, so an older one can't land last. */
+	function flush(): Promise<boolean> {
+		saving.current ??= (async () => {
 			try {
-				const saved = await api<{ slug: string }>(`/admin/pages/${target.id}`, {
-					method: "PUT",
-					body: { doc, name, ...(target.kind === "custom" ? { slug } : {}) },
-				});
-				setLiveSlug(saved.slug);
+				while (unsaved()) {
+					const sent = latest.current;
+					const { slug: address, ...body } = JSON.parse(sent);
+					setSave("saving");
+					const saved = await api<{ slug: string }>(`/admin/pages/${target.id}`, {
+						method: "PUT",
+						body: page?.kind === "custom" ? { ...body, slug: address } : body,
+					});
+					stored.current = sent;
+					setLiveSlug(saved.slug);
+					setChanges(true);
+				}
 				setSave("saved");
-				setChanges(true);
+				return true;
 			} catch (error) {
 				setSave("error");
 				toast.error(
@@ -254,10 +260,39 @@ export function PageBuilder({
 							? "That address belongs to the academy."
 							: "Couldn't save. Check your connection.",
 				);
+				return false;
+			} finally {
+				saving.current = null;
 			}
-		}, 900);
+		})();
+		return saving.current;
+	}
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: saves when the page's content changes
+	useEffect(() => {
+		if (!unsaved()) {
+			// Typed back to what's saved.
+			setSave((s) => (s === "saving" ? s : "saved"));
+			return;
+		}
+		setSave("dirty");
+		if (target.mode !== "page") return;
+		const timer = setTimeout(flush, 900);
 		return () => clearTimeout(timer);
-	}, [doc, name, slug, target.id]);
+	}, [now]);
+
+	// Leaving saves a page's last edit first. If that fails, or it's a component, it asks.
+	const blocker = useLeaveGuard(unsaved);
+	const [stuck, setStuck] = useState(false);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: once for each time leaving is stopped
+	useEffect(() => {
+		if (blocker.state !== "blocked") {
+			setStuck(false);
+			return;
+		}
+		if (target.mode !== "page") setStuck(true);
+		else void flush().then((ok) => (ok ? blocker.proceed() : setStuck(true)));
+	}, [blocker.state]);
 
 	const update = (id: string, patch: Partial<SectionDoc>) =>
 		setDoc((d) => ({
@@ -327,10 +362,7 @@ export function PageBuilder({
 		setAsking(null);
 		setBusy("publish");
 		try {
-			await api(`/admin/pages/${target.id}`, {
-				method: "PUT",
-				body: { doc, name, ...(target.kind === "custom" ? { slug } : {}) },
-			});
+			if (!(await flush())) return;
 			const done = await api<{ slug: string; menuLinks: number }>(
 				`/admin/pages/${target.id}/publish`,
 				{
@@ -339,8 +371,7 @@ export function PageBuilder({
 				},
 			);
 			setLiveSlug(done.slug);
-			setSave("saved");
-			setChanges(false);
+			setChanges(unsaved());
 			const later = Boolean(publishAt && new Date(publishAt).getTime() > Date.now());
 			setStatus(later ? "scheduled" : "published");
 			setGoesLive(later ? new Date(publishAt!).getTime() : null);
@@ -379,12 +410,14 @@ export function PageBuilder({
 	async function saveComponent() {
 		if (target.mode !== "component" || !doc.sections[0]) return;
 		setBusy("save");
+		const sent = now;
 		try {
 			const res = await api<{ pagesUpdated: number }>(`/admin/components/${target.id}`, {
 				method: "PUT",
 				body: { name, section: doc.sections[0] },
 			});
-			setSave("saved");
+			stored.current = sent;
+			setSave(unsaved() ? "dirty" : "saved");
 			toast.success(savedMessage(res.pagesUpdated, target.reach.drafts));
 		} catch {
 			toast.error("Couldn't save the component.");
@@ -402,9 +435,12 @@ export function PageBuilder({
 				await api(`/admin/pages/${target.id}${links ? "?links=remove" : ""}`, {
 					method: "DELETE",
 				});
+				// Nothing left to save.
+				stored.current = latest.current;
 				toast.success("Page deleted.");
 				navigate("/admin/settings/pages");
 			} else if (action === "duplicate") {
+				if (!(await flush())) return;
 				const res = await api<{ id: string }>(`/admin/pages/${target.id}/duplicate`, {
 					method: "POST",
 				});
@@ -436,6 +472,11 @@ export function PageBuilder({
 
 	return (
 		<div className="flex h-svh flex-col bg-zinc-50">
+			<LeaveDialog blocker={blocker} open={stuck}>
+				{target.mode === "page"
+					? "Your last change couldn't be saved. It will be lost."
+					: "Your changes to this component will be lost."}
+			</LeaveDialog>
 			<header className="flex h-14 shrink-0 items-center gap-3 border-b bg-white px-4">
 				<Link
 					to={back}

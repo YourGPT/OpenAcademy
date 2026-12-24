@@ -28,6 +28,7 @@ import {
 import { getDb } from "../server/db";
 import { newSection } from "../server/lib/page-model";
 import { resolvePage } from "../server/lib/page-resolve";
+import type { SessionUser } from "../server/lib/session";
 import { setSetting } from "../server/lib/settings";
 import { defaultTheme } from "../server/lib/theme";
 import { getCourse, lessonProgress, listCourses } from "../server/services/catalog";
@@ -356,7 +357,7 @@ describe("review fixes", () => {
 			],
 		};
 		const sections = resolvePage(doc, "en", "en", {}).sections;
-		const extras = (viewer: { signedIn: boolean; staff: boolean }) =>
+		const extras = (viewer: { user: SessionUser | null; staff: boolean }) =>
 			pageExtras(env, db, {
 				sections,
 				locale: "en",
@@ -365,22 +366,38 @@ describe("review fixes", () => {
 				viewer,
 			});
 
+		const person: SessionUser = {
+			id: "someone",
+			email: "someone@academy.test",
+			name: null,
+			locale: "en",
+			newsOptIn: false,
+			role: null,
+			courseAccess: null,
+			invited: false,
+		};
 		await setSetting(db, "access.mode", "email", null);
-		const visitor = await extras({ signedIn: false, staff: false });
+		const visitor = await extras({ user: null, staff: false });
 		expect(visitor.videos[openLesson]).toMatchObject({
 			videoUrl: null,
 			lessonSlug: "open-video",
 		});
 		expect(visitor.videos[hiddenLesson]).toBeUndefined();
-		const learner = await extras({ signedIn: true, staff: false });
+		const learner = await extras({ user: person, staff: false });
 		expect(learner.videos[openLesson]?.videoUrl).toBeTruthy();
 		expect(learner.videos[hiddenLesson]).toBeUndefined();
-		const team = await extras({ signedIn: true, staff: true });
+		const team = await extras({ user: { ...person, role: "owner" }, staff: true });
 		expect(team.videos[hiddenLesson]?.videoUrl).toBeTruthy();
+
+		await setSetting(db, "access.mode", "invite", null);
+		const stranger = await extras({ user: person, staff: false });
+		expect(stranger.videos[openLesson]?.videoUrl).toBeNull();
+		const invited = await extras({ user: { ...person, invited: true }, staff: false });
+		expect(invited.videos[openLesson]?.videoUrl).toBeTruthy();
 
 		await setSetting(db, "access.mode", "public", null);
 		expect(
-			(await extras({ signedIn: false, staff: false })).videos[openLesson]?.videoUrl,
+			(await extras({ user: null, staff: false })).videos[openLesson]?.videoUrl,
 		).toBeTruthy();
 	});
 });
