@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { data, Link } from "react-router";
 import { ExamCard } from "@/components/certification/exam-card";
+import { LinkedText } from "@/components/linked-text";
 import { formatTime } from "@/components/player/video-player";
 import { SiteHeader } from "@/components/site-header";
 import { useLocale, useRootData, useT } from "@/lib/i18n";
@@ -177,7 +178,7 @@ export default function CoursePage({ loaderData: d }: Route.ComponentProps) {
 						</h1>
 						{d.course.description || d.course.summary ? (
 							<p className="m-0 max-w-2xl whitespace-pre-line text-[17px] leading-relaxed text-zinc-600">
-								{d.course.description ?? d.course.summary}
+								<LinkedText text={d.course.description ?? d.course.summary ?? ""} />
 							</p>
 						) : null}
 						<div className="flex flex-wrap gap-4 text-sm text-zinc-600">

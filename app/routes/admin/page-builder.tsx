@@ -1,10 +1,12 @@
 import { pages } from "@db/schema";
 import type { Locale } from "@locales/index";
 import { getAppContext } from "@server/context";
-import { BUILTIN_PAGES, builtinName } from "@server/lib/page-model";
+import { builtinName, pagePath } from "@server/lib/page-model";
 import { can } from "@server/lib/permissions";
+import { linksToPages } from "@server/lib/theme";
 import { builderData } from "@server/services/builder";
-import { docOf, pageStatus } from "@server/services/pages";
+import { docOf, hasUnpublishedChanges, oldAddresses, pageStatus } from "@server/services/pages";
+import { readTheme } from "@server/services/theme";
 import { eq } from "drizzle-orm";
 import { data } from "react-router";
 import { PageBuilder } from "@/components/admin/page-builder";
@@ -24,6 +26,14 @@ export async function loader({ params, request, context }: Route.LoaderArgs) {
 		host = new URL(request.url).host;
 	}
 	const builtin = row.kind === "builtin";
+	const doc = docOf(row.draft);
+	const menuLinks = builtin
+		? []
+		: linksToPages(
+				await readTheme(db),
+				[row.slug, ...(await oldAddresses(db, row.id))],
+				site.defaultLocale,
+			);
 	return {
 		target: {
 			mode: "page" as const,
@@ -31,15 +41,16 @@ export async function loader({ params, request, context }: Route.LoaderArgs) {
 			kind: row.kind,
 			name: builtin ? builtinName(row.slug) : row.name,
 			slug: row.slug,
-			path: builtin
-				? (BUILTIN_PAGES[row.slug as keyof typeof BUILTIN_PAGES]?.path ?? "/")
-				: `/${row.slug}`,
+			draftSlug: doc.slug ?? row.slug,
+			path: pagePath(row.slug),
 			status: pageStatus(row),
 			publishAt: row.publishAt?.getTime() ?? null,
-			unpublishedChanges: JSON.stringify(row.draft) !== JSON.stringify(row.published),
+			unpublishedChanges: hasUnpublishedChanges(row),
 			host,
+			menuLinks,
+			canEditMenus: can(role, "settings.edit"),
 		},
-		doc: docOf(row.draft),
+		doc,
 		locales: site.locales as Locale[],
 		defaultLocale: site.defaultLocale as Locale,
 		canCode: can(role, "components.edit"),

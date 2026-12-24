@@ -15,7 +15,7 @@ import {
 	RESEND_COOLDOWN_SEC,
 	verifyCode,
 } from "../lib/codes";
-import { codeEmail, maskEmail, sendEmail } from "../lib/email";
+import { maskEmail } from "../lib/email";
 import { hit, ipKey } from "../lib/rate-limit";
 import { clearSessionCookie, createSession, revokeSession } from "../lib/session";
 import { getSetting, isSetupComplete, setSetting } from "../lib/settings";
@@ -23,6 +23,8 @@ import { verifyTurnstile } from "../lib/turnstile";
 import { refLinkId } from "../lib/visitor";
 import { audit, findOrCreateUser, setRole, toSessionUser } from "../services/accounts";
 import { track } from "../services/analytics";
+import { welcomeLearner } from "../services/email-events";
+import { sendCode } from "../services/emails";
 import { acceptInvite } from "../services/team";
 import { apiError, type HonoEnv, readJson, requireUser } from "./types";
 
@@ -74,12 +76,10 @@ auth.post("/code", async (c) => {
 	});
 	if (!issued.ok) return apiError(c, 429, "cooldown", { retryAfter: issued.retryAfter });
 
-	const academy = (await getSetting(db, "academy")).name;
-	const message = codeEmail({ locale, academy, code: issued.code });
-	const result = await sendEmail(
+	const result = await sendCode(
 		c.env,
 		db,
-		{ to: email, ...message },
+		{ kind: "sign-in-code", to: email, locale, code: issued.code },
 		`[academy] No email sender could send this, so here is the ${purpose === "setup" ? "setup" : "sign-in"} code for ${maskEmail(email)}: ${issued.code}`,
 	);
 	if (result.errors.length)
@@ -142,6 +142,7 @@ auth.post("/verify", async (c) => {
 			locale: user.locale,
 			data: { source: user.source },
 		});
+		await welcomeLearner(c.env, db, user);
 	}
 	if (purpose === "setup" && user.role !== "owner") {
 		await setRole(db, user.id, "owner");

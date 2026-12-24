@@ -1,7 +1,10 @@
+import type { Locale } from "@locales/index";
 import { getAppContext } from "@server/context";
 import { loadPageView } from "@server/services/page-view";
-import { data } from "react-router";
+import { movedTo } from "@server/services/pages";
+import { data, redirect } from "react-router";
 import { CustomPage, customPageMeta } from "@/components/custom-page";
+import { localizedPath } from "@/lib/paths";
 import type { RootData } from "@/root";
 import type { Route } from "./+types/page";
 
@@ -10,7 +13,12 @@ export async function loader({ params, request, context }: Route.LoaderArgs) {
 	const ctx = getAppContext(context);
 	const locale = params.lang ?? ctx.site.defaultLocale;
 	const view = await loadPageView(ctx, request, params.pageSlug, locale);
-	if (!view) throw data(null, { status: 404 });
+	if (!view) {
+		const moved = await movedTo(ctx.db, params.pageSlug);
+		if (!moved) throw data(null, { status: 404 });
+		const path = localizedPath(`/${moved}`, locale as Locale, ctx.site.defaultLocale);
+		throw redirect(`${path}${new URL(request.url).search}`);
+	}
 	return { view };
 }
 

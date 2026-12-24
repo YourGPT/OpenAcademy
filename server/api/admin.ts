@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { isValidEmail, normalizeEmail, siteOrigin } from "../env";
 import { issueCode } from "../lib/codes";
-import { codeEmail, maskEmail, sendEmail } from "../lib/email";
+import { maskEmail } from "../lib/email";
 import {
 	type AccessMode,
 	getSetting,
@@ -11,6 +11,7 @@ import {
 	setSetting,
 } from "../lib/settings";
 import { audit } from "../services/accounts";
+import { sendCode } from "../services/emails";
 import { checkStream, sendExistingToStream, streamSummary } from "../services/video-delivery";
 import { apiError, type HonoEnv, readJson, requirePermission } from "./types";
 
@@ -125,12 +126,10 @@ admin.post("/system/test-email", requirePermission("system.manage"), async (c) =
 		locale: user.locale,
 	});
 	if (!issued.ok) return apiError(c, 429, "cooldown", { retryAfter: issued.retryAfter });
-	const academy = (await getSetting(db, "academy")).name;
-	const message = codeEmail({ locale: user.locale, academy, code: issued.code, test: true });
-	const result = await sendEmail(
+	const result = await sendCode(
 		c.env,
 		db,
-		{ to: user.email, ...message },
+		{ kind: "test-code", to: user.email, locale: user.locale, code: issued.code },
 		`[academy] Test email for ${maskEmail(user.email)} went to the logs: no sender could send it.`,
 	);
 	return c.json({ ok: true, via: result.via, errors: result.errors });
@@ -162,8 +161,8 @@ admin.get("/system/export/settings", requirePermission("system.manage"), async (
 	});
 });
 
-/** Tables whose rows are short-lived and left out of the download. */
-const SKIP_ROWS = new Set(["sessions", "login_codes", "rate_limits"]);
+/** Tables left out of the download: short-lived rows, and API keys (a restore mustn't revive revoked ones). */
+const SKIP_ROWS = new Set(["sessions", "login_codes", "rate_limits", "api_keys"]);
 
 function sqlValue(v: unknown): string {
 	if (v === null || v === undefined) return "NULL";

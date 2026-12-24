@@ -53,6 +53,10 @@ export const PERMISSIONS = {
 	"components.scripts": ["owner"],
 	/** Appearance, templates and general settings. */
 	"settings.edit": MANAGERS,
+	/** Emails: switches, templates and test sends. */
+	"emails.edit": MANAGERS,
+	/** API keys for the management API and MCP. */
+	"api.manage": MANAGERS,
 	/** Team members (admins can't change the owner). */
 	"team.manage": MANAGERS,
 	/** Deploy settings, backups and ownership. */

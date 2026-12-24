@@ -153,17 +153,6 @@
 		"lastOwner": "You're the academy's only Owner. Make someone else Owner first.",
 		"confirmMismatch": "That isn't your email address."
 	},
-	"email": {
-		"subject": "Your {academy} code: {code}",
-		"intro": "Your sign-in code for {academy} is:",
-		"validity": "It works for 10 minutes. If you didn't ask for it, you can ignore this email.",
-		"testSubject": "Test email from {academy}: {code}",
-		"testIntro": "Email from {academy} reaches this inbox. This code is only a test:",
-		"inviteSubject": "You're invited to {academy}",
-		"inviteIntro": "You've been invited to learn with {academy}.",
-		"inviteCourse": "Start with {course}.",
-		"inviteButton": "Open the academy"
-	},
 	"errors": {
 		"notFoundTitle": "Page not found",
 		"notFoundSub": "The link may be old, or the page may have moved.",
@@ -209,7 +198,9 @@
 		"watching": "Watching",
 		"preview": "Preview: this video isn't published yet. Only your team can see it.",
 		"signInRequired": "Sign in to watch",
-		"signInRequiredSub": "This academy asks learners to sign in with their email before watching."
+		"signInRequiredSub": "This academy asks learners to sign in with their email before watching.",
+		"inviteRequired": "Invited people only",
+		"inviteRequiredSub": "You're signed in as {email}, which hasn't been invited. Ask the academy to invite this address."
 	},
 	"tutor": {
 		"title": "Course tutor",
@@ -221,6 +212,7 @@
 		"human": "Talk to a person",
 		"humanNeedsQuestion": "Type your question first, then choose Talk to a person.",
 		"humanSent": "Sent to the team with this video and the time. They'll reply by email.",
+		"humanSaved": "Your question is saved for the team.",
 		"humanFailed": "Couldn't reach the team. Try again later.",
 		"notSetUp": "The tutor isn't set up for this academy yet.",
 		"loading": "The tutor is still loading. Try again in a moment.",
@@ -332,6 +324,8 @@
 		"failTitle": "Almost: {score} of {total}",
 		"failNeed": "You need {pass} to pass.",
 		"failBody": "Rewatch these chapters, then try again in {hours} hours.",
+		"failReady": "Rewatch these chapters, then try again when you're ready.",
+		"tryAgain": "Try again",
 		"triesLeft": {
 			"one": "{count} try left.",
 			"other": "{count} tries left."
@@ -420,15 +414,6 @@
 		"nameNotSet": "Not set yet",
 		"nameAsked": "Asked at your first exam"
 	},
-	"emailCert": {
-		"revokedSubject": "Your {course} certificate was revoked",
-		"revokedIntro": "{academy} revoked your certificate {id} for {course}.",
-		"revokedReason": "Reason: {reason}",
-		"revokedHelp": "If you think this is a mistake, reply to this email.",
-		"retrySubject": "You can take the {course} exam again",
-		"retryIntro": "Your next try at the {course} exam is open.",
-		"retryButton": "Take the exam"
-	},
 	"beforeCall": {
 		"booked": "Your call is booked",
 		"headline": "Walk into the call already knowing the basics.",
@@ -466,10 +451,6 @@
 		"noPrimer": "The videos for this page aren't ready yet.",
 		"allCourses": "All courses",
 		"hostVideo": "A quick hello from {host}",
-		"emailSubject": "Before your call with {academy}",
-		"emailIntro": "Your call is booked.",
-		"emailBody": "Before we meet, a few short videos cover the questions most people ask. Watch them on your own page, in your language.",
-		"emailButton": "Watch before the call",
 		"linkExpired": "This link has expired.",
 		"linkOff": "This link isn't available."
 	},
@@ -501,5 +482,18 @@
 		"coursesTitle": "All courses",
 		"noCourses": "No courses to show yet.",
 		"social": "Follow us"
+	},
+	"unsubscribe": {
+		"title": "Course news",
+		"working": "Unsubscribing…",
+		"done": "You're unsubscribed",
+		"doneBody": "You won't get course news from {academy}. Emails you need, such as sign-in codes and exam results, still arrive.",
+		"undo": "Turn course news back on",
+		"on": "Course news is on again.",
+		"invalid": "This link doesn't work any more",
+		"invalidBody": "Sign in and turn off course news under My learning.",
+		"button": "Unsubscribe",
+		"error": "That didn't work. Try again.",
+		"home": "Go to the academy"
 	}
 }

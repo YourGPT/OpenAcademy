@@ -20,10 +20,11 @@ import { isLocale, LOCALES } from "../../locales";
 import { siteOrigin } from "../env";
 import { inChunks } from "../lib/chunks";
 import { canReachCourse, courseScope } from "../lib/course-access";
-import { contentTypeFor, type FolderFile } from "../lib/folder";
+import { contentTypeFor, type FolderFile, folderErrors } from "../lib/folder";
 import { completeMultipartUpload } from "../lib/r2";
 import { getSetting, setSetting } from "../lib/settings";
 import { audit } from "../services/accounts";
+import { announceVideo, uploadReady, uploadRejected } from "../services/email-events";
 import { refreshAllPages } from "../services/pages";
 import {
 	type ChapterInput,
@@ -243,6 +244,7 @@ content.patch("/lessons/:id", requirePermission("courses.edit"), async (c) => {
 			.where(eq(lessons.id, id));
 		if (body.status === "published" && lesson.status !== "published")
 			await copyToStreamIfOn(c.env, db, id, siteOrigin(c.env, c.req.raw));
+		if (body.status === "published" && !lesson.publishedAt) await announceVideo(c.env, id);
 	}
 	if (body.title !== undefined || body.description !== undefined) {
 		const set: Partial<typeof lessonTranslations.$inferInsert> = {};
@@ -319,6 +321,14 @@ content.post("/uploads", requirePermission("videos.publish"), async (c) => {
 	if (!result.ok) {
 		const status =
 			result.error === "course_not_found" ? 404 : result.error === "uploads_off" ? 409 : 422;
+		if (result.error === "folder_problems" && result.manifest)
+			await uploadRejected(c.env, c.get("db"), {
+				folder: result.manifest.folder,
+				courseId: String(body?.courseId ?? ""),
+				problems: folderErrors(result.manifest).map((p) =>
+					p.path ? `${p.path}: ${p.message}` : p.message,
+				),
+			});
 		return apiError(c, status, result.error, { manifest: result.manifest });
 	}
 	const { ok: _ok, ...rest } = result;
@@ -362,7 +372,17 @@ content.post("/uploads/:id/complete", requirePermission("videos.publish"), async
 	const done = await finishUpload(c.env, db, id, {
 		durationSec: Number(body?.durationSec) || null,
 	});
-	if (!done.ok) return apiError(c, 422, "files_missing", { missing: done.missing });
+	if (!done.ok) {
+		await uploadRejected(c.env, db, {
+			folder: upload.folder,
+			courseId: upload.courseId,
+			problems: done.missing.map(
+				(path) => `${path}: This file is missing. It didn't arrive.`,
+			),
+		});
+		return apiError(c, 422, "files_missing", { missing: done.missing });
+	}
+	await uploadReady(c.env, db, upload);
 	return c.json({ ok: true, uploadId: id });
 });
 
@@ -402,6 +422,7 @@ content.post("/uploads/:id/publish", requirePermission("videos.publish"), async 
 	if (!result.ok)
 		return apiError(c, result.error.endsWith("not_found") ? 404 : 400, result.error);
 	const tutor = await getSetting(db, "tutor");
+	if (result.firstPublish) await announceVideo(c.env, result.lessonId);
 	if (status === "published" && tutor.syncCaptions && c.env.YOURGPT_API_KEY && tutor.projectUid) {
 		await c.env.JOBS.send({
 			kind: "caption-sync",

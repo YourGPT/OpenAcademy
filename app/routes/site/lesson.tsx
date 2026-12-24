@@ -5,12 +5,14 @@ import { signMediaUrl } from "@server/lib/media";
 import { can } from "@server/lib/permissions";
 import { getSettings } from "@server/lib/settings";
 import { guestUserId } from "@server/lib/visitor";
+import { watchGate } from "@server/services/access";
 import { getCourse, getLesson, lessonProgress, resolveLanguages } from "@server/services/catalog";
 import { lessonStreamUrl } from "@server/services/video-delivery";
 import { ArrowLeft, ArrowRight, Check, CircleDashed, Info, Lock, PlayCircle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { data, Link, useNavigate } from "react-router";
 import { toast } from "sonner";
+import { LinkedText } from "@/components/linked-text";
 import { TutorPanel } from "@/components/player/tutor-panel";
 import {
 	chapterAt,
@@ -39,7 +41,10 @@ export async function loader({ params, context, request }: Route.LoaderArgs) {
 	const summary = detail.lessons.find((l) => l.slug === params.lessonSlug);
 	if (!summary || (summary.status !== "published" && !staff)) throw data(null, { status: 404 });
 
-	const settings = await getSettings(db, ["languages.fallback", "access.mode", "tutor"]);
+	const [settings, gate] = await Promise.all([
+		getSettings(db, ["languages.fallback", "tutor"]),
+		watchGate(db, session?.user ?? null),
+	]);
 	const lesson = await getLesson(db, summary.id, locale);
 	if (!lesson?.lesson.videoKey) throw data(null, { status: 404 });
 	// The MP4 always contains its original audio. Only enabled tracks can be
@@ -99,7 +104,6 @@ export async function loader({ params, context, request }: Route.LoaderArgs) {
 		]);
 
 	const origin = siteOrigin(env, request);
-	const gate = settings["access.mode"] !== "public" && !session;
 	// With Stream chosen and this video ready there, adaptive HLS; the R2 MP4 stays the fallback.
 	const hlsUrl = gate ? null : await lessonStreamUrl(env, db, lesson.lesson);
 	return {
@@ -130,11 +134,14 @@ export async function loader({ params, context, request }: Route.LoaderArgs) {
 			id: c.id,
 			startSec: c.startSec,
 			title: c.title,
-			imageUrl: chapterImages[i],
+			imageUrl: gate ? null : chapterImages[i],
 		})),
-		transcripts: Object.fromEntries(
-			Object.entries(lesson.transcripts).filter(([code]) => offered.has(code)),
-		),
+		// The transcript is the lesson in words, so it's held back like the video.
+		transcripts: gate
+			? {}
+			: Object.fromEntries(
+					Object.entries(lesson.transcripts).filter(([code]) => offered.has(code)),
+				),
 		resolved,
 		// ?t=40 starts at 0:40 (rewatch links after the exam); otherwise resume where they left off.
 		position: startParam ?? (mine && !mine.completedAt ? mine.positionSec : 0),
@@ -216,7 +223,7 @@ function Lesson({ d }: { d: Route.ComponentProps["loaderData"] }) {
 	const [captions, setCaptions] = useState<string | null>(d.resolved.captions);
 	const [time, setTime] = useState(d.position);
 	const [tab, setTab] = useState<"chapters" | "transcript">(
-		d.chapters.length ? "chapters" : "transcript",
+		d.chapters.length || d.gate ? "chapters" : "transcript",
 	);
 	const playing = useRef(false);
 	const lastTime = useRef(d.position);
@@ -464,18 +471,26 @@ function Lesson({ d }: { d: Route.ComponentProps["loaderData"] }) {
 						<div className="flex aspect-video flex-col items-center justify-center gap-3 rounded-xl bg-zinc-900 p-6 text-center text-zinc-50">
 							<Lock className="size-6" aria-hidden="true" />
 							<span className="text-lg font-semibold">
-								{t("lesson.signInRequired")}
+								{t(
+									d.gate === "not-invited"
+										? "lesson.inviteRequired"
+										: "lesson.signInRequired",
+								)}
 							</span>
 							<span className="max-w-sm text-sm text-zinc-300">
-								{t("lesson.signInRequiredSub")}
+								{d.gate === "not-invited"
+									? t("lesson.inviteRequiredSub", { email: user?.email ?? "" })
+									: t("lesson.signInRequiredSub")}
 							</span>
-							<button
-								type="button"
-								onClick={() => openSignIn("video")}
-								className="h-10 rounded-lg bg-white px-4 font-medium text-zinc-950"
-							>
-								{t("common.signIn")}
-							</button>
+							{d.gate === "sign-in" ? (
+								<button
+									type="button"
+									onClick={() => openSignIn("video")}
+									className="h-10 rounded-lg bg-white px-4 font-medium text-zinc-950"
+								>
+									{t("common.signIn")}
+								</button>
+							) : null}
 						</div>
 					)}
 
@@ -512,13 +527,16 @@ function Lesson({ d }: { d: Route.ComponentProps["loaderData"] }) {
 						</h1>
 						{d.lesson.description ? (
 							<p className="m-0 whitespace-pre-wrap text-[15px] leading-relaxed text-zinc-600 [overflow-wrap:anywhere]">
-								{d.lesson.description}
+								<LinkedText text={d.lesson.description} />
 							</p>
 						) : null}
 					</div>
 
 					<div role="tablist" aria-label={d.lesson.title} className="flex gap-1 border-b">
-						{(["chapters", "transcript"] as const).map((key) => (
+						{(d.gate
+							? (["chapters"] as const)
+							: (["chapters", "transcript"] as const)
+						).map((key) => (
 							<button
 								key={key}
 								type="button"

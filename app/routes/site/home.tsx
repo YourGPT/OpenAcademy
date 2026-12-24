@@ -255,10 +255,10 @@ function HomeHero({ d, s, base }: { d: HomeData; s: RenderSection; base: BaseTem
 						</span>
 					) : null}
 					<h1 className="m-0 max-w-[860px] text-[64px] font-bold leading-[1.02] tracking-[-0.04em] max-sm:text-[38px]">
-						{text.heading}
+						<bdi>{text.heading}</bdi>
 					</h1>
 					<p className="m-0 max-w-[600px] text-lg leading-relaxed text-muted-foreground">
-						{text.text}
+						<bdi>{text.text}</bdi>
 					</p>
 				</section>
 				{first ? (
@@ -323,14 +323,14 @@ function HomeHero({ d, s, base }: { d: HomeData; s: RenderSection; base: BaseTem
 				<div className="flex min-w-0 flex-[999_1_480px] flex-col items-start gap-[22px]">
 					{text.kicker ? (
 						<span className="text-[13px] font-semibold uppercase tracking-[0.08em] text-link">
-							{text.kicker}
+							<bdi>{text.kicker}</bdi>
 						</span>
 					) : null}
 					<h1 className="m-0 text-[64px] font-semibold leading-[1.02] tracking-[-0.03em] max-sm:text-[40px]">
-						{text.heading}
+						<bdi>{text.heading}</bdi>
 					</h1>
 					<p className="m-0 max-w-[520px] text-lg leading-relaxed text-muted-foreground">
-						{text.text}
+						<bdi>{text.text}</bdi>
 					</p>
 					<span className="flex flex-wrap gap-2.5">
 						{first ? (
@@ -422,14 +422,14 @@ function HomeHero({ d, s, base }: { d: HomeData; s: RenderSection; base: BaseTem
 				) : null}
 				{text.kicker ? (
 					<span className="text-[13px] font-semibold uppercase tracking-[0.08em] text-link">
-						{text.kicker}
+						<bdi>{text.kicker}</bdi>
 					</span>
 				) : null}
 				<h1 className="m-0 text-[44px] font-semibold leading-[1.08] tracking-[-0.03em] max-sm:text-[32px]">
-					{text.heading}
+					<bdi>{text.heading}</bdi>
 				</h1>
 				<p className="m-0 max-w-[540px] text-[17px] leading-[1.6] text-muted-foreground">
-					{text.text}
+					<bdi>{text.text}</bdi>
 				</p>
 				<div className="flex flex-wrap gap-2">
 					{resumeHref ? (
@@ -597,10 +597,10 @@ function HomePaths({
 			<div className="mx-auto flex max-w-[1200px] flex-col gap-6 px-8 py-14 max-sm:px-4">
 				<div className="flex flex-col gap-1.5">
 					<h2 className="m-0 text-2xl font-semibold tracking-[-0.02em]">
-						{str(s.values.heading) || t("home.pathsTitle")}
+						<bdi>{str(s.values.heading) || t("home.pathsTitle")}</bdi>
 					</h2>
 					<p className="m-0 text-muted-foreground">
-						{str(s.values.text) || t("home.pathsSub")}
+						<bdi>{str(s.values.text) || t("home.pathsSub")}</bdi>
 					</p>
 				</div>
 				<div className="grid grid-cols-[repeat(auto-fit,minmax(min(260px,100%),1fr))] gap-4">
@@ -686,14 +686,16 @@ function HomeCourses({
 										: "text-2xl",
 							)}
 						>
-							{heading}
+							<bdi>{heading}</bdi>
 						</h2>
 						{base === "classic" ? (
 							<p className="m-0 text-muted-foreground">
-								{str(s.values.text) || t("home.coursesSub")}
+								<bdi>{str(s.values.text) || t("home.coursesSub")}</bdi>
 							</p>
 						) : str(s.values.text) ? (
-							<p className="m-0 text-muted-foreground">{str(s.values.text)}</p>
+							<p className="m-0 text-muted-foreground">
+								<bdi>{str(s.values.text)}</bdi>
+							</p>
 						) : null}
 					</div>
 					{base === "editorial" ? (
@@ -775,7 +777,7 @@ function HomeCta({ d, s, base }: { d: HomeData; s: RenderSection; base: BaseTemp
 							editorial ? "text-[34px] leading-tight" : "text-[22px]",
 						)}
 					>
-						{heading}
+						<bdi>{heading}</bdi>
 					</span>
 					<span
 						className={cn(
@@ -783,7 +785,7 @@ function HomeCta({ d, s, base }: { d: HomeData; s: RenderSection; base: BaseTemp
 							base === "studio" ? "text-muted-foreground" : "opacity-80",
 						)}
 					>
-						{text}
+						<bdi>{text}</bdi>
 					</span>
 				</span>
 				<SmartLink

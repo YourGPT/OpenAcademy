@@ -21,7 +21,7 @@ import {
 	Trash2,
 	TriangleAlert,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { data, Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { buttonClass, PageTitle, Pill } from "@/components/admin/bits";
@@ -29,6 +29,7 @@ import { AdminHeader } from "@/components/admin/shell";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError, api } from "@/lib/api";
+import { findChapterTimes } from "@/lib/chapter-times";
 import { cn } from "@/lib/utils";
 import type { Route } from "./+types/review";
 import { Steps } from "./upload";
@@ -67,7 +68,8 @@ export async function loader({ params, request, context }: Route.LoaderArgs) {
 	);
 	const duration = upload.durationSec ?? 0;
 
-	// Start with the chapters of the video being replaced, else one per thumbnail, spread evenly.
+	// Start with the chapters of the video being replaced, else one per thumbnail, spread evenly
+	// until the browser finds them in the video.
 	const initialChapters = previous?.chapters.length
 		? previous.chapters.map((ch, i) => ({
 				file: m.chapters[i] ?? null,
@@ -102,6 +104,7 @@ export async function loader({ params, request, context }: Route.LoaderArgs) {
 				(upload.folder ? chapterTitleFromFile(`${upload.folder}.x`) : "Untitled video"),
 			description: previous?.description ?? "",
 			chapters: initialChapters,
+			estimated: !previous?.chapters.length && m.chapters.length > 0,
 		},
 		enabledLocales: site.locales as string[],
 		posterUrl: await sign(m.poster),
@@ -122,6 +125,8 @@ interface ChapterRow {
 	file: string | null;
 	start: string;
 	titles: Record<string, string>;
+	/** Its start is only a guess: not found in the video, and not set by the admin. */
+	estimated: boolean;
 }
 
 export default function Review({ loaderData: d }: Route.ComponentProps) {
@@ -144,8 +149,49 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 			file: ch.file,
 			start: formatClock(ch.startSec),
 			titles: ch.titles,
+			estimated: d.initial.estimated && i > 0,
 		})),
 	);
+	const estimated = rows.some((r) => r.estimated);
+	// Without known times, look for the chapter images in the video. Editing a chapter stops it.
+	const [finding, setFinding] = useState(d.initial.estimated);
+	const search = useRef<AbortController | null>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: once per upload; a refresh only brings new links to the same files
+	useEffect(() => {
+		if (!d.initial.estimated) return;
+		const chapters = d.chapterThumbs.flatMap((c) =>
+			c.url ? [{ file: c.file, url: c.url, title: chapterTitleFromFile(c.file) }] : [],
+		);
+		if (!d.videoUrl || chapters.length !== d.chapterThumbs.length) {
+			setFinding(false);
+			return;
+		}
+		const controller = new AbortController();
+		search.current = controller;
+		void findChapterTimes({
+			videoUrl: d.videoUrl,
+			captionsUrl: d.captionUrls[original] ?? null,
+			chapters,
+			signal: controller.signal,
+		}).then((found) => {
+			if (controller.signal.aborted) return;
+			setFinding(false);
+			if (!found) return;
+			setRows((prev) =>
+				found.flatMap(({ file, startSec }) => {
+					const row = prev.find((r) => r.file === file);
+					return row ? [{ ...row, start: formatClock(startSec), estimated: false }] : [];
+				}),
+			);
+		});
+		return () => controller.abort();
+	}, [d.upload.id]);
+	/** The admin's own changes to the chapters: they win over the search. */
+	function editRows(change: (prev: ChapterRow[]) => ChapterRow[]) {
+		search.current?.abort();
+		setFinding(false);
+		setRows(change);
+	}
 	const thumb = (file: string | null) =>
 		d.chapterThumbs.find((t) => t.file === file)?.url ?? null;
 
@@ -158,7 +204,7 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 	const audioWithoutCaptions = Object.keys(m.audio).filter((l) => !m.captions[l]);
 
 	function move(i: number, by: -1 | 1) {
-		setRows((prev) => {
+		editRows((prev) => {
 			const next = [...prev];
 			const j = i + by;
 			if (j < 0 || j >= next.length) return prev;
@@ -227,14 +273,18 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 				: Object.keys(m.audio).join(", ") || "No extra audio",
 		},
 		{
-			ok: !badTimes && !missingTitles,
+			ok: !badTimes && !missingTitles && !estimated,
 			warn: true,
 			title: `${rows.length} chapters`,
 			detail: badTimes
 				? "Check the start times"
-				: missingTitles
-					? "Some chapters have no title"
-					: `Start times set for all ${rows.length}`,
+				: finding
+					? "Finding the start times in the video…"
+					: missingTitles
+						? "Some chapters have no title"
+						: estimated
+							? "Some start times are estimates. Check them."
+							: `Start times set for all ${rows.length}`,
 		},
 		{
 			ok: Boolean(m.poster && m.storyboard),
@@ -268,7 +318,7 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 						) : null}
 						<button
 							type="button"
-							disabled={busy}
+							disabled={busy || finding}
 							onClick={() => publish("review")}
 							className={cn(buttonClass.outline, "h-8 text-[13px]")}
 						>
@@ -276,7 +326,7 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 						</button>
 						<button
 							type="button"
-							disabled={busy}
+							disabled={busy || finding}
 							onClick={() => publish("published")}
 							className={cn(buttonClass.primary, "h-8 text-[13px]")}
 						>
@@ -407,7 +457,7 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 												>
 													<span className="flex flex-col">
 														<span
-															className="font-medium"
+															className="self-start font-medium"
 															dir={localeDir(code as Locale)}
 														>
 															{LOCALES.includes(code as Locale)
@@ -478,6 +528,13 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 									<span className="text-[13px] text-muted-foreground">
 										{m.chapters.length} thumbnails in chapters/. Set the order
 										and start times, and title each chapter in every language.
+									</span>
+									<span role="status" className="text-[13px] text-amber-800">
+										{finding
+											? "Finding the start times in the video. This can take a minute."
+											: estimated
+												? "We couldn't find every chapter in the video, so some start times are estimates. Check the order and times."
+												: null}
 									</span>
 								</div>
 								<div
@@ -612,19 +669,20 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 														aria-invalid={
 															times[i] === null || undefined
 														}
-														onChange={(e) =>
-															setRows((prev) =>
+														onChange={(e) => {
+															editRows((prev) =>
 																prev.map((x, j) =>
 																	j === i
 																		? {
 																				...x,
 																				start: e.target
 																					.value,
+																				estimated: false,
 																			}
 																		: x,
 																),
-															)
-														}
+															);
+														}}
 														className="h-8 w-20 font-mono"
 													/>
 												</td>
@@ -636,7 +694,7 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 														type="button"
 														aria-label={`Remove chapter ${i + 1}`}
 														onClick={() =>
-															setRows((prev) =>
+															editRows((prev) =>
 																prev.filter((_, j) => j !== i),
 															)
 														}
@@ -662,10 +720,11 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 									type="button"
 									className={cn(buttonClass.ghost, "h-8 text-[13px]")}
 									onClick={() =>
-										setRows((prev) => [
+										editRows((prev) => [
 											...prev,
 											{
 												key: `new-${Date.now()}`,
+												estimated: false,
 												file: null,
 												start: formatClock(d.upload.durationSec || 0),
 												titles: { [original]: "" },

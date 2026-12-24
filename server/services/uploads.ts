@@ -208,7 +208,7 @@ export async function publishUpload(
 	db: Db,
 	uploadId: string,
 	input: PublishInput,
-): Promise<{ ok: true; lessonId: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; lessonId: string; firstPublish?: boolean } | { ok: false; error: string }> {
 	const upload = await getUpload(db, uploadId);
 	if (!upload) return { ok: false, error: "upload_not_found" };
 	if (upload.status !== "ready" && upload.status !== "published")
@@ -242,13 +242,20 @@ export async function publishUpload(
 		lessonId = already.id;
 	}
 	let previousUploadId: string | null = null;
+	/** Learners hear about a video once, not each time its files are replaced. */
+	let firstPublish = input.status === "published";
 	if (lessonId) {
 		const existing = await db.select().from(lessons).where(eq(lessons.id, lessonId)).get();
 		if (!existing || existing.courseId !== course.id)
 			return { ok: false, error: "lesson_not_found" };
 		previousUploadId = existing.uploadId;
-		// A new video replaces the old one: its Stream copy is out of date.
-		if (existing.streamUid && existing.videoKey !== fileKey(uploadId, m.video))
+		if (existing.publishedAt) firstPublish = false;
+		// A new video replaces the old one: its Stream copy is out of date. That includes a copy
+		// still starting (claimed, no UID yet): forgetting the claim stops it being saved.
+		if (
+			(existing.streamUid || existing.streamStatus) &&
+			existing.videoKey !== fileKey(uploadId, m.video)
+		)
 			await forgetStreamCopy(env, db, existing);
 		await db.delete(lessonMedia).where(eq(lessonMedia.lessonId, lessonId));
 		await db.delete(chapters).where(eq(chapters.lessonId, lessonId));
@@ -383,7 +390,7 @@ export async function publishUpload(
 	if (previousUploadId && previousUploadId !== uploadId) {
 		await deleteUploadFiles(env, previousUploadId);
 	}
-	return { ok: true, lessonId };
+	return { ok: true, lessonId, firstPublish };
 }
 
 function sizeOf(m: FolderManifest, path: string): number | null {

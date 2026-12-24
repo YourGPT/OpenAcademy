@@ -2,6 +2,7 @@
  * Learner APIs: watch progress (for resume), tutor questions and handoffs, and the account's
  * data export and deletion. Plus the admin's Course tutor settings.
  */
+
 import { and, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import {
@@ -18,18 +19,23 @@ import {
 import { isLocale } from "../../locales";
 import { isValidEmail, normalizeEmail } from "../env";
 import { inChunks } from "../lib/chunks";
-import { maskEmail, sendEmail } from "../lib/email";
+import { sha256Hex } from "../lib/crypto";
+import { maskEmail } from "../lib/email";
 import { hit, ipKey } from "../lib/rate-limit";
 import { clearSessionCookie } from "../lib/session";
 import { getSetting, setSetting } from "../lib/settings";
 import { parseWidgetId } from "../lib/tutor";
 import { guestUserId } from "../lib/visitor";
 import { formatClock } from "../lib/vtt";
+import { watchGate } from "../services/access";
 import { deleteAccount } from "../services/account-deletion";
 import { audit } from "../services/accounts";
 import { touchActive, track } from "../services/analytics";
 import { getCourse, listCourses } from "../services/catalog";
+import { courseCompleted, teamLocale } from "../services/email-events";
+import { emailOn, emailStatus, notify } from "../services/emails";
 import { courseWatch } from "../services/exams";
+import { getSiteInfo } from "../services/site";
 import { allCourses, lessonBody } from "./course-scope";
 import { apiError, type HonoEnv, readJson, requirePermission, requireUser } from "./types";
 
@@ -87,6 +93,8 @@ async function viewerId(c: Parameters<typeof requireUser>[0]): Promise<string | 
 learning.post("/progress", async (c) => {
 	const userId = await viewerId(c);
 	if (!userId) return apiError(c, 401, "sign_in_required");
+	const user = c.get("session")?.user;
+	if (user && (await watchGate(c.get("db"), user))) return apiError(c, 403, "not_invited");
 	const body = await readJson<{
 		lessonId: string;
 		positionSec: number;
@@ -157,8 +165,10 @@ learning.post("/progress", async (c) => {
 	if (complete && !prev?.completedAt) {
 		await track(db, "video_completed", ev);
 		const watch = await courseWatch(db, lesson.courseId, userId);
-		if (watch.total > 0 && watch.watched >= watch.total)
+		if (watch.total > 0 && watch.watched >= watch.total) {
 			await track(db, "course_completed", ev);
+			await courseCompleted(c.env, db, userId, lesson.courseId);
+		}
 	}
 	await touchActive(db, userId);
 	return c.json({ ok: true, completed: Boolean(complete) });
@@ -243,7 +253,9 @@ learning.post("/tutor/handoff", requireUser, async (c) => {
 		getSetting(db, "academy"),
 	]);
 	const to = tutor.handoffEmail || academy.contactEmail;
-	if (!to) return apiError(c, 409, "no_handoff_address");
+	// Switched off, the question still shows as handed off in the admin.
+	const emailed = await emailOn(db, "tutor-handoff");
+	if (!to && emailed) return apiError(c, 409, "no_handoff_address");
 	const lesson = body?.lessonId
 		? await db
 				.select()
@@ -266,27 +278,28 @@ learning.post("/tutor/handoff", requireUser, async (c) => {
 			)?.title
 		: null;
 	const at = Number.isFinite(Number(body?.atSec)) ? formatClock(Number(body!.atSec)) : null;
-	const lines = [
-		`${user.email} asked to talk to a person.`,
-		"",
-		`Question: ${question}`,
-		lesson ? `Video: ${title ?? lesson.slug}${at ? ` at ${at}` : ""}` : null,
-		"",
-		"Reply to this email to answer them.",
-	].filter((l): l is string => l !== null);
-	const text = lines.join("\n");
-	const result = await sendEmail(
+	const site = await getSiteInfo(db);
+	// The same question within the hour is the same request, such as a retry.
+	const asking = await sha256Hex(`${user.id}:${lesson?.id ?? ""}:${question}`);
+	const key = `tutor-handoff:${asking.slice(0, 24)}:${Math.floor(Date.now() / 3600_000)}`;
+	let status = await notify(
 		c.env,
 		db,
 		{
+			kind: "tutor-handoff",
+			key,
 			to,
 			replyTo: user.email,
-			subject: `${academy.name}: a learner asked for a person`,
-			text,
-			html: `<pre style="font:14px/1.5 -apple-system,Segoe UI,sans-serif;white-space:pre-wrap">${text.replace(/[&<>]/g, (ch) => `&#${ch.charCodeAt(0)};`)}</pre>`,
+			locale: await teamLocale(db, site, to),
+			vars: {
+				learner: user.email,
+				question,
+				video: lesson ? `${title ?? lesson.slug}${at ? ` (${at})` : ""}` : "",
+			},
 		},
-		`[academy] Handoff from ${maskEmail(user.email)} couldn't be emailed: ${question.slice(0, 200)}`,
+		{ now: true },
 	);
+	if (status === "duplicate") status = (await emailStatus(db, key)) ?? status;
 	// Usually the learner asked the tutor first: mark that question as handed off rather than
 	// counting it twice.
 	const asked = await db
@@ -332,7 +345,7 @@ learning.post("/tutor/handoff", requireUser, async (c) => {
 			handedOff: true,
 		});
 	}
-	return c.json({ ok: true, delivered: result.via !== "log" });
+	return c.json({ ok: true, delivered: status === "sent" });
 });
 
 // The chatbot is academy-wide: editors limited to some courses can't change it.

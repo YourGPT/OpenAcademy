@@ -93,13 +93,15 @@ test("edit published video details, hide disabled tracks and restore them withou
 	await dialog.getByLabel("Title").fill("  ");
 	await expect(dialog.getByRole("button", { name: "Save changes" })).toBeDisabled();
 	await dialog.getByLabel("Title").fill("First walkthrough");
-	await dialog.getByLabel("Description").fill("Create a workspace.\nInvite a teammate.");
+	await dialog
+		.getByLabel("Description")
+		.fill("Create a workspace.\nInvite a teammate.\nDocs: https://example.com/guide.");
 	await dialog.getByRole("button", { name: "Save changes" }).click();
 	await expect(dialog).toBeHidden();
 	await reload(page);
 	await page.getByRole("button", { name: "Edit details for First walkthrough" }).click();
 	await expect(dialog.getByLabel("Description")).toHaveValue(
-		"Create a workspace.\nInvite a teammate.",
+		"Create a workspace.\nInvite a teammate.\nDocs: https://example.com/guide.",
 	);
 	await dialog.getByLabel("Title").fill("Welcome to the academy");
 	await dialog.getByRole("button", { name: "Save changes" }).click();
@@ -114,6 +116,9 @@ test("edit published video details, hide disabled tracks and restore them withou
 		await open(lesson, "/courses/getting-started");
 		await lesson.getByRole("link", { name: "Start the course" }).click();
 		await expect(lesson.getByText("Create a workspace. Invite a teammate.")).toBeVisible();
+		await expect(
+			lesson.getByRole("link", { name: "https://example.com/guide", exact: true }),
+		).toHaveAttribute("href", "https://example.com/guide");
 		for (const name of ["English", "Captions"]) {
 			await lesson.locator("main").getByRole("button", { name, exact: true }).click();
 			await expect(lesson.getByRole("menuitemradio", { name: /English/ })).toBeVisible();

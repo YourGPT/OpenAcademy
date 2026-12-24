@@ -4,7 +4,7 @@ import { isPlaceholderSiteUrl } from "@server/env";
 import { can } from "@server/lib/permissions";
 import { getSettings } from "@server/lib/settings";
 import { Loader2, Lock } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, redirect, useRevalidator } from "react-router";
 import { toast } from "sonner";
 import { SETTINGS_SECTIONS } from "@/components/admin/nav";
@@ -55,7 +55,11 @@ const ACCESS = [
 		body: "Best for the pre-call link and the website.",
 	},
 	{ id: "email", title: "Anyone, after entering an email", body: "You'll see who watched what." },
-	{ id: "invite", title: "Invited people only", body: "For partner or customer training." },
+	{
+		id: "invite",
+		title: "Invited people only",
+		body: "People you invite under Learners, guests with a booked call, and your team.",
+	},
 ] as const;
 
 const NOTIFICATIONS = [
@@ -72,9 +76,13 @@ const NOTIFICATIONS = [
 	{
 		id: "handoff",
 		title: "A learner asks to talk to a person",
-		body: "Goes to the tutor's handoff email too.",
+		body: "Goes to the tutor's handoff email, or the contact email.",
 	},
-	{ id: "weekly", title: "Weekly summary", body: "Learners, watch time and top questions." },
+	{
+		id: "weekly",
+		title: "Weekly summary",
+		body: "Learners, videos watched and top questions, on Monday mornings.",
+	},
 ] as const;
 
 function Section({
@@ -97,9 +105,31 @@ function Section({
 	);
 }
 
+type General = {
+	name: string;
+	contactEmail: string;
+	timeZone: string;
+	accessMode: Route.ComponentProps["loaderData"]["access.mode"];
+	notifications: Route.ComponentProps["loaderData"]["notifications"];
+};
+
+/** The entries of `now` that differ from `before`. */
+function changed<T extends object>(now: T, before: T): Partial<T> {
+	return Object.fromEntries(
+		Object.entries(now).filter(([k, v]) => v !== before[k as keyof T]),
+	) as Partial<T>;
+}
+
+/** Only what was changed here: this tab may be older than a change made elsewhere. */
+function edits(form: General, from: General) {
+	const { notifications: _all, ...rest } = changed(form, from);
+	const notifications = changed(form.notifications, from.notifications);
+	return Object.keys(notifications).length ? { ...rest, notifications } : rest;
+}
+
 export default function GeneralSettings({ loaderData }: Route.ComponentProps) {
 	const revalidator = useRevalidator();
-	const initial = useMemo(
+	const initial = useMemo<General>(
 		() => ({
 			name: loaderData.academy.name,
 			contactEmail: loaderData.academy.contactEmail,
@@ -111,6 +141,20 @@ export default function GeneralSettings({ loaderData }: Route.ComponentProps) {
 	);
 	const [form, setForm] = useState(initial);
 	const [saving, setSaving] = useState(false);
+	// Newer saved values replace the ones that weren't touched here.
+	const base = useRef(initial);
+	useEffect(() => {
+		const from = base.current;
+		base.current = initial;
+		setForm((f) => ({
+			...initial,
+			...edits(f, from),
+			notifications: {
+				...initial.notifications,
+				...changed(f.notifications, from.notifications),
+			},
+		}));
+	}, [initial]);
 	const dirty = JSON.stringify(form) !== JSON.stringify(initial);
 	const timeZones = useMemo(() => {
 		try {
@@ -125,7 +169,10 @@ export default function GeneralSettings({ loaderData }: Route.ComponentProps) {
 		e.preventDefault();
 		setSaving(true);
 		try {
-			await api("/admin/settings/general", { method: "PUT", body: form });
+			await api("/admin/settings/general", {
+				method: "PUT",
+				body: edits(form, initial),
+			});
 			toast.success("Settings saved");
 			await revalidator.revalidate();
 		} catch (error) {
@@ -287,7 +334,10 @@ export default function GeneralSettings({ loaderData }: Route.ComponentProps) {
 				</p>
 			</Section>
 
-			<Section title="Notifications" sub="Emails to the admins of this workspace.">
+			<Section
+				title="Notifications"
+				sub="Emails to the academy's contact email. Edit their text under Emails."
+			>
 				<div className="flex flex-col">
 					{NOTIFICATIONS.map((n, i) => (
 						<label

@@ -2,6 +2,7 @@
  * What sections need at request time: course cards, learning paths, video links (signed, so they
  * expire), the tutor and the theme's variables for sandboxed components.
  */
+
 import { eq } from "drizzle-orm";
 import { exams } from "../../db/schema";
 import type { Db } from "../db";
@@ -9,8 +10,10 @@ import type { AppEnv } from "../env";
 import { signMediaUrl } from "../lib/media";
 import type { RenderSection } from "../lib/page-resolve";
 import { hiddenByDate } from "../lib/sandbox";
+import type { SessionUser } from "../lib/session";
 import { getSetting } from "../lib/settings";
 import { frameVars, type Theme } from "../lib/theme";
+import { watchGate } from "./access";
 import { getCourse, getLesson, listCourses, listPaths } from "./catalog";
 
 export interface CourseCard {
@@ -109,10 +112,10 @@ export async function pageExtras(
 		/** The builder's preview: every course and path, any section may be added. */
 		preview?: boolean;
 		/** Who's looking: a video plays here only where the lesson page would play it. */
-		viewer?: { signedIn: boolean; staff: boolean };
+		viewer?: { user: SessionUser | null; staff: boolean };
 	},
 ): Promise<PageExtras> {
-	const viewer = opts.viewer ?? { signedIn: false, staff: false };
+	const viewer = opts.viewer ?? { user: null, staff: false };
 	const team = viewer.staff || Boolean(opts.preview);
 	const types = new Set(opts.sections.map((s) => s.type));
 	const needCourses = opts.preview || opts.sections.some((s) => NEEDS_COURSES.has(s.type));
@@ -128,9 +131,7 @@ export async function pageExtras(
 		getSetting(db, "tutor"),
 		getSetting(db, "components.scripts"),
 	]);
-	// "Who can watch" in Settings › General: lesson pages ask for sign-in unless it's public.
-	const mustSignIn =
-		!team && !viewer.signedIn && (await getSetting(db, "access.mode")) !== "public";
+	const gated = !team && !!(await watchGate(db, viewer.user));
 	const videos: PageExtras["videos"] = {};
 	for (const s of opts.sections) {
 		const id = s.type === "video" ? String(s.values.lessonId ?? "") : "";
@@ -152,19 +153,17 @@ export async function pageExtras(
 			title: lesson.title,
 			courseSlug,
 			lessonSlug: lesson.lesson.slug,
-			// When the academy asks for sign-in, signed-out visitors get the poster and a link to
-			// the lesson page (which asks them to sign in), not the video itself.
+			// People who can't watch get the poster and a link to the lesson page (which says why),
+			// not the video itself.
 			videoUrl:
-				lesson.lesson.videoKey && !mustSignIn
+				lesson.lesson.videoKey && !gated
 					? await signMediaUrl(env, db, lesson.lesson.videoKey)
 					: null,
 			posterUrl: lesson.lesson.posterKey
 				? await signMediaUrl(env, db, lesson.lesson.posterKey)
 				: null,
 			captionsUrl:
-				capLang && !mustSignIn
-					? await signMediaUrl(env, db, lesson.captions[capLang])
-					: null,
+				capLang && !gated ? await signMediaUrl(env, db, lesson.captions[capLang]) : null,
 			captionsLang: capLang,
 		};
 	}

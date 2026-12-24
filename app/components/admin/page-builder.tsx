@@ -1,17 +1,18 @@
-import { type Locale, localeName } from "@locales/index";
+import { type Locale, localeDir, localeName } from "@locales/index";
 import {
 	type FieldDef,
 	fieldsFor,
 	missingText,
 	newSection,
 	type PageDoc,
+	type PageProblem,
 	SECTION_TYPES,
 	type SectionDoc,
 	type SectionGroup,
 	sectionId,
 	sectionType,
 } from "@server/lib/page-model";
-import { type ComponentInfo, componentIds } from "@server/lib/page-resolve";
+import { type ComponentInfo, componentIds, docProblems } from "@server/lib/page-resolve";
 import {
 	ArrowLeft,
 	Blocks,
@@ -50,6 +51,8 @@ import {
 	textareaClass,
 } from "@/components/admin/editor-bits";
 import { FieldInput, type PickerData } from "@/components/admin/field-input";
+import { LeaveDialog, useLeaveGuard } from "@/components/admin/leave-guard";
+import { LocalDate } from "@/components/admin/local-date";
 import {
 	Dialog,
 	DialogContent,
@@ -76,12 +79,18 @@ export interface BuilderPage {
 	id: string;
 	kind: "custom" | "builtin";
 	name: string;
+	/** The live address. */
 	slug: string;
+	/** The address as last typed. On a live page it waits for the next publish. */
+	draftSlug: string;
 	path: string;
 	status: "draft" | "published" | "scheduled";
 	publishAt: number | null;
 	unpublishedChanges: boolean;
 	host: string;
+	/** Header and footer links to this page, and whether this role may remove them. */
+	menuLinks: string[];
+	canEditMenus: boolean;
 }
 
 export interface BuilderComponent {
@@ -107,6 +116,18 @@ export interface BuilderProps {
 
 const GROUPS: SectionGroup[] = ["Basic", "Academy", "Marketing", "Advanced"];
 
+const PROBLEM: Record<PageProblem, string> = {
+	placeholder: "still has starter text",
+	empty: "isn't filled in yet",
+	video: "has no video picked, so learners won't see it",
+	image: "has no image, so learners won't see it",
+	embed: "has no address, so learners won't see it",
+	button: "has a button that goes nowhere",
+};
+
+const listNames = (names: string[]) =>
+	new Intl.ListFormat("en", { type: "conjunction" }).format(names);
+
 const STATUS_PILL = {
 	published: "border-success-line bg-success-soft text-success",
 	draft: "border-zinc-200 bg-zinc-100 text-zinc-600",
@@ -127,7 +148,8 @@ export function PageBuilder({
 	const page = target.mode === "page" ? target : null;
 	const [doc, setDoc] = useState<PageDoc>(initialDoc);
 	const [name, setName] = useState(target.name);
-	const [slug, setSlug] = useState(page?.slug ?? "");
+	const [slug, setSlug] = useState(page?.draftSlug ?? "");
+	const [liveSlug, setLiveSlug] = useState(page?.slug ?? "");
 	const [selected, setSelected] = useState<string | null>(
 		target.mode === "component" ? (initialDoc.sections[0]?.id ?? null) : null,
 	);
@@ -138,13 +160,16 @@ export function PageBuilder({
 	const [device, setDevice] = useState<Device>("desktop");
 	const [save, setSave] = useState<"saved" | "saving" | "dirty" | "error">("saved");
 	const [status, setStatus] = useState(page?.status ?? "draft");
+	const [goesLive, setGoesLive] = useState(page?.publishAt ?? null);
+	/** Set while asking about unfinished sections: when to publish. */
+	const [asking, setAsking] = useState<{ publishAt: string | null } | null>(null);
+	const [removeLinks, setRemoveLinks] = useState(true);
 	const [changes, setChanges] = useState(page?.unpublishedChanges ?? false);
 	const [busy, setBusy] = useState<string | null>(null);
 	const [saveAs, setSaveAs] = useState<SectionDoc | null>(null);
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const [components, setComponents] = useState(initialComponents);
 	const frame = useRef<HTMLIFrameElement>(null);
-	const first = useRef(true);
 	const byId = useMemo(() => Object.fromEntries(components.map((c) => [c.id, c])), [components]);
 	const fields = useCallback(
 		(s: SectionDoc): FieldDef[] => fieldsFor(s, s.componentId ? byId[s.componentId] : null),
@@ -158,6 +183,17 @@ export function PageBuilder({
 			).length;
 		return out;
 	}, [doc, locales, defaultLocale, fields]);
+	const problems = useMemo(
+		() =>
+			docProblems(doc, byId).map(({ section: s, problem }) => ({
+				id: s.id,
+				label:
+					(s.componentId && byId[s.componentId]?.section && byId[s.componentId].name) ||
+					(sectionType(s.type)?.name ?? s.type),
+				problem,
+			})),
+		[doc, byId],
+	);
 	const current = doc.sections.find((s) => s.id === selected) ?? null;
 
 	// The preview draws the unsaved page; in component mode, on the home page.
@@ -168,7 +204,7 @@ export function PageBuilder({
 				? target.path
 				: `/${slug || target.slug}`
 			: "/";
-	const previewSrc = `${localizedPath(target.mode === "page" ? (target.kind === "builtin" ? target.path : `/${target.slug}`) : "/", lang, defaultLocale)}?preview=1`;
+	const previewSrc = `${localizedPath(target.mode === "page" ? (target.kind === "builtin" ? target.path : `/${liveSlug}`) : "/", lang, defaultLocale)}?preview=1`;
 	// Components the page uses go with it, so one made here a moment ago draws in the preview.
 	const used = useMemo(
 		() =>
@@ -188,27 +224,33 @@ export function PageBuilder({
 		},
 	);
 
-	// Pages save as you go; published pages change only when you publish.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: saves when the page's content changes
-	useEffect(() => {
-		if (first.current) {
-			first.current = false;
-			return;
-		}
-		if (target.mode !== "page") {
-			setSave("dirty");
-			return;
-		}
-		setSave("dirty");
-		const timer = setTimeout(async () => {
-			setSave("saving");
+	// Pages save as you go; published pages change only when you publish. Components save on Save.
+	const now = JSON.stringify({ doc, name, slug });
+	const latest = useRef(now);
+	latest.current = now;
+	/** What the server has, as last sent. */
+	const stored = useRef(now);
+	const saving = useRef<Promise<boolean> | null>(null);
+	const unsaved = () => stored.current !== latest.current;
+
+	/** Saves what's changed now, one save at a time, so an older one can't land last. */
+	function flush(): Promise<boolean> {
+		saving.current ??= (async () => {
 			try {
-				await api(`/admin/pages/${target.id}`, {
-					method: "PUT",
-					body: { doc, name, ...(target.kind === "custom" ? { slug } : {}) },
-				});
+				while (unsaved()) {
+					const sent = latest.current;
+					const { slug: address, ...body } = JSON.parse(sent);
+					setSave("saving");
+					const saved = await api<{ slug: string }>(`/admin/pages/${target.id}`, {
+						method: "PUT",
+						body: page?.kind === "custom" ? { ...body, slug: address } : body,
+					});
+					stored.current = sent;
+					setLiveSlug(saved.slug);
+					setChanges(true);
+				}
 				setSave("saved");
-				setChanges(true);
+				return true;
 			} catch (error) {
 				setSave("error");
 				toast.error(
@@ -218,10 +260,39 @@ export function PageBuilder({
 							? "That address belongs to the academy."
 							: "Couldn't save. Check your connection.",
 				);
+				return false;
+			} finally {
+				saving.current = null;
 			}
-		}, 900);
+		})();
+		return saving.current;
+	}
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: saves when the page's content changes
+	useEffect(() => {
+		if (!unsaved()) {
+			// Typed back to what's saved.
+			setSave((s) => (s === "saving" ? s : "saved"));
+			return;
+		}
+		setSave("dirty");
+		if (target.mode !== "page") return;
+		const timer = setTimeout(flush, 900);
 		return () => clearTimeout(timer);
-	}, [doc, name, slug, target.id]);
+	}, [now]);
+
+	// Leaving saves a page's last edit first. If that fails, or it's a component, it asks.
+	const blocker = useLeaveGuard(unsaved);
+	const [stuck, setStuck] = useState(false);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: once for each time leaving is stopped
+	useEffect(() => {
+		if (blocker.state !== "blocked") {
+			setStuck(false);
+			return;
+		}
+		if (target.mode !== "page") setStuck(true);
+		else void flush().then((ok) => (ok ? blocker.proceed() : setStuck(true)));
+	}, [blocker.state]);
 
 	const update = (id: string, patch: Partial<SectionDoc>) =>
 		setDoc((d) => ({
@@ -280,30 +351,57 @@ export function PageBuilder({
 		setPanel("library");
 	}
 
+	/** Publishes, or first asks about sections that aren't finished. */
+	function askToPublish(publishAt: string | null) {
+		if (problems.length) setAsking({ publishAt });
+		else void publish(publishAt);
+	}
+
 	async function publish(publishAt: string | null) {
 		if (target.mode !== "page") return;
+		setAsking(null);
 		setBusy("publish");
 		try {
-			await api(`/admin/pages/${target.id}`, {
-				method: "PUT",
-				body: { doc, name, ...(target.kind === "custom" ? { slug } : {}) },
-			});
-			await api(`/admin/pages/${target.id}/publish`, {
-				method: "POST",
-				body: { publishAt: publishAt ? new Date(publishAt).toISOString() : null },
-			});
-			setSave("saved");
-			setChanges(false);
-			setStatus(
-				publishAt && new Date(publishAt).getTime() > Date.now() ? "scheduled" : "published",
+			if (!(await flush())) return;
+			const done = await api<{ slug: string; menuLinks: number }>(
+				`/admin/pages/${target.id}/publish`,
+				{
+					method: "POST",
+					body: { publishAt: publishAt ? new Date(publishAt).toISOString() : null },
+				},
 			);
+			setLiveSlug(done.slug);
+			setChanges(unsaved());
+			const later = Boolean(publishAt && new Date(publishAt).getTime() > Date.now());
+			setStatus(later ? "scheduled" : "published");
+			setGoesLive(later ? new Date(publishAt!).getTime() : null);
+			const behind = locales.filter((l) => missing[l]).map((l) => localeName(l));
 			toast.success(
-				publishAt
-					? "Scheduled. It goes live then, in every language."
-					: "Published in every language. Learners see it within a minute.",
+				later
+					? "Scheduled. It goes live then."
+					: behind.length
+						? "Published. Learners see it within a minute."
+						: "Published in every language. Learners see it within a minute.",
+				{
+					description:
+						[
+							behind.length
+								? `${listNames(behind)} still ${behind.length === 1 ? "shows" : "show"} ${localeName(defaultLocale)} text in some sections.`
+								: "",
+							done.menuLinks
+								? `Updated ${done.menuLinks} menu link${done.menuLinks === 1 ? "" : "s"} to the new address.`
+								: "",
+						]
+							.filter(Boolean)
+							.join(" ") || undefined,
+				},
 			);
-		} catch {
-			toast.error("Couldn't publish.");
+		} catch (error) {
+			toast.error(
+				error instanceof ApiError && error.code === "address_taken"
+					? "Another page or share link already uses that address."
+					: "Couldn't publish.",
+			);
 		} finally {
 			setBusy(null);
 		}
@@ -312,12 +410,14 @@ export function PageBuilder({
 	async function saveComponent() {
 		if (target.mode !== "component" || !doc.sections[0]) return;
 		setBusy("save");
+		const sent = now;
 		try {
 			const res = await api<{ pagesUpdated: number }>(`/admin/components/${target.id}`, {
 				method: "PUT",
 				body: { name, section: doc.sections[0] },
 			});
-			setSave("saved");
+			stored.current = sent;
+			setSave(unsaved() ? "dirty" : "saved");
 			toast.success(savedMessage(res.pagesUpdated, target.reach.drafts));
 		} catch {
 			toast.error("Couldn't save the component.");
@@ -331,10 +431,16 @@ export function PageBuilder({
 		setBusy(action);
 		try {
 			if (action === "delete") {
-				await api(`/admin/pages/${target.id}`, { method: "DELETE" });
+				const links = target.menuLinks.length && target.canEditMenus && removeLinks;
+				await api(`/admin/pages/${target.id}${links ? "?links=remove" : ""}`, {
+					method: "DELETE",
+				});
+				// Nothing left to save.
+				stored.current = latest.current;
 				toast.success("Page deleted.");
 				navigate("/admin/settings/pages");
 			} else if (action === "duplicate") {
+				if (!(await flush())) return;
 				const res = await api<{ id: string }>(`/admin/pages/${target.id}/duplicate`, {
 					method: "POST",
 				});
@@ -356,12 +462,21 @@ export function PageBuilder({
 	const langName = localeName(lang);
 	const defName = localeName(defaultLocale);
 	const statusLabel =
-		status === "scheduled" && page?.publishAt
-			? `Goes live ${new Date(page.publishAt).toLocaleDateString("en", { month: "short", day: "numeric" })}`
-			: { published: "Published", draft: "Draft", scheduled: "Scheduled" }[status];
+		status === "scheduled" && goesLive ? (
+			<>
+				Goes live <LocalDate at={goesLive} time />
+			</>
+		) : (
+			{ published: "Published", draft: "Draft", scheduled: "Scheduled" }[status]
+		);
 
 	return (
 		<div className="flex h-svh flex-col bg-zinc-50">
+			<LeaveDialog blocker={blocker} open={stuck}>
+				{target.mode === "page"
+					? "Your last change couldn't be saved. It will be lost."
+					: "Your changes to this component will be lost."}
+			</LeaveDialog>
 			<header className="flex h-14 shrink-0 items-center gap-3 border-b bg-white px-4">
 				<Link
 					to={back}
@@ -419,7 +534,7 @@ export function PageBuilder({
 							busy={busy === "publish"}
 							scheduled={page.kind === "custom"}
 							disabled={!changes && status === "published" && save === "saved"}
-							onPublish={publish}
+							onPublish={askToPublish}
 						/>
 						{page.kind === "custom" ? (
 							<DropdownMenu>
@@ -613,6 +728,7 @@ export function PageBuilder({
 							setName={setName}
 							slug={slug}
 							setSlug={setSlug}
+							moving={status !== "draft" && slug !== liveSlug}
 							lang={lang}
 							langName={langName}
 							defaultLocale={defaultLocale}
@@ -670,15 +786,73 @@ export function PageBuilder({
 					setSaveAs(null);
 				}}
 			/>
+			<Dialog open={Boolean(asking)} onOpenChange={(open) => !open && setAsking(null)}>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>Some sections aren't finished</DialogTitle>
+						<DialogDescription>
+							Pick one to fix it, or publish the page as it is.
+						</DialogDescription>
+					</DialogHeader>
+					<ul className="m-0 flex max-h-72 list-none flex-col gap-1.5 overflow-y-auto p-0">
+						{problems.map((p) => (
+							<li key={`${p.id}-${p.problem}`}>
+								<button
+									type="button"
+									onClick={() => {
+										setAsking(null);
+										setSelected(p.id);
+										setPanel("section");
+									}}
+									className="w-full rounded-lg border px-3 py-2 text-start text-[13px] hover:bg-zinc-50"
+								>
+									<span className="font-medium">{p.label}</span>{" "}
+									{PROBLEM[p.problem]}
+								</button>
+							</li>
+						))}
+					</ul>
+					<DialogFooter>
+						<button
+							type="button"
+							onClick={() => asking && publish(asking.publishAt)}
+							className="inline-flex h-9 items-center rounded-lg bg-zinc-900 px-3.5 text-sm font-medium text-zinc-50 hover:bg-zinc-800"
+						>
+							{asking?.publishAt ? "Schedule anyway" : "Publish anyway"}
+						</button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
 			<Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
 				<DialogContent>
 					<DialogHeader>
 						<DialogTitle>Delete {name}?</DialogTitle>
 						<DialogDescription>
-							It goes offline in every language and can't be brought back. Menu links
-							to it will stop working.
+							It goes offline in every language and can't be brought back.
 						</DialogDescription>
 					</DialogHeader>
+					{page?.menuLinks.length ? (
+						<div className="flex flex-col gap-2 rounded-lg border bg-zinc-50 px-3 py-2.5 text-[13px]">
+							<span className="font-medium">These links lead to this page:</span>
+							<ul className="m-0 flex flex-col gap-0.5 ps-4">
+								{page.menuLinks.map((l) => (
+									<li key={l}>{l}</li>
+								))}
+							</ul>
+							{page.canEditMenus ? (
+								<SwitchRow
+									label="Remove them too"
+									checked={removeLinks}
+									onChange={setRemoveLinks}
+								/>
+							) : (
+								<span className="text-muted-foreground">
+									They'll stop working. Ask an Owner or Admin to remove them in
+									Appearance.
+								</span>
+							)}
+						</div>
+					) : null}
 					<DialogFooter>
 						<button
 							type="button"
@@ -923,6 +1097,7 @@ function PageSettings({
 	setName,
 	slug,
 	setSlug,
+	moving,
 	lang,
 	langName,
 	defaultLocale,
@@ -934,6 +1109,8 @@ function PageSettings({
 	setName: (v: string) => void;
 	slug: string;
 	setSlug: (v: string) => void;
+	/** A live page whose new address waits for the next publish. */
+	moving: boolean;
 	lang: Locale;
 	langName: string;
 	defaultLocale: Locale;
@@ -964,7 +1141,15 @@ function PageSettings({
 							onChange={(e) => setName(e.target.value)}
 						/>
 					</Field>
-					<Field label="Address" htmlFor="page-slug">
+					<Field
+						label="Address"
+						htmlFor="page-slug"
+						hint={
+							moving
+								? `Changes when you publish. Then the old address leads here, and menu links are updated.`
+								: undefined
+						}
+					>
 						<span className="flex h-9 items-center overflow-hidden rounded-lg border text-sm">
 							<span className="flex h-full items-center border-e bg-zinc-50 px-2 text-xs text-muted-foreground">
 								{page.host}/
@@ -990,6 +1175,7 @@ function PageSettings({
 			>
 				<input
 					id="page-title"
+					dir={localeDir(lang)}
 					className={inputClass}
 					value={doc.title[lang] ?? ""}
 					placeholder={fb("title") || name}
@@ -1003,6 +1189,7 @@ function PageSettings({
 			>
 				<textarea
 					id="page-desc"
+					dir={localeDir(lang)}
 					className={textareaClass}
 					value={doc.description[lang] ?? ""}
 					placeholder={fb("description")}
@@ -1163,6 +1350,7 @@ function SectionSettings({
 										>
 											<FieldInput
 												id={id}
+												dir={f.perLanguage ? localeDir(lang) : undefined}
 												field={f}
 												value={value}
 												fallback={

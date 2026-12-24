@@ -1,4 +1,5 @@
-import { Eye, EyeOff, Globe, Link2 } from "lucide-react";
+import { Check, Copy, Eye, EyeOff, Globe, Link2 } from "lucide-react";
+import { useState } from "react";
 import { cn } from "@/lib/utils";
 
 export type PillTone = "ok" | "warn" | "info" | "off" | "error";
@@ -49,6 +50,19 @@ export const VISIBILITY = {
 	link: { label: "Link only", icon: Link2 },
 	hidden: { label: "Hidden", icon: EyeOff },
 } as const;
+
+/** A course's badge. Hidden wins over Published: learners can't see a hidden course. */
+export function CourseStatus({
+	published,
+	visibility,
+}: {
+	published: boolean;
+	visibility: keyof typeof VISIBILITY;
+}) {
+	if (!published) return <Pill tone="off">Draft</Pill>;
+	if (visibility === "hidden") return <Pill tone="off">Hidden</Pill>;
+	return <Pill tone="ok">Published</Pill>;
+}
 
 export function VisibilityLabel({ value }: { value: keyof typeof VISIBILITY }) {
 	const v = VISIBILITY[value];
@@ -127,6 +141,38 @@ export const buttonClass = {
 	ghost: "inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-zinc-600 hover:bg-zinc-100 disabled:opacity-50",
 };
 
+/** Copies text, and says so for a moment. */
+export function CopyButton({
+	text,
+	label = "Copy",
+	name,
+}: {
+	text: string;
+	label?: string /** What it copies, for screen readers. */;
+	name?: string;
+}) {
+	const [done, setDone] = useState(false);
+	return (
+		<button
+			type="button"
+			aria-label={name && !done ? `${label} ${name}` : undefined}
+			onClick={async () => {
+				await navigator.clipboard.writeText(text);
+				setDone(true);
+				setTimeout(() => setDone(false), 1500);
+			}}
+			className={cn(buttonClass.outline, "h-8 shrink-0 text-[13px]")}
+		>
+			{done ? (
+				<Check className="size-3.5 text-success" aria-hidden="true" />
+			) : (
+				<Copy className="size-3.5" aria-hidden="true" />
+			)}
+			{done ? "Copied" : label}
+		</button>
+	);
+}
+
 export function formatDuration(seconds: number | null | undefined): string {
 	if (!seconds) return "—";
 	const s = Math.round(seconds);
@@ -153,5 +199,37 @@ export function EmptyState({
 			<p className="m-0 font-medium">{title}</p>
 			{children ? <div className="text-sm text-muted-foreground">{children}</div> : null}
 		</div>
+	);
+}
+
+/** Who did what, newest first. */
+export function ActivityList({
+	items,
+	when,
+	icon,
+}: {
+	items: { id: string; who: string; what: string; at: number }[];
+	when: (at: number) => string;
+	icon?: (who: string) => React.ReactNode;
+}) {
+	if (!items.length)
+		return (
+			<p className="m-0 rounded-xl border border-dashed p-5 text-sm text-muted-foreground">
+				Nothing yet.
+			</p>
+		);
+	return (
+		<ul className="m-0 flex list-none flex-col divide-y rounded-xl border p-0">
+			{items.map((a) => (
+				<li key={a.id} className="flex items-center gap-3 px-4 py-3 text-sm">
+					{icon?.(a.who)}
+					<span className="min-w-0 flex-1">
+						<span className="font-medium">{a.who}</span>{" "}
+						<span className="text-zinc-600">{a.what}</span>
+					</span>
+					<span className="shrink-0 text-xs text-muted-foreground">{when(a.at)}</span>
+				</li>
+			))}
+		</ul>
 	);
 }

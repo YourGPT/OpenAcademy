@@ -138,7 +138,14 @@ test("builds a page in two languages and publishes it", async ({ browser }) => {
 	await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 10_000 });
 
 	await page.getByRole("button", { name: "Publish", exact: true }).click();
-	await expect(page.getByText(/Published in every language/)).toBeVisible();
+	// The starter's sections aren't all written: publishing asks first.
+	const unfinished = page.getByRole("dialog", { name: "Some sections aren't finished" });
+	await expect(unfinished.getByRole("button", { name: /^Video has no video/ })).toBeVisible();
+	await unfinished.getByRole("button", { name: "Publish anyway" }).click();
+	await expect(page.getByText("Published. Learners see it within a minute.")).toBeVisible();
+	await expect(
+		page.getByText(/Español.* still shows? English text in some sections/),
+	).toBeVisible();
 
 	const visitor = await browser.newContext();
 	const site = await visitor.newPage();

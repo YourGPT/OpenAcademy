@@ -143,7 +143,10 @@ export default function LanguagesPage({ loaderData: d }: Route.ComponentProps) {
 							>
 								<div className="flex items-center justify-between">
 									<span className="flex flex-col">
-										<span className="font-semibold" dir={localeDir(code)}>
+										<span
+											className="self-start font-semibold"
+											dir={localeDir(code)}
+										>
 											{localeName(code)}
 										</span>
 										<span className="text-xs text-muted-foreground">
@@ -221,7 +224,10 @@ export default function LanguagesPage({ loaderData: d }: Route.ComponentProps) {
 											className="border-b px-5 py-3 text-start font-normal"
 										>
 											<span className="flex flex-col">
-												<span className="font-medium" dir={localeDir(code)}>
+												<span
+													className="self-start font-medium"
+													dir={localeDir(code)}
+												>
 													{localeName(code)}
 													{localeDir(code) === "rtl" ? (
 														<span className="ms-2 rounded bg-zinc-100 px-1 text-[10px]">

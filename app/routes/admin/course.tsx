@@ -19,6 +19,7 @@ import { data, Link, useNavigate, useRevalidator } from "react-router";
 import { toast } from "sonner";
 import {
 	buttonClass,
+	CourseStatus,
 	EmptyState,
 	formatDuration,
 	LangChips,
@@ -251,9 +252,10 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 				<PageTitle
 					title={d.title}
 					badge={
-						<Pill tone={coursePublished ? "ok" : "off"}>
-							{coursePublished ? "Published" : "Draft"}
-						</Pill>
+						<CourseStatus
+							published={coursePublished}
+							visibility={d.course.visibility}
+						/>
 					}
 					sub={`${d.lessons.length} ${d.lessons.length === 1 ? "video" : "videos"} · ${d.course.newestFirst ? "newest first" : "in order"} · ${VISIBILITY[d.course.visibility].label}`}
 					actions={
@@ -800,18 +802,36 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 							</Link>
 							.
 						</p>
-						<div className="flex items-center gap-2">
+						<div className="flex flex-wrap items-center gap-2">
 							<button type="submit" className={buttonClass.primary} disabled={saving}>
 								Save details
 							</button>
-							{!d.lessons.length ? (
-								<button
-									type="button"
-									className={cn(buttonClass.ghost, "text-red-700")}
-									onClick={deleteCourse}
+							<button
+								type="button"
+								className={cn(buttonClass.ghost, "text-red-700")}
+								onClick={deleteCourse}
+								disabled={d.lessons.length > 0}
+								aria-describedby={
+									d.lessons.length ? "delete-course-hint" : undefined
+								}
+							>
+								Delete course
+							</button>
+							{d.lessons.length ? (
+								<span
+									id="delete-course-hint"
+									className="text-[13px] text-muted-foreground"
 								>
-									Delete course
-								</button>
+									Delete its videos first, in{" "}
+									<button
+										type="button"
+										className="font-medium text-foreground underline underline-offset-2"
+										onClick={() => setTab("Videos")}
+									>
+										Videos
+									</button>
+									.
+								</span>
 							) : null}
 						</div>
 					</form>
