@@ -1,7 +1,13 @@
-import { APP_VERSION, type AppEnv } from "../env";
+import { APP_VERSION, type AppEnv, GITHUB_REPO } from "../env";
 
 /** Where releases are published. Forks check this repo for newer versions. */
 export const UPSTREAM_REPO = "YourGPT/OpenAcademy";
+
+/** The "Update academy" workflow in the deployer's own repo, or null when it isn't known. */
+export function updateWorkflowUrl(repo = GITHUB_REPO): string | null {
+	if (!repo || repo.toLowerCase() === UPSTREAM_REPO.toLowerCase()) return null;
+	return `https://github.com/${repo}/actions/workflows/update-academy.yml`;
+}
 
 export interface UpdateInfo {
 	current: string;

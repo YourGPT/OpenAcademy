@@ -18,6 +18,14 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - The player: "Start over" and other jumps before playback starts (to 0 too) beat the saved place, on hls.js, Safari's HLS and the MP4. A lesson whose video is replaced while the page is open gets a fresh player on the new video, while new links to the same video still don't restart it. Switching to the MP4 after an HLS error keeps playing even when the browser already shows the video as paused.
 - README: how to turn Stream on, and what R2 and Stream cost.
 
+### Updates
+
+- A new workflow, **Actions › Update academy** in your own repo, opens a pull request with the latest release. It needs one GitHub setting, once. See "Updating" in the README.
+- Your IDs, names and values in `wrangler.jsonc` stay, and new settings are added. Your code changes stay too. Conflicts show both versions, and builds stop until they're fixed.
+- Workflow files are left for you to copy, because GitHub doesn't let an Action change them.
+- Settings › System links to the workflow in your repo when the build knows its address, and gives the steps when it doesn't.
+- README: how to go back after an update, and what restoring the database loses.
+
 ### Emails
 
 - Settings › Emails (Owners and Admins, `emails.edit`): every email the academy sends, the event behind it, an on/off switch, how many went out, and the last 15 with their status. Sign-in codes, test codes and team invites can be edited but not switched off.
