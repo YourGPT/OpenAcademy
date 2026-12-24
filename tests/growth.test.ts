@@ -438,6 +438,10 @@ describe("growth", () => {
 		const detail = await json(await call(`/admin/learners/${learner.id}`, { cookie: admin }));
 		expect(detail.learner).toMatchObject({ source: "call", signedIn: false });
 		expect(detail.learner.booking.slug).toBe(link.slug);
+		// The note is here even when its email is switched off.
+		expect(detail.learner.callNotes).toMatchObject([
+			{ topics: ["Pricing"], teamSize: "11-50", note: "WhatsApp please" },
+		]);
 		const list = await json(await call("/admin/learners?source=call", { cookie: admin }));
 		expect(list.rows.map((r: { email: string }) => r.email)).toEqual(["lucia@example.com"]);
 

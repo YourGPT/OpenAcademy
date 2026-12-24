@@ -538,11 +538,12 @@ function QuestionEditor({
 	async function save() {
 		setBusy(true);
 		try {
+			// Every language that was typed in, not only the tab that's open.
+			const changed = d.locales.filter(
+				(l) => JSON.stringify(texts[l]) !== JSON.stringify(textFor(l)),
+			);
 			const body = {
-				locale,
-				prompt: text.prompt,
-				options: text.options,
-				explanation: text.explanation,
+				texts: Object.fromEntries(changed.map((l) => [l, texts[l]])),
 				correctOption: correct,
 				lessonId: lessonId || null,
 				chapterId: chapterId || null,

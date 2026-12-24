@@ -8,17 +8,17 @@ import { isLocale, LOCALES } from "../../locales";
 import type { Db } from "../db";
 import type { AppEnv } from "../env";
 import {
-	BUILTIN_PAGES,
 	builtinDoc,
 	cleanPageDoc,
 	fieldsFor,
-	isBuiltinSlug,
 	missingText,
 	type PageDoc,
+	pagePath,
 	type StarterId,
+	sectionType,
 	starterDoc,
 } from "../lib/page-model";
-import { componentIds, type RenderSection, resolvePage } from "../lib/page-resolve";
+import { componentIds, fieldsOf, type RenderSection, resolvePage } from "../lib/page-resolve";
 import { getSetting, setSetting } from "../lib/settings";
 import { audit } from "./accounts";
 import { componentLookup } from "./components";
@@ -97,6 +97,9 @@ export function pageStatus(row: Pick<PageRow, "status" | "publishAt">): PageList
 	return row.publishAt && row.publishAt.getTime() > Date.now() ? "scheduled" : "published";
 }
 
+export const hasUnpublishedChanges = (row: Pick<PageRow, "draft" | "published">) =>
+	JSON.stringify(row.draft) !== JSON.stringify(row.published);
+
 export function languageStates(doc: PageDoc, locales: string[], def: string) {
 	return locales.map((code) => {
 		if (code === def) return { code, state: "full" as const };
@@ -131,9 +134,7 @@ export async function listPages(db: Db): Promise<PageListItem[]> {
 		return {
 			id: p.id,
 			slug: p.slug,
-			path: isBuiltinSlug(p.slug)
-				? (BUILTIN_PAGES[p.slug as keyof typeof BUILTIN_PAGES]?.path ?? "/")
-				: `/${p.slug}`,
+			path: pagePath(p.slug),
 			name: p.name || p.slug,
 			kind: p.kind,
 			status: pageStatus(p),
@@ -141,7 +142,7 @@ export async function listPages(db: Db): Promise<PageListItem[]> {
 			sections: doc.sections.filter((s) => !s.hidden).length,
 			components: doc.sections.filter((s) => s.type === "component").length,
 			languages: languageStates(doc, locales, def),
-			unpublishedChanges: JSON.stringify(p.draft) !== JSON.stringify(p.published),
+			unpublishedChanges: hasUnpublishedChanges(p),
 			updatedBy: who ?? email ?? null,
 			updatedAt: p.updatedAt.getTime(),
 		};
@@ -186,21 +187,12 @@ export async function saveDraft(
 		locales,
 		allowCode: opts.allowCode,
 		existing: existing.sections,
-		componentFields: (id) =>
-			lookup[id]
-				? fieldsFor(
-						{ type: "component" },
-						{ kind: lookup[id].kind, fields: lookup[id].fields },
-					)
-				: null,
+		componentFields: fieldsOf(lookup),
 	});
 	// Built-in blocks can be hidden or moved but not removed.
 	if (page.kind === "builtin") {
 		for (const s of existing.sections) {
-			if (
-				(s.type === "builtin" || s.type.startsWith("home.")) &&
-				!doc.sections.some((x) => x.id === s.id)
-			)
+			if (sectionType(s.type)?.locked && !doc.sections.some((x) => x.id === s.id))
 				doc.sections.push(s);
 		}
 	}

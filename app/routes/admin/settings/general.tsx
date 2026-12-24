@@ -55,7 +55,11 @@ const ACCESS = [
 		body: "Best for the pre-call link and the website.",
 	},
 	{ id: "email", title: "Anyone, after entering an email", body: "You'll see who watched what." },
-	{ id: "invite", title: "Invited people only", body: "For partner or customer training." },
+	{
+		id: "invite",
+		title: "Invited people only",
+		body: "People you invite under Learners, guests with a booked call, and your team.",
+	},
 ] as const;
 
 const NOTIFICATIONS = [

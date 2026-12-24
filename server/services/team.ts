@@ -11,6 +11,7 @@ import type { AppEnv } from "../env";
 import { roleText } from "../lib/email-defaults";
 import { canManageRole, ROLE_LABELS, type Role } from "../lib/permissions";
 import { audit } from "./accounts";
+import { revokeKeysOf } from "./api-keys";
 import { teamLocale } from "./email-events";
 import { notify } from "./emails";
 import { getSiteInfo } from "./site";
@@ -280,6 +281,8 @@ export async function updateMember(
 				? patch.courseAccess
 				: (member.courseAccess ?? null)
 			: null;
+	// For good: joining the team again later doesn't bring old keys back.
+	if (!nextRole) await revokeKeysOf(db, member.id);
 	await db.update(users).set({ role: nextRole, courseAccess }).where(eq(users.id, member.id));
 	const who = member.name || member.email;
 	if (!nextRole) {
@@ -327,6 +330,7 @@ const ACTION_TEXT: Record<string, string> = {
 	"course.update": "edited a course",
 	"course.delete": "deleted a course",
 	"lesson.publish": "changed a video's status",
+	"lesson.update": "edited a video",
 	"lesson.delete": "deleted a video",
 	"languages.update": "changed the languages",
 	"translations.update": "edited translations",
@@ -336,6 +340,7 @@ const ACTION_TEXT: Record<string, string> = {
 	"audience.create": "created an audience",
 	"audience.send": "sent an audience",
 	"share_link.create": "created a share link",
+	"share_link.update": "edited a share link",
 	"learners.invite": "invited learners",
 	"learners.export": "exported learners",
 };
@@ -347,13 +352,17 @@ export interface ActivityItem {
 	at: number;
 }
 
-/** What the team did, newest first. */
-export async function teamActivity(db: Db, limit = 8): Promise<ActivityItem[]> {
+/** What the team did, newest first. `withKeys`: only what was done with an API key. */
+export async function teamActivity(
+	db: Db,
+	limit = 8,
+	opts: { withKeys?: boolean } = {},
+): Promise<ActivityItem[]> {
 	const rows = await db
 		.select({ a: auditLog, name: users.name, email: users.email })
 		.from(auditLog)
 		.leftJoin(users, eq(users.id, auditLog.actorId))
-		.where(isNotNull(auditLog.actorId))
+		.where(isNotNull(opts.withKeys ? auditLog.apiKeyId : auditLog.actorId))
 		.orderBy(desc(auditLog.createdAt))
 		.limit(limit * 3)
 		.all();
@@ -363,6 +372,7 @@ export async function teamActivity(db: Db, limit = 8): Promise<ActivityItem[]> {
 		let what = typeof data.text === "string" ? data.text : ACTION_TEXT[a.action];
 		if (a.action === "certificate.revoke" && a.target) what = `revoked certificate ${a.target}`;
 		if (!what) continue;
+		if (typeof data.apiKey === "string") what += ` with the API key “${data.apiKey}”`;
 		out.push({ id: a.id, who: name || email || "Someone", what, at: a.createdAt.getTime() });
 		if (out.length >= limit) break;
 	}

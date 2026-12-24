@@ -6,7 +6,7 @@ import { Check, Loader2, Minus, MoreHorizontal, Search, UserPlus, X } from "luci
 import { useMemo, useState } from "react";
 import { redirect, useRevalidator } from "react-router";
 import { toast } from "sonner";
-import { Pill } from "@/components/admin/bits";
+import { ActivityList, Pill } from "@/components/admin/bits";
 import { inputClass, Segmented } from "@/components/admin/editor-bits";
 import { SETTINGS_SECTIONS } from "@/components/admin/nav";
 import { visibleSections } from "@/components/admin/shell";
@@ -73,6 +73,7 @@ const GRID: [string, Cell[]][] = [
 	["Code components and custom code", [Y(), Y(), N, N, N]],
 	["Appearance, templates and general settings", [Y(), Y(), N, N, N]],
 	["Emails and their templates", [Y(), Y(), N, N, N]],
+	["API keys and MCP", [Y(), Y(), N, N, N]],
 	["Team members", [Y(), Y("Not the owner"), N, N, N]],
 	["Deploy settings and ownership", [Y(), N, N, N, N]],
 ];
@@ -670,28 +671,15 @@ export default function TeamSettings({ loaderData: d }: Route.ComponentProps) {
 				<h3 id="activity-title" className="m-0 text-base font-semibold">
 					Team activity
 				</h3>
-				{d.activity.length ? (
-					<ul className="m-0 flex list-none flex-col divide-y rounded-xl border p-0">
-						{d.activity.map((a) => (
-							<li key={a.id} className="flex items-center gap-3 px-4 py-3 text-sm">
-								<span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-[11px] font-semibold text-zinc-700">
-									{initials(a.who, a.who)}
-								</span>
-								<span className="min-w-0 flex-1">
-									<span className="font-medium">{a.who}</span>{" "}
-									<span className="text-zinc-600">{a.what}</span>
-								</span>
-								<span className="shrink-0 text-xs text-muted-foreground">
-									{ago(a.at)}
-								</span>
-							</li>
-						))}
-					</ul>
-				) : (
-					<p className="m-0 rounded-xl border border-dashed p-5 text-sm text-muted-foreground">
-						Nothing yet.
-					</p>
-				)}
+				<ActivityList
+					items={d.activity}
+					when={ago}
+					icon={(who) => (
+						<span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-[11px] font-semibold text-zinc-700">
+							{initials(who, who)}
+						</span>
+					)}
+				/>
 			</section>
 
 			<Dialog open={Boolean(coursesFor)} onOpenChange={(o) => !o && setCoursesFor(null)}>
@@ -728,7 +716,7 @@ export default function TeamSettings({ loaderData: d }: Route.ComponentProps) {
 						</DialogTitle>
 						<DialogDescription>
 							{confirm?.kind === "remove"
-								? "They lose access to the admin at once. Their learner account, progress and certificates stay."
+								? "They lose access to the admin at once, and their API keys are revoked. Their learner account, progress and certificates stay."
 								: confirm?.kind === "owner"
 									? "They get deploy settings and ownership. You become an Admin."
 									: "The link in their email stops working."}

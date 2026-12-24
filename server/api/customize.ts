@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { components, pages, shareLinks, teamInvites } from "../../db/schema";
 import { isValidEmail, normalizeEmail, siteOrigin } from "../env";
 import { isReservedAddress } from "../lib/addresses";
+import { parseDate } from "../lib/dates";
 import {
 	builtinName,
 	cleanSection,
@@ -288,9 +289,9 @@ customize.post("/pages/:id/publish", requirePermission("pages.edit"), async (c) 
 	const body = await readJson<{ publishAt: string | null }>(c);
 	let publishAt: Date | null = null;
 	if (body?.publishAt) {
-		const t = Date.parse(body.publishAt);
-		if (!Number.isFinite(t)) return apiError(c, 400, "invalid_date");
-		publishAt = t > Date.now() ? new Date(t) : null;
+		const at = parseDate(body.publishAt);
+		if (!at) return apiError(c, 400, "invalid_date");
+		publishAt = at.getTime() > Date.now() ? at : null;
 	}
 	if (page.kind === "builtin") publishAt = null;
 	const db = c.get("db");
@@ -349,6 +350,12 @@ customize.delete("/pages/:id", requirePermission("pages.edit"), async (c) => {
 // Components
 // ---------------------------------------------------------------------------
 
+const EXAMPLE_COMPONENT = {
+	html: `<section class="box">\n  <p>{{ text }}</p>\n</section>\n`,
+	css: `.box {\n  padding: 16px 20px;\n  border-radius: var(--radius-lg);\n  border: 1px solid var(--border);\n}\n`,
+	fields: [{ key: "text", label: "Text", type: "text", perLanguage: true, required: true }],
+};
+
 /** A code component (owners and admins) or a section saved from the builder (editors too). */
 customize.post("/components", requirePermission("pages.edit"), async (c) => {
 	const body = await readJson<{
@@ -356,6 +363,9 @@ customize.post("/components", requirePermission("pages.edit"), async (c) => {
 		name: string;
 		section: unknown;
 		from: string;
+		html: string;
+		css: string;
+		fields: unknown;
 	}>(c);
 	const db = c.get("db");
 	const actor = c.get("session")!.user;
@@ -363,20 +373,19 @@ customize.post("/components", requirePermission("pages.edit"), async (c) => {
 	if (!name) return apiError(c, 400, "name_required");
 	if (body?.kind === "code") {
 		if (!can(actor.role, "components.edit")) return apiError(c, 403, "forbidden");
-		// "Copy to library" from a repo component, or a blank one.
+		// "Copy to library" from a repo component, what was sent, or an example.
 		const source = body.from ? await getComponent(db, body.from) : null;
+		const base =
+			source ??
+			(typeof body.html === "string" ? { html: "", css: "", fields: [] } : EXAMPLE_COMPONENT);
 		const row = await createComponent(
 			db,
 			{
 				name,
 				kind: "code",
-				html: source?.html ?? `<section class="box">\n  <p>{{ text }}</p>\n</section>\n`,
-				css:
-					source?.css ??
-					`.box {\n  padding: 16px 20px;\n  border-radius: var(--radius-lg);\n  border: 1px solid var(--border);\n}\n`,
-				fields: source?.fields ?? [
-					{ key: "text", label: "Text", type: "text", perLanguage: true, required: true },
-				],
+				html: typeof body.html === "string" ? body.html : base.html,
+				css: typeof body.css === "string" ? body.css : base.css,
+				fields: body.fields ?? base.fields,
 				description:
 					source?.kind === "code" ? (source as { description?: string }).description : "",
 			},

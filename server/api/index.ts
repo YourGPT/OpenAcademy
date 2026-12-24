@@ -3,6 +3,7 @@ import { getDb } from "../db";
 import { siteOrigin } from "../env";
 import { getSession } from "../lib/session";
 import { admin } from "./admin";
+import { apiKeysAdmin } from "./api-keys";
 import { auth } from "./auth";
 import { beforeCall } from "./before-call";
 import { certification } from "./certification";
@@ -15,8 +16,14 @@ import { learning } from "./learning";
 import { me } from "./me";
 import { setup } from "./setup";
 import { apiError, type HonoEnv } from "./types";
+import { mcp, v1 } from "./v1";
 
 export const api = new Hono<HonoEnv>();
+
+// The management API and MCP take an API key, and never the session cookie. They come before the
+// checks below, so those don't run for them.
+api.route("/v1", v1);
+api.route("/mcp", mcp);
 
 /**
  * Changes must come from this site. SameSite=Lax cookies already stop most cross-site posts;
@@ -52,6 +59,7 @@ api.route("/admin", certificationAdmin);
 api.route("/admin", growth);
 api.route("/admin", customize);
 api.route("/admin", emailsAdmin);
+api.route("/admin", apiKeysAdmin);
 api.route("/email", emails);
 api.route("/", beforeCall);
 

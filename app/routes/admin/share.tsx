@@ -6,11 +6,11 @@ import { can } from "@server/lib/permissions";
 import { getSetting } from "@server/lib/settings";
 import { callStats } from "@server/services/analytics";
 import { listCourses } from "@server/services/catalog";
-import { Check, Copy, ExternalLink, Link2, Plus, Settings2 } from "lucide-react";
+import { Check, ExternalLink, Link2, Plus, Settings2 } from "lucide-react";
 import { useState } from "react";
 import { data, useRevalidator, useSearchParams } from "react-router";
 import { toast } from "sonner";
-import { buttonClass, PageTitle, Pill, type PillTone } from "@/components/admin/bits";
+import { buttonClass, CopyButton, PageTitle, Pill, type PillTone } from "@/components/admin/bits";
 import { AdminHeader } from "@/components/admin/shell";
 import {
 	Dialog,
@@ -83,28 +83,6 @@ function langName(code: string | null) {
 	} catch {
 		return code;
 	}
-}
-
-function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
-	const [done, setDone] = useState(false);
-	return (
-		<button
-			type="button"
-			onClick={async () => {
-				await navigator.clipboard.writeText(text);
-				setDone(true);
-				setTimeout(() => setDone(false), 1500);
-			}}
-			className={cn(buttonClass.outline, "h-8 shrink-0 text-[13px]")}
-		>
-			{done ? (
-				<Check className="size-3.5 text-success" aria-hidden="true" />
-			) : (
-				<Copy className="size-3.5" aria-hidden="true" />
-			)}
-			{done ? "Copied" : label}
-		</button>
-	);
 }
 
 export default function ShareLinks({ loaderData: d }: Route.ComponentProps) {

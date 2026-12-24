@@ -1,3 +1,4 @@
+import { nothingToShow } from "@server/lib/page-model";
 import type { ComponentLookup, RenderSection } from "@server/lib/page-resolve";
 import { resolvePage } from "@server/lib/page-resolve";
 import { templateInfo } from "@server/lib/theme";
@@ -20,12 +21,12 @@ export type SectionExtras = PageExtras & {
 
 type Builtins = Partial<Record<string, (s: RenderSection) => React.ReactNode>>;
 
-/** Sections with nothing picked yet leave no gap on the live page. */
+/** Sections with nothing in them yet leave no gap on the live page. */
 function isBlank(s: RenderSection, extras: SectionExtras): boolean {
 	if (s.type === "video") return !extras.videos[str(s.values.lessonId)];
 	if (s.type === "image") return !str(s.values.image);
 	if (s.type === "embed") return !str(s.values.url);
-	return false;
+	return nothingToShow(s.type, s.values);
 }
 
 /**

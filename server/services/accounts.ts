@@ -15,6 +15,7 @@ export function toSessionUser(row: typeof users.$inferSelect): SessionUser {
 		newsOptIn: row.newsOptIn,
 		role: row.role,
 		courseAccess: row.role === "editor" ? (row.courseAccess ?? null) : null,
+		invited: !!row.invitedAt,
 	};
 }
 
@@ -70,7 +71,7 @@ export async function findOrCreateUser(
 
 /**
  * A learner record for someone who hasn't signed in yet: an invitee of a booked call or of an
- * admin's invite. Keeps an existing learner as they are.
+ * admin's invite. Keeps an existing learner as they are, and marks them as invited.
  */
 export async function ensureLearner(
 	db: Db,
@@ -83,17 +84,20 @@ export async function ensureLearner(
 	},
 ): Promise<typeof users.$inferSelect> {
 	const existing = await db.select().from(users).where(eq(users.email, email)).get();
+	const invitedAt = new Date();
 	if (existing) {
-		if (!existing.name && opts.name) {
-			await db.update(users).set({ name: opts.name }).where(eq(users.id, existing.id));
-			return { ...existing, name: opts.name };
-		}
-		return existing;
+		const missing = {
+			...(!existing.name && opts.name ? { name: opts.name } : {}),
+			...(existing.invitedAt ? {} : { invitedAt }),
+		};
+		if (Object.keys(missing).length)
+			await db.update(users).set(missing).where(eq(users.id, existing.id));
+		return { ...existing, ...missing };
 	}
 	const locale =
 		opts.locale && isLocale(opts.locale) ? opts.locale : (await getSiteInfo(db)).defaultLocale;
 	return (
-		(await db
+		db
 			.insert(users)
 			.values({
 				email,
@@ -101,16 +105,35 @@ export async function ensureLearner(
 				locale,
 				source: opts.source,
 				sourceLinkId: opts.sourceLinkId ?? null,
+				invitedAt,
 			})
-			.onConflictDoNothing()
+			// They signed up at this very moment.
+			.onConflictDoUpdate({ target: users.email, set: { invitedAt } })
 			.returning()
-			.get()) ?? (await db.select().from(users).where(eq(users.email, email)).get())!
+			.get()
 	);
 }
 
 export async function setRole(db: Db, userId: string, role: Role | null, actorId?: string) {
 	await db.update(users).set({ role }).where(eq(users.id, userId));
 	await audit(db, actorId ?? userId, "team.role", userId, { role });
+}
+
+export interface KeyUse {
+	id: string;
+	name: string;
+	via: "api" | "mcp";
+	/** Whether this request has already written to the audit log. */
+	logged: boolean;
+}
+
+/** Requests made with an API key: their database handle, so `audit` can name the key. */
+const keyUses = new WeakMap<Db, KeyUse>();
+
+export function markKeyUse(db: Db, use: Omit<KeyUse, "logged">): KeyUse {
+	const entry = { ...use, logged: false };
+	keyUses.set(db, entry);
+	return entry;
 }
 
 export async function audit(
@@ -120,7 +143,13 @@ export async function audit(
 	target?: string | null,
 	data?: Record<string, unknown>,
 ) {
-	await db
-		.insert(auditLog)
-		.values({ actorId, action, target: target ?? null, data: data ?? null });
+	const key = keyUses.get(db);
+	if (key) key.logged = true;
+	await db.insert(auditLog).values({
+		actorId,
+		action,
+		target: target ?? null,
+		data: key ? { ...data, apiKey: key.name, via: key.via } : (data ?? null),
+		apiKeyId: key?.id ?? null,
+	});
 }

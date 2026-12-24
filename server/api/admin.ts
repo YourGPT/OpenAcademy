@@ -161,8 +161,8 @@ admin.get("/system/export/settings", requirePermission("system.manage"), async (
 	});
 });
 
-/** Tables whose rows are short-lived and left out of the download. */
-const SKIP_ROWS = new Set(["sessions", "login_codes", "rate_limits"]);
+/** Tables left out of the download: short-lived rows, and API keys (a restore mustn't revive revoked ones). */
+const SKIP_ROWS = new Set(["sessions", "login_codes", "rate_limits", "api_keys"]);
 
 function sqlValue(v: unknown): string {
 	if (v === null || v === undefined) return "NULL";

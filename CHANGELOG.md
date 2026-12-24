@@ -34,6 +34,28 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - Settings › General saves only what was changed there, so an older tab can't undo a switch changed under Emails.
 - Tables `email_templates` and `email_sends` (migration `0009`).
 
+### API keys, management API and MCP
+
+- Settings › API keys & MCP (Owners and Admins, `api.manage`): make a named key that is read-only or read and write, with an expiry; see who made it, when it was last used and when it expires; revoke it. The full key is shown once, and only its hash is stored.
+- A key acts as the person who made it, with their current role and course limits. Removing someone from the team revokes their keys for good.
+- A management API at `/api/v1`: courses, lessons, translations, exams, certificates, learners, invites, analytics, audiences, share links, pages, components, the appearance, general settings, and email switches and templates, with pagination, errors in words, and `openapi.json`.
+- An MCP server at `/api/mcp` with the same operations as tools, for Claude and other AI apps. Read-only keys get only the tools that read.
+- Pages with a key: create, edit, duplicate, publish, schedule, take offline and delete. Edits stay in the draft until they're published. Saved sections and code components, and email templates (edit, reset, send a test to yourself), follow the same roles as the admin.
+- The appearance with a key: colors, font, header, footer, menus, custom CSS, templates, and theme files in and out. Changes are live at once. Logos and code for `<head>` stay in the admin.
+- 120 requests a minute per key. Changes made with a key name it in Team activity.
+- Keys can't manage keys, the team, ownership or deploy settings, and never see stored secrets. The SQL database download leaves keys out.
+- Table `api_keys` and column `audit_log.api_key_id` (migration `0010`).
+
+### Fixes from the hands-on test
+
+- "Invited people only" now lets in only people invited under Learners, guests with a booked call, and the team. Before, anyone who signed in could watch. **After updating, everyone else is asked to get an invite if this setting is on.** People already invited or booked keep their access (column `users.invited_at`, migration `0011`).
+- When a video asks for sign-in or an invite, its transcript and chapter pictures are held back too.
+- The page builder saves an edit made just before you leave, and asks if it can't. The component editors ask before dropping unsaved changes.
+- The list of unfinished sections includes every section with nothing in it, and code components with an empty required field. A section with nothing in it no longer leaves a blank band on the live page.
+- Exam questions: saving keeps the text typed in every language tab, and "No lesson" clears the rewatch link, in the admin and the API.
+- Share links and scheduled pages refuse dates that don't exist, and share links refuse languages the academy doesn't offer.
+- What a guest asks their host to cover is shown under Learners, even when its email is switched off or fails.
+
 ### Fixes from the retest
 
 - A failed exam shows its result (score, questions missed, tries left) with "Try again" when there's no wait between tries. Before, it went straight back to the start form.
