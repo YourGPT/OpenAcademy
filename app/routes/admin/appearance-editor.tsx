@@ -1,5 +1,5 @@
-import { courses as coursesTable } from "@db/schema";
-import { type Locale, localeName } from "@locales/index";
+import { courses as coursesTable, courseTranslations } from "@db/schema";
+import { type Locale, localeDir, localeName } from "@locales/index";
 import { getAppContext } from "@server/context";
 import { type PageDoc, sectionType } from "@server/lib/page-model";
 import { can } from "@server/lib/permissions";
@@ -12,12 +12,14 @@ import {
 	type MenuItem,
 	PRESETS,
 	type PresetId,
+	pickText,
 	TEMPLATES,
 	type Text,
 	type Theme,
 } from "@server/lib/theme";
 import { docOf, ensureBuiltinPage, listPages } from "@server/services/pages";
 import { readTheme } from "@server/services/theme";
+import { asc, eq } from "drizzle-orm";
 import {
 	ArrowLeft,
 	Code,
@@ -76,8 +78,24 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 		getSetting(db, "branding.faviconKey"),
 		ensureBuiltinPage(db, "@home"),
 		listPages(db),
-		db.select({ id: coursesTable.id, slug: coursesTable.slug }).from(coursesTable).all(),
+		db
+			.select({
+				slug: coursesTable.slug,
+				original: coursesTable.originalLocale,
+				locale: courseTranslations.locale,
+				title: courseTranslations.title,
+			})
+			.from(coursesTable)
+			.innerJoin(courseTranslations, eq(courseTranslations.courseId, coursesTable.id))
+			.orderBy(asc(coursesTable.position), asc(coursesTable.createdAt))
+			.all(),
 	]);
+	const courseTitles = new Map<string, { original: string; titles: Text }>();
+	for (const { slug, original, locale, title } of courseRows) {
+		const course = courseTitles.get(slug) ?? { original, titles: {} };
+		course.titles[locale] = title;
+		courseTitles.set(slug, course);
+	}
 	const template = new URL(request.url).searchParams.get("template");
 	return {
 		theme,
@@ -94,9 +112,10 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 			...pages
 				.filter((p) => p.kind === "custom")
 				.map((p) => ({ label: p.name, href: p.path, group: "Your pages" })),
-			...courseRows.map((c) => ({
-				label: c.slug.replace(/-/g, " "),
-				href: `/courses/${c.slug}`,
+			...[...courseTitles].map(([slug, { original, titles }]) => ({
+				label: pickText(titles, site.defaultLocale, original),
+				titles,
+				href: `/courses/${slug}`,
 				group: "Courses",
 			})),
 		],
@@ -345,6 +364,7 @@ export default function AppearanceEditor({ loaderData: d }: Route.ComponentProps
 						<Field label={`Tagline · ${langName}`} htmlFor="tagline">
 							<input
 								id="tagline"
+								dir={localeDir(lang)}
 								className={inputClass}
 								value={theme.tagline[lang] ?? ""}
 								placeholder={placeholder(theme.tagline)}
@@ -602,6 +622,7 @@ export default function AppearanceEditor({ loaderData: d }: Route.ComponentProps
 								<Field label={`Announcement text · ${langName}`} htmlFor="ann-text">
 									<input
 										id="ann-text"
+										dir={localeDir(lang)}
 										className={inputClass}
 										value={theme.header.announcementText[lang] ?? ""}
 										placeholder={
@@ -636,6 +657,7 @@ export default function AppearanceEditor({ loaderData: d }: Route.ComponentProps
 								<Field label={`Button text · ${langName}`} htmlFor="btn-text">
 									<input
 										id="btn-text"
+										dir={localeDir(lang)}
 										className={inputClass}
 										value={theme.header.buttonText[lang] ?? ""}
 										placeholder={
@@ -796,6 +818,7 @@ export default function AppearanceEditor({ loaderData: d }: Route.ComponentProps
 						>
 							<input
 								id="copyright"
+								dir={localeDir(lang)}
 								className={inputClass}
 								value={theme.footer.copyright[lang] ?? ""}
 								placeholder={
@@ -1002,11 +1025,15 @@ function MenuEditor({
 	placeholder: (t: Text) => string;
 	withText: (t: Text, v: string) => Text;
 	onChange: (items: MenuItem[]) => void;
-	links: { label: string; href: string; group: string }[];
+	/** Courses carry their title in each language. */
+	links: { label: string; titles?: Text; href: string; group: string }[];
 	compact?: boolean;
 }) {
 	const [adding, setAdding] = useState("");
-	const options = [...BUILTIN_LINKS.map((l) => ({ ...l, group: "Academy" })), ...links];
+	const options: typeof links = [
+		...BUILTIN_LINKS.map((l) => ({ ...l, group: "Academy" })),
+		...links,
+	];
 	return (
 		<div className="flex flex-col gap-2">
 			<SortableList
@@ -1017,6 +1044,7 @@ function MenuEditor({
 					<span className="flex items-center gap-1.5">
 						<input
 							aria-label={`Label · ${langName}`}
+							dir={localeDir(lang)}
 							className={cn(inputClass, "h-8 flex-1")}
 							value={m.label[lang] ?? ""}
 							placeholder={placeholder(m.label) || "Label"}
@@ -1076,7 +1104,7 @@ function MenuEditor({
 						if (o)
 							onChange([
 								...items,
-								{ id: uid(), label: { [lang]: o.label }, href: o.href },
+								{ id: uid(), label: o.titles ?? { [lang]: o.label }, href: o.href },
 							]);
 					}
 				}}
@@ -1121,6 +1149,7 @@ function FooterColumnEditor({
 			<span className="flex items-center gap-1.5">
 				<input
 					aria-label="Column title"
+					dir={localeDir(lang)}
 					className={cn(inputClass, "h-8 flex-1 font-medium")}
 					value={col.title[lang] ?? ""}
 					placeholder={placeholder(col.title) || "Column title"}

@@ -3,20 +3,22 @@ import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { courses, courseTranslations, languages, pages, teamInvites, users } from "../db/schema";
 import { getDb } from "../server/db";
-import { newSection, type PageDoc } from "../server/lib/page-model";
+import { newSection, type PageDoc, sectionProblems, starterDoc } from "../server/lib/page-model";
 import { fillTemplate, hiddenByDate, sandboxDocument } from "../server/lib/sandbox";
 import {
 	applyTemplate,
 	defaultTheme,
+	linkedPage,
 	normalizeTheme,
 	readThemeFile,
+	relinkPages,
 	safeCss,
 	themeCss,
 	themeFile,
 } from "../server/lib/theme";
-import { publishedPage } from "../server/services/pages";
+import { movedTo, publishedPage } from "../server/services/pages";
 import { inviteMembers } from "../server/services/team";
-import { loadTheme } from "../server/services/theme";
+import { loadTheme, publishTheme } from "../server/services/theme";
 import { call, json, signIn } from "./helpers";
 
 const db = getDb(env.DB);
@@ -266,6 +268,134 @@ describe("appearance, pages, components and team", () => {
 			(await call(`/admin/pages/${id}/unpublish`, { cookie: owner, body: {} })).status,
 		).toBe(200);
 		expect(await publishedPage(env, db, "webinar", "en")).toBeNull();
+	});
+
+	const newPage = async (name: string, slug: string, starter = "blank") =>
+		(
+			await json<{ id: string }>(
+				await call("/admin/pages", { cookie: owner, body: { name, slug, starter } }),
+			)
+		).id;
+	const save = (id: string, body: object) =>
+		call(`/admin/pages/${id}`, {
+			method: "PUT",
+			cookie: owner,
+			body: { doc: { title: {}, description: {}, sections: [] }, ...body },
+		});
+	const publish = (id: string) => call(`/admin/pages/${id}/publish`, { cookie: owner, body: {} });
+	const menuHrefs = async () => (await loadTheme(env, db)).menu.map((m) => m.href);
+
+	it("moves a live page at the next publish, with its menu links, and clears old copies", async () => {
+		const id = await newPage("Tour", "tour");
+		await publish(id);
+		const theme = await loadTheme(env, db);
+		const { id: ownerId } = (await db
+			.select()
+			.from(users)
+			.where(eq(users.role, "owner"))
+			.get())!;
+		await publishTheme(
+			env,
+			db,
+			{
+				...theme,
+				menu: [
+					{ id: "a", label: { en: "Tour" }, href: "/tour#faq" },
+					{ id: "b", label: { en: "Courses" }, href: "/courses" },
+				],
+			},
+			ownerId,
+		);
+		// Learners read it, so every language has a cached copy.
+		for (const l of ["en", "es"])
+			expect(await publishedPage(env, db, "tour", l)).not.toBeNull();
+
+		const saved = await json<{ slug: string }>(await save(id, { slug: "product-tour" }));
+		expect(saved.slug).toBe("tour");
+		expect(await publishedPage(env, db, "product-tour", "en")).toBeNull();
+		expect(await publishedPage(env, db, "tour", "en")).not.toBeNull();
+		// A save without an address keeps the one that's waiting.
+		await save(id, {});
+
+		expect(await json(await publish(id))).toMatchObject({ slug: "product-tour", menuLinks: 1 });
+		expect(await publishedPage(env, db, "product-tour", "es")).not.toBeNull();
+		for (const l of ["en", "es"]) expect(await publishedPage(env, db, "tour", l)).toBeNull();
+		expect(await movedTo(db, "tour")).toBe("product-tour");
+		expect(await menuHrefs()).toEqual(["/product-tour#faq", "/courses"]);
+
+		// Moving back leaves no loop.
+		await save(id, { slug: "tour" });
+		await publish(id);
+		expect(await movedTo(db, "tour")).toBeNull();
+		expect(await movedTo(db, "product-tour")).toBe("tour");
+
+		// A deleted page is gone at every address it had, and so are its menu links if asked.
+		await publishedPage(env, db, "tour", "es");
+		const gone = await call(`/admin/pages/${id}?links=remove`, {
+			method: "DELETE",
+			cookie: owner,
+		});
+		expect(gone.status).toBe(200);
+		for (const l of ["en", "es"]) expect(await publishedPage(env, db, "tour", l)).toBeNull();
+		expect(await movedTo(db, "product-tour")).toBeNull();
+		expect(await menuHrefs()).toEqual(["/courses"]);
+	});
+
+	it("doesn't publish at an address someone took meanwhile", async () => {
+		const id = await newPage("Event", "event");
+		await publish(id);
+		await save(id, { slug: "launch" });
+		await newPage("Launch", "launch");
+		expect((await publish(id)).status).toBe(409);
+		expect(await publishedPage(env, db, "event", "en")).not.toBeNull();
+	});
+
+	it("keeps two-letter and share link addresses off pages", async () => {
+		const taken = await call("/admin/pages", {
+			cookie: owner,
+			body: { name: "French", slug: "fr", starter: "blank" },
+		});
+		expect(taken.status).toBe(409);
+		const link = (slug: string) =>
+			call("/admin/share-links", { cookie: owner, body: { name: slug, slug } });
+		expect((await link("unsubscribe")).status).toBe(422);
+		const id = await newPage("Offer", "offer");
+		expect((await link("offer-copy")).status).toBe(200);
+		const copy = await json<{ id: string }>(
+			await call(`/admin/pages/${id}/duplicate`, { cookie: owner, body: {} }),
+		);
+		const row = await db.select().from(pages).where(eq(pages.id, copy.id)).get();
+		expect(row?.slug).toBe("offer-copy-2");
+	});
+
+	it("finds what a page still lacks", () => {
+		const found = starterDoc("landing", "Webinar").sections.map((x) => [
+			x.type,
+			sectionProblems(x),
+		]);
+		expect(found).toEqual([
+			["hero", ["placeholder", "button"]],
+			["video", ["video"]],
+			["text", ["placeholder"]],
+			["faq", []],
+			["cta", []],
+		]);
+		const buttons = newSection("buttons", { text: { buttons: [{ text: "Go", link: "" }] } });
+		expect(sectionProblems(buttons)).toEqual(["button"]);
+		expect(sectionProblems({ ...buttons, hidden: true })).toEqual([]);
+	});
+
+	it("matches only links that open the page", () => {
+		expect(linkedPage("/es/tour?x=1")).toBe("tour");
+		expect(linkedPage("/courses/tour")).toBeNull();
+		expect(linkedPage("https://example.com/tour")).toBeNull();
+		const theme = defaultTheme("classic");
+		theme.header = { ...theme.header, button: true, buttonLink: "/tour" };
+		expect(relinkPages(theme, ["tour"], null).header).toMatchObject({
+			button: false,
+			buttonLink: "",
+		});
+		expect(relinkPages(theme, ["other"], null)).toEqual(theme);
 	});
 
 	it("updates every page that uses a component", async () => {

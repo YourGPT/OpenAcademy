@@ -5,7 +5,15 @@
 import type { Db } from "../db";
 import type { AppEnv } from "../env";
 import { getSettings, setSetting, type Template } from "../lib/settings";
-import { BASE_TEMPLATES, normalizeTheme, pickText, type Theme, templateInfo } from "../lib/theme";
+import {
+	BASE_TEMPLATES,
+	linksToPages,
+	normalizeTheme,
+	pickText,
+	relinkPages,
+	type Theme,
+	templateInfo,
+} from "../lib/theme";
 import { audit } from "./accounts";
 
 const KV_KEY = "theme:v2";
@@ -75,6 +83,23 @@ export async function publishTheme(
 		template: theme.template,
 	});
 	return theme;
+}
+
+/** After a page moves (or, with `to` null, goes away), updates the header and footer links to it. */
+export async function relinkTheme(
+	env: AppEnv,
+	db: Db,
+	slugs: string[],
+	to: string | null,
+	actorId: string,
+): Promise<number> {
+	const theme = await readTheme(db);
+	const links = linksToPages(theme, slugs, "en").length;
+	if (!links) return 0;
+	const next = relinkPages(theme, slugs, to);
+	await setSetting(db, "appearance.theme", next, actorId);
+	await env.KV.put(KV_KEY, JSON.stringify(next)).catch(() => undefined);
+	return links;
 }
 
 /** The menu labels and texts in one language, for the header and footer. */
