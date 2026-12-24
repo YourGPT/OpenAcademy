@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { components, pages, shareLinks, teamInvites } from "../../db/schema";
 import { isValidEmail, normalizeEmail, siteOrigin } from "../env";
+import { isReservedAddress } from "../lib/addresses";
 import {
 	builtinName,
 	cleanSection,
@@ -28,7 +29,6 @@ import {
 	enabledLocales,
 	ensureBuiltinPage,
 	publishPage,
-	RESERVED_PAGE_SLUGS,
 	refreshPagesUsing,
 	saveDraft,
 	unpublishPage,
@@ -214,7 +214,7 @@ customize.post("/pages", requirePermission("pages.edit"), async (c) => {
 	if (!name) return apiError(c, 400, "name_required");
 	const slug = cleanPageSlug(body?.slug || name);
 	if (!slug) return apiError(c, 400, "address_required");
-	if (RESERVED_PAGE_SLUGS.has(slug)) return apiError(c, 409, "address_reserved");
+	if (isReservedAddress(slug)) return apiError(c, 409, "address_reserved");
 	const db = c.get("db");
 	if (await addressTaken(db, slug)) return apiError(c, 409, "address_taken");
 	const starter = STARTERS.some((s) => s.id === body?.starter) ? body!.starter! : "blank";
@@ -261,22 +261,25 @@ customize.put("/pages/:id", requirePermission("pages.edit"), async (c) => {
 	const db = c.get("db");
 	const role = c.get("session")!.user.role;
 	let name: string | undefined;
+	let slug: string | undefined;
 	if (page.kind === "custom") {
 		name = cleanName(body.name) || undefined;
-		const slug = body.slug === undefined ? page.slug : cleanPageSlug(body.slug);
-		if (!slug) return apiError(c, 400, "address_required");
-		if (slug !== page.slug) {
-			if (RESERVED_PAGE_SLUGS.has(slug)) return apiError(c, 409, "address_reserved");
+		slug = body.slug === undefined ? undefined : cleanPageSlug(body.slug);
+		if (slug === "") return apiError(c, 400, "address_required");
+		if (slug && slug !== page.slug) {
+			if (isReservedAddress(slug)) return apiError(c, 409, "address_reserved");
 			if (await addressTaken(db, slug)) return apiError(c, 409, "address_taken");
-			await db.update(pages).set({ slug }).where(eq(pages.id, page.id));
 		}
 	}
 	const doc = await saveDraft(db, page, body.doc, {
 		allowCode: can(role, "components.edit"),
 		actorId: c.get("session")!.user.id,
 		name,
+		slug,
 	});
-	return c.json({ ok: true, doc });
+	// A live page's new address waits in the draft for the next publish.
+	const live = page.status === "published" || !slug ? page.slug : slug;
+	return c.json({ ok: true, doc, slug: live });
 });
 
 customize.post("/pages/:id/publish", requirePermission("pages.edit"), async (c) => {
@@ -290,8 +293,16 @@ customize.post("/pages/:id/publish", requirePermission("pages.edit"), async (c) 
 		publishAt = t > Date.now() ? new Date(t) : null;
 	}
 	if (page.kind === "builtin") publishAt = null;
-	await publishPage(c.env, c.get("db"), page, { publishAt, actorId: c.get("session")!.user.id });
-	return c.json({ ok: true });
+	const db = c.get("db");
+	// Someone may have taken the new address since it was typed.
+	const slug = docOf(page.draft).slug;
+	if (slug && slug !== page.slug && (await addressTaken(db, slug)))
+		return apiError(c, 409, "address_taken");
+	const result = await publishPage(c.env, db, page, {
+		publishAt,
+		actorId: c.get("session")!.user.id,
+	});
+	return c.json({ ok: true, ...result });
 });
 
 customize.post("/pages/:id/unpublish", requirePermission("pages.edit"), async (c) => {
@@ -307,12 +318,7 @@ customize.post("/pages/:id/duplicate", requirePermission("pages.edit"), async (c
 	if (page?.kind !== "custom") return apiError(c, 404, "not_found");
 	const db = c.get("db");
 	let slug = `${page.slug}-copy`;
-	for (
-		let i = 2;
-		await db.select({ id: pages.id }).from(pages).where(eq(pages.slug, slug)).get();
-		i++
-	)
-		slug = `${page.slug}-copy-${i}`;
+	for (let i = 2; await addressTaken(db, slug); i++) slug = `${page.slug}-copy-${i}`;
 	const row = (await db
 		.insert(pages)
 		.values({
@@ -320,7 +326,7 @@ customize.post("/pages/:id/duplicate", requirePermission("pages.edit"), async (c
 			kind: "custom",
 			name: `${page.name} (copy)`.slice(0, 60),
 			status: "draft",
-			draft: page.draft,
+			draft: { ...docOf(page.draft), slug: undefined },
 			updatedBy: c.get("session")!.user.id,
 		})
 		.returning()
@@ -332,7 +338,10 @@ customize.delete("/pages/:id", requirePermission("pages.edit"), async (c) => {
 	const page = await findPage(c, c.req.param("id"));
 	if (!page) return apiError(c, 404, "not_found");
 	if (page.kind === "builtin") return apiError(c, 409, "builtin");
-	await deletePage(c.env, c.get("db"), page, c.get("session")!.user.id);
+	const actor = c.get("session")!.user;
+	// The menus belong to Appearance, so only roles that can change it clean them up.
+	const removeLinks = c.req.query("links") === "remove" && can(actor.role, "settings.edit");
+	await deletePage(c.env, c.get("db"), page, actor.id, { removeLinks });
 	return c.json({ ok: true });
 });
 

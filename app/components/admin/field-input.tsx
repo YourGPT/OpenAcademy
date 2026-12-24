@@ -19,6 +19,7 @@ export function FieldInput({
 	onChange,
 	pickers,
 	id,
+	dir,
 }: {
 	field: FieldDef;
 	value: unknown;
@@ -26,6 +27,8 @@ export function FieldInput({
 	onChange: (v: unknown) => void;
 	pickers: PickerData;
 	id: string;
+	/** The direction of the language being written, for text that differs per language. */
+	dir?: "ltr" | "rtl";
 }) {
 	const str = typeof value === "string" ? value : "";
 	const fb = typeof fallback === "string" ? fallback : "";
@@ -35,6 +38,7 @@ export function FieldInput({
 			return (
 				<textarea
 					id={id}
+					dir={field.type === "html" ? "ltr" : dir}
 					className={cn(
 						textareaClass,
 						field.type === "html" && "min-h-48 font-mono text-xs",
@@ -162,6 +166,7 @@ export function FieldInput({
 			return (
 				<textarea
 					id={id}
+					dir={dir}
 					className={textareaClass}
 					value={lines.join("\n")}
 					placeholder={fbLines.join("\n") || "One item per line"}
@@ -172,6 +177,7 @@ export function FieldInput({
 		case "faq":
 			return (
 				<Rows
+					dir={dir}
 					value={value}
 					fallback={fallback}
 					onChange={onChange}
@@ -186,6 +192,7 @@ export function FieldInput({
 		case "stats":
 			return (
 				<Rows
+					dir={dir}
 					value={value}
 					fallback={fallback}
 					onChange={onChange}
@@ -201,6 +208,7 @@ export function FieldInput({
 		case "columns":
 			return (
 				<Rows
+					dir={dir}
 					value={value}
 					fallback={fallback}
 					onChange={onChange}
@@ -216,6 +224,7 @@ export function FieldInput({
 		case "buttons":
 			return (
 				<Rows
+					dir={dir}
 					value={value}
 					fallback={fallback}
 					onChange={onChange}
@@ -232,6 +241,7 @@ export function FieldInput({
 			return (
 				<input
 					id={id}
+					dir={field.type === "link" || field.type === "url" ? "ltr" : dir}
 					className={cn(
 						inputClass,
 						(field.type === "link" || field.type === "url") && "font-mono text-xs",
@@ -252,6 +262,7 @@ function Rows({
 	add,
 	addLabel,
 	max = 30,
+	dir,
 }: {
 	value: unknown;
 	fallback: unknown;
@@ -260,6 +271,7 @@ function Rows({
 	add: Row;
 	addLabel: string;
 	max?: number;
+	dir?: "ltr" | "rtl";
 }) {
 	const rows = Array.isArray(value) ? (value as Row[]) : [];
 	const fb = Array.isArray(fallback) ? (fallback as Row[]) : [];
@@ -278,6 +290,7 @@ function Rows({
 							<textarea
 								key={c.key}
 								aria-label={c.label}
+								dir={dir}
 								className={cn(textareaClass, "min-h-14")}
 								value={String(r[c.key] ?? "")}
 								placeholder={String(fb[i]?.[c.key] ?? c.label)}
@@ -287,6 +300,7 @@ function Rows({
 							<input
 								key={c.key}
 								aria-label={c.label}
+								dir={c.key === "link" ? "ltr" : dir}
 								className={cn(inputClass, "h-8")}
 								value={String(r[c.key] ?? "")}
 								placeholder={String(fb[i]?.[c.key] ?? c.label)}

@@ -344,6 +344,8 @@ export interface PageDoc {
 	title: Text;
 	description: Text;
 	sections: SectionDoc[];
+	/** In a live page's draft: the new address, which takes over at the next publish. */
+	slug?: string;
 }
 
 export const DEFAULT_STYLE: SectionStyle = {
@@ -706,6 +708,53 @@ export const STARTERS = [
 ] as const;
 export type StarterId = (typeof STARTERS)[number]["id"];
 
+/** Starter text that says what to write. A page that still has it isn't finished. */
+const TO_WRITE = {
+	summary: "Say in one or two sentences what people get from this page.",
+	first: "The first thing",
+	second: "The second thing",
+	third: "The third thing",
+	who: "Who we are and why we teach.",
+	story: "Tell the story behind the academy.",
+	person: "What they do",
+	course: "What this course helps people do.",
+	length: "47 min",
+};
+
+export type PageProblem = "placeholder" | "video" | "image" | "embed" | "button";
+
+/**
+ * What a visible section still lacks: starter text, a video, image or address nobody picked, or
+ * a button that goes nowhere.
+ */
+export function sectionProblems(section: SectionDoc): PageProblem[] {
+	if (section.hidden) return [];
+	const { type, data } = section;
+	const texts = Object.values(section.text);
+	const out: PageProblem[] = [];
+	const starter = new Set(Object.values(TO_WRITE));
+	const hasStarter = (v: unknown): boolean =>
+		typeof v === "string"
+			? starter.has(v.trim())
+			: Boolean(v) && typeof v === "object" && Object.values(v as object).some(hasStarter);
+	if (texts.some(hasStarter)) out.push("placeholder");
+	if (type === "video" && isEmpty(data.lessonId)) out.push("video");
+	if (type === "image" && isEmpty(data.image)) out.push("image");
+	if (type === "embed" && isEmpty(data.url)) out.push("embed");
+	const rows = [data.buttons, ...texts.map((t) => t.buttons)].flatMap((b) =>
+		Array.isArray(b) ? (b as { text?: string; link?: string }[]) : [],
+	);
+	if (
+		// The home page's own band opens the first course when it has no link.
+		(type !== "home.cta" &&
+			isEmpty(data.buttonLink) &&
+			texts.some((t) => !isEmpty(t.buttonText))) ||
+		rows.some((b) => b?.text && !b.link)
+	)
+		out.push("button");
+	return out;
+}
+
 /** A new page's first sections, with English placeholder text to write over. */
 export function starterDoc(starter: StarterId, name: string, locale = "en"): PageDoc {
 	const s = (type: string, text: Record<string, unknown>, data: Record<string, unknown> = {}) =>
@@ -716,13 +765,13 @@ export function starterDoc(starter: StarterId, name: string, locale = "en"): Pag
 			s("hero", {
 				kicker: "Live webinar",
 				heading: name,
-				text: "Say in one or two sentences what people get from this page.",
+				text: TO_WRITE.summary,
 				buttonText: "Save my seat",
 			}),
 			s("video", { heading: "Watch the preview" }),
 			s("text", {
 				heading: "What you'll learn",
-				list: ["The first thing", "The second thing", "The third thing"],
+				list: [TO_WRITE.first, TO_WRITE.second, TO_WRITE.third],
 			}),
 			s("faq", {
 				heading: "Questions",
@@ -755,14 +804,14 @@ export function starterDoc(starter: StarterId, name: string, locale = "en"): Pag
 			}),
 		],
 		about: [
-			s("hero", { heading: name, text: "Who we are and why we teach." }),
-			s("text", { heading: "Our story", body: "Tell the story behind the academy." }),
+			s("hero", { heading: name, text: TO_WRITE.who }),
+			s("text", { heading: "Our story", body: TO_WRITE.story }),
 			s("columns", {
 				heading: "The team",
 				columns: [
-					{ heading: "Name", text: "What they do" },
-					{ heading: "Name", text: "What they do" },
-					{ heading: "Name", text: "What they do" },
+					{ heading: "Name", text: TO_WRITE.person },
+					{ heading: "Name", text: TO_WRITE.person },
+					{ heading: "Name", text: TO_WRITE.person },
 				],
 			}),
 			s("cta", { heading: "Get in touch", buttonText: "Email us" }),
@@ -770,13 +819,13 @@ export function starterDoc(starter: StarterId, name: string, locale = "en"): Pag
 		course: [
 			s("hero", {
 				heading: name,
-				text: "What this course helps people do.",
+				text: TO_WRITE.course,
 				buttonText: "Start the course",
 			}),
 			s("stats", {
 				items: [
 					{ value: "10", label: "short lessons" },
-					{ value: "47 min", label: "in all" },
+					{ value: TO_WRITE.length, label: "in all" },
 					{ value: "1", label: "certificate" },
 				],
 			}),

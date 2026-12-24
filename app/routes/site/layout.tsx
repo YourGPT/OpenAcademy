@@ -2,7 +2,7 @@ import { courses, pages } from "@db/schema";
 import { getAppContext } from "@server/context";
 import { can } from "@server/lib/permissions";
 import { refCookie } from "@server/lib/visitor";
-import { publishedPage } from "@server/services/pages";
+import { movedTo, publishedPage } from "@server/services/pages";
 import { browserLocale, findLink, linkStatus, recordVisit } from "@server/services/share-links";
 import { eq } from "drizzle-orm";
 import { data, Outlet, redirect, useMatches } from "react-router";
@@ -42,6 +42,8 @@ export async function loader({ params, request, context }: Route.LoaderArgs) {
 				)
 					return null;
 				if (await publishedPage(env, db, lang, site.defaultLocale)) return null;
+				const moved = await movedTo(db, lang);
+				if (moved) throw redirect(`/${moved}${url.search}`);
 			}
 			throw data(null, { status: 404 });
 		}

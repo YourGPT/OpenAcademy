@@ -11,6 +11,7 @@ import { type MeetingInfo, shareLinks } from "../../db/schema";
 import { isLocale } from "../../locales";
 import type { Db } from "../db";
 import { type AppEnv, isValidEmail, normalizeEmail, siteOrigin } from "../env";
+import { isReservedAddress } from "../lib/addresses";
 import { hmacHex, randomBytes, safeEqual } from "../lib/crypto";
 import { getSetting } from "../lib/settings";
 import { ensureLearner } from "./accounts";
@@ -19,31 +20,6 @@ import { notify, offeredLocale } from "./emails";
 import { getSiteInfo } from "./site";
 
 export type ShareLink = typeof shareLinks.$inferSelect;
-
-/** Paths a link can't take: the site's own pages, and the language prefixes. */
-export const RESERVED_SLUGS = new Set([
-	"admin",
-	"api",
-	"files",
-	"media",
-	"setup",
-	"sign-in",
-	"my-learning",
-	"courses",
-	"certificates",
-	"verify",
-	"before-your-call",
-	"b",
-	"robots.txt",
-	"sitemap.xml",
-	"assets",
-	"favicon.ico",
-	"cdn-cgi",
-	"en",
-	"es",
-	"hi",
-	"he",
-]);
 
 export function cleanSlug(input: unknown): string | null {
 	if (typeof input !== "string") return null;
@@ -54,7 +30,7 @@ export function cleanSlug(input: unknown): string | null {
 		.replace(/[^a-z0-9]+/g, "-")
 		.replace(/^-+|-+$/g, "")
 		.slice(0, 60);
-	if (slug.length < 2 || RESERVED_SLUGS.has(slug) || /^[a-z]{2}$/.test(slug)) return null;
+	if (slug.length < 2 || isReservedAddress(slug)) return null;
 	return slug;
 }
 

@@ -292,11 +292,11 @@ export function SiteHeader({ wide = false }: { wide?: boolean }) {
 							href={siteHref(h.announcementLink, locale, site.defaultLocale)}
 							className="flex items-center gap-2 text-current no-underline hover:underline"
 						>
-							{announcement}
+							<bdi>{announcement}</bdi>
 							<ArrowRight className="size-3.5 rtl:rotate-180" aria-hidden="true" />
 						</SmartLink>
 					) : (
-						announcement
+						<bdi>{announcement}</bdi>
 					)}
 				</div>
 			) : null}
