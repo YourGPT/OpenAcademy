@@ -20,6 +20,11 @@ import { mcp, v1 } from "./v1";
 
 export const api = new Hono<HonoEnv>();
 
+// The management API and MCP take an API key, and never the session cookie. They come before the
+// checks below, so those don't run for them.
+api.route("/v1", v1);
+api.route("/mcp", mcp);
+
 /**
  * Changes must come from this site. SameSite=Lax cookies already stop most cross-site posts;
  * this also stops them from browsers that send no SameSite protection.
@@ -28,8 +33,6 @@ api.use("*", async (c, next) => {
 	// Webhooks from booking tools come from their servers, with a token and a signature instead.
 	// So does an email app's own Unsubscribe button, with a signed link.
 	const path = new URL(c.req.url).pathname;
-	// The management API and MCP take an API key, and never the session cookie.
-	if (path.startsWith("/api/v1/") || path === "/api/mcp") return next();
 	const hook = path.startsWith("/api/hooks/") || path === "/api/email/unsubscribe";
 	if (!hook && c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.method !== "OPTIONS") {
 		const origin = c.req.header("origin");
@@ -57,8 +60,6 @@ api.route("/admin", growth);
 api.route("/admin", customize);
 api.route("/admin", emailsAdmin);
 api.route("/admin", apiKeysAdmin);
-api.route("/v1", v1);
-api.route("/mcp", mcp);
 api.route("/email", emails);
 api.route("/", beforeCall);
 

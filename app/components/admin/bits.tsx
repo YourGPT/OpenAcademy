@@ -201,3 +201,35 @@ export function EmptyState({
 		</div>
 	);
 }
+
+/** Who did what, newest first. */
+export function ActivityList({
+	items,
+	when,
+	icon,
+}: {
+	items: { id: string; who: string; what: string; at: number }[];
+	when: (at: number) => string;
+	icon?: (who: string) => React.ReactNode;
+}) {
+	if (!items.length)
+		return (
+			<p className="m-0 rounded-xl border border-dashed p-5 text-sm text-muted-foreground">
+				Nothing yet.
+			</p>
+		);
+	return (
+		<ul className="m-0 flex list-none flex-col divide-y rounded-xl border p-0">
+			{items.map((a) => (
+				<li key={a.id} className="flex items-center gap-3 px-4 py-3 text-sm">
+					{icon?.(a.who)}
+					<span className="min-w-0 flex-1">
+						<span className="font-medium">{a.who}</span>{" "}
+						<span className="text-zinc-600">{a.what}</span>
+					</span>
+					<span className="shrink-0 text-xs text-muted-foreground">{when(a.at)}</span>
+				</li>
+			))}
+		</ul>
+	);
+}

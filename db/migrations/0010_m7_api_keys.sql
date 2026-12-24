@@ -14,4 +14,5 @@ CREATE TABLE `api_keys` (
 --> statement-breakpoint
 CREATE UNIQUE INDEX `api_keys_hash_unique` ON `api_keys` (`key_hash`);--> statement-breakpoint
 CREATE INDEX `api_keys_creator_idx` ON `api_keys` (`created_by`);--> statement-breakpoint
-ALTER TABLE `audit_log` ADD `api_key_id` text;
+ALTER TABLE `audit_log` ADD `api_key_id` text;--> statement-breakpoint
+CREATE INDEX `audit_log_key_idx` ON `audit_log` (`created_at`) WHERE "audit_log"."api_key_id" is not null;

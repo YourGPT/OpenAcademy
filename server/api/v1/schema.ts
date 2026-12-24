@@ -19,6 +19,8 @@ export interface Field {
 	maxItems?: number;
 	properties?: Record<string, Field>;
 	required?: readonly string[];
+	/** Takes any keys: the operation checks them itself. */
+	open?: boolean;
 }
 
 export type Fields = Record<string, Field>;
@@ -29,7 +31,7 @@ export function objectField(properties: Fields, required: readonly string[] = []
 
 /** Standard JSON Schema: null as a type, and no unknown fields. */
 export function toJsonSchema(field: Field): Record<string, unknown> {
-	const { nullable, properties, required, items, ...rest } = field;
+	const { nullable, properties, required, items, open, ...rest } = field;
 	return {
 		...rest,
 		type: nullable ? [field.type, "null"] : field.type,
@@ -40,7 +42,7 @@ export function toJsonSchema(field: Field): Record<string, unknown> {
 						Object.entries(properties ?? {}).map(([k, f]) => [k, toJsonSchema(f)]),
 					),
 					...(required?.length ? { required } : {}),
-					additionalProperties: false,
+					additionalProperties: !!open,
 				}
 			: {}),
 	};
@@ -86,6 +88,7 @@ export function problems(field: Field, value: unknown, at = ""): string[] {
 		case "object": {
 			if (!value || typeof value !== "object" || Array.isArray(value))
 				return [`${name} must be an object.`];
+			if (field.open) return [];
 			const own = field.properties ?? {};
 			const input = value as Record<string, unknown>;
 			const path = (k: string) => (at ? `${at}.${k}` : k);

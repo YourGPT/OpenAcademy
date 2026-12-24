@@ -1,4 +1,4 @@
-import { env, exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
@@ -14,49 +14,12 @@ import { OPERATIONS } from "../server/api/v1/operations";
 import { problems } from "../server/api/v1/schema";
 import { getDb } from "../server/db";
 import { sha256Hex } from "../server/lib/crypto";
-import type { Role } from "../server/lib/permissions";
 import { teamActivity } from "../server/services/team";
-import { call, json, ORIGIN, signIn } from "./helpers";
+import { call, json } from "./helpers";
+import { member, newKey, request } from "./key-helpers";
 
 const db = getDb(env.DB);
 let owner = "";
-
-async function member(role: Role, email: string, courseAccess: string[] | null = null) {
-	const cookie = await signIn(email);
-	await db.update(users).set({ role, courseAccess }).where(eq(users.email, email));
-	const user = (await db.select().from(users).where(eq(users.email, email)).get())!;
-	return { cookie, id: user.id };
-}
-
-async function newKey(cookie: string, access: "read" | "write", name = `${access} key`) {
-	const res = await call("/admin/api-keys", {
-		cookie,
-		body: { name, access, expiresInDays: 30 },
-	});
-	expect(res.status).toBe(200);
-	return json<{ id: string; token: string }>(res);
-}
-
-/** A script's request: a key, and no cookie or Origin. */
-async function request(
-	token: string | null,
-	path: string,
-	init: { method?: string; body?: unknown; headers?: Record<string, string> } = {},
-) {
-	const res = await exports.default.fetch(
-		new Request(`${ORIGIN}/api${path}`, {
-			method: init.method ?? (init.body === undefined ? "GET" : "POST"),
-			headers: {
-				...(token ? { authorization: `Bearer ${token}` } : {}),
-				"content-type": "application/json",
-				...init.headers,
-			},
-			body: init.body === undefined ? undefined : JSON.stringify(init.body),
-		}),
-	);
-	const text = await res.text();
-	return { status: res.status, headers: res.headers, text, body: text ? JSON.parse(text) : null };
-}
 
 async function course(title: string) {
 	const id = crypto.randomUUID();
@@ -233,6 +196,9 @@ describe("API keys", () => {
 			"/v1/admin/api-keys",
 			"/v1/system/export/database",
 			"/v1/booking",
+			"/v1/system/component-scripts",
+			"/v1/branding/logo",
+			"/v1/images",
 		])
 			expect((await request(token, path)).status, path).toBe(404);
 		// A key is no use on the admin's own routes.
@@ -521,6 +487,16 @@ describe("MCP server", () => {
 			"revoke_certificate",
 			"delete_share_link",
 			"update_settings",
+			"update_email",
+			"reset_email",
+			"publish_page",
+			"unpublish_page",
+			"delete_page",
+			"update_component",
+			"delete_component",
+			"update_appearance",
+			"apply_theme_template",
+			"import_theme",
 		]);
 		const c = await course("Before");
 		await modern(token, "tools/call", {

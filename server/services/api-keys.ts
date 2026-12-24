@@ -11,14 +11,13 @@ import { canManageRole, type Role } from "../lib/permissions";
 import type { CurrentSession } from "../lib/session";
 import { audit, toSessionUser } from "./accounts";
 
-export type KeyAccess = "read" | "write";
-export type ApiKeyRow = typeof apiKeys.$inferSelect;
+type ApiKeyRow = typeof apiKeys.$inferSelect;
 
 /** So a leaked key is easy to recognize, for people and for secret scanners. */
 const KEY_START = "yga_";
 const KEY_PATTERN = /^yga_[A-Za-z0-9_-]{43}$/;
 const MAX_ACTIVE_KEYS = 50;
-export const MAX_KEY_DAYS = 365;
+const MAX_KEY_DAYS = 365;
 const TOUCH_EVERY_MS = 60_000;
 
 const active = (now: Date) =>
@@ -63,9 +62,9 @@ export async function createKey(
 
 export type KeyStatus = "active" | "expired" | "revoked" | "no_access";
 
-function keyStatus(key: ApiKeyRow, role: Role | null, now = Date.now()): KeyStatus {
+function keyStatus(key: ApiKeyRow, role: Role | null): KeyStatus {
 	if (key.revokedAt) return "revoked";
-	if (key.expiresAt && key.expiresAt.getTime() <= now) return "expired";
+	if (key.expiresAt && key.expiresAt.getTime() <= Date.now()) return "expired";
 	return role ? "active" : "no_access";
 }
 
@@ -131,7 +130,7 @@ export interface KeySession {
 export async function authenticateKey(
 	db: Db,
 	token: string,
-	ctx?: { waitUntil(p: Promise<unknown>): void },
+	ctx: { waitUntil(p: Promise<unknown>): void },
 ): Promise<
 	KeySession | { error: "invalid_key" | "key_expired" | "key_revoked" | "key_no_access" }
 > {
@@ -147,13 +146,9 @@ export async function authenticateKey(
 	if (status !== "active") return { error: `key_${status}` };
 	const now = new Date();
 	if (!row.k.lastUsedAt || now.getTime() - row.k.lastUsedAt.getTime() > TOUCH_EVERY_MS) {
-		const touch = db
-			.update(apiKeys)
-			.set({ lastUsedAt: now })
-			.where(eq(apiKeys.id, row.k.id))
-			.run();
-		if (ctx) ctx.waitUntil(touch);
-		else await touch;
+		ctx.waitUntil(
+			db.update(apiKeys).set({ lastUsedAt: now }).where(eq(apiKeys.id, row.k.id)).run(),
+		);
 	}
 	return {
 		key: { id: row.k.id, name: row.k.name, access: row.k.access },

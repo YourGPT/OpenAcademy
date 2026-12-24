@@ -46,6 +46,50 @@ test("makes a key, uses it over HTTP and MCP, then revokes it", async ({ browser
 	});
 	expect(await called.text()).toContain(title);
 
+	// An AI app builds a page: a component, a draft that visitors can't see, then publishing.
+	const tool = async (name: string, args: unknown) => {
+		const res = await script.post("/api/mcp", {
+			data: {
+				jsonrpc: "2.0",
+				id: 2,
+				method: "tools/call",
+				params: { name, arguments: args },
+			},
+		});
+		const { result } = await res.json();
+		expect(result.isError, result.content[0].text).toBe(false);
+		return JSON.parse(result.content[0].text).data;
+	};
+	const component = await tool("create_component", {
+		name: `Notice ${Date.now()}`,
+		kind: "code",
+		html: "<p>{{ note }}</p>",
+		fields: [{ key: "note", label: "Note", type: "text", perLanguage: true }],
+	});
+	const draft = await tool("create_page", {
+		name: `Made by AI ${Date.now()}`,
+		sections: [
+			{ type: "text", text: { en: { heading: "Written through MCP" } } },
+			{
+				type: "component",
+				componentId: component.id,
+				text: { en: { note: "Filled in through MCP" } },
+			},
+		],
+	});
+	const visitor = await (await browser.newContext()).newPage();
+	expect((await visitor.goto(draft.path))?.status()).toBe(404);
+	await tool("publish_page", { pageId: draft.id });
+	await open(visitor, draft.path);
+	await expect(visitor.getByRole("heading", { name: "Written through MCP" })).toBeVisible();
+	await expect(visitor.frameLocator("iframe").getByText("Filled in through MCP")).toBeVisible();
+	await visitor.context().close();
+	await open(page, `/admin/pages/${draft.id}`);
+	await expect(page.getByText("Published", { exact: true }).first()).toBeVisible();
+	await open(page, "/admin/settings/api");
+	await tool("delete_page", { pageId: draft.id });
+	await tool("delete_component", { componentId: component.id });
+
 	await reload(page);
 	await expect(
 		page.getByText("created a course with the API key “Playwright script”"),

@@ -6,8 +6,9 @@
 import { Hono } from "hono";
 import { APP_VERSION, siteOrigin } from "../../env";
 import type { HonoEnv } from "../types";
+import { OperationError, pathParams } from "./kit";
 import { handleMcp } from "./mcp";
-import { OPERATIONS, OperationError } from "./operations";
+import { OPERATIONS } from "./operations";
 import {
 	asOperationError,
 	authenticate,
@@ -24,7 +25,7 @@ export const v1 = new Hono<HonoEnv>();
 v1.get("/openapi.json", (c) => {
 	const paths: Record<string, Record<string, unknown>> = {};
 	for (const op of OPERATIONS) {
-		const inPath = (k: string) => op.path.includes(`{${k}}`);
+		const inPath = (k: string) => pathParams(op).includes(k);
 		const names = Object.keys(op.input);
 		const params = names.filter((k) => inPath(k) || op.method === "GET");
 		const body = names.filter((k) => !params.includes(k));

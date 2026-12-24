@@ -483,7 +483,7 @@ export function pageTitle(doc: PageDoc, locale: string, defaultLocale: string): 
 // Cleaning what the builder sends
 // ---------------------------------------------------------------------------
 
-const STYLE_KEYS = {
+export const STYLE_KEYS = {
 	bg: ["none", "soft", "accent", "dark"],
 	width: ["normal", "wide", "full"],
 	spacing: ["s", "m", "l"],
@@ -692,6 +692,12 @@ export function builtinDoc(slug: string): PageDoc {
 		};
 	}
 	return { title: {}, description: {}, sections: [newSection("builtin")] };
+}
+
+/** Where learners open a page. */
+export function pagePath(slug: string): string {
+	if (!isBuiltinSlug(slug)) return `/${slug}`;
+	return BUILTIN_PAGES[slug as keyof typeof BUILTIN_PAGES]?.path ?? "/";
 }
 
 export function builtinName(slug: string, courseTitle?: string): string {

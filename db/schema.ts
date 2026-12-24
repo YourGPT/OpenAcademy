@@ -3,6 +3,7 @@
  * and the admin. M1 uses the accounts, settings and job tables; later milestones fill the rest.
  * After changing this file, run `npm run db:generate` to write a migration.
  */
+import { sql } from "drizzle-orm";
 import {
 	type AnySQLiteColumn,
 	index,
@@ -791,7 +792,11 @@ export const auditLog = sqliteTable(
 		apiKeyId: text("api_key_id"),
 		createdAt: createdAt(),
 	},
-	(t) => [index("audit_log_created_idx").on(t.createdAt)],
+	(t) => [
+		index("audit_log_created_idx").on(t.createdAt),
+		// Settings › API keys lists only these.
+		index("audit_log_key_idx").on(t.createdAt).where(sql`${t.apiKeyId} is not null`),
+	],
 );
 
 /**

@@ -3,7 +3,7 @@
  * role, the input, any hourly limit, then the operation, then the record of the change.
  */
 import { Hono } from "hono";
-import { getDb } from "../../db";
+import { type Db, getDb } from "../../db";
 import { can } from "../../lib/permissions";
 import { hit, ipKey } from "../../lib/rate-limit";
 import type { CurrentSession } from "../../lib/session";
@@ -12,11 +12,20 @@ import { authenticateKey, type KeySession } from "../../services/api-keys";
 import { admin } from "../admin";
 import { certificationAdmin } from "../certification-admin";
 import { content } from "../content";
+import { customize } from "../customize";
 import { emailsAdmin } from "../emails";
 import { growth } from "../growth";
 import type { ApiContext, HonoEnv } from "../types";
-import { type Operation, type OperationContext, OperationError, type Result } from "./operations";
-import { objectField, problems } from "./schema";
+import {
+	inputSchema,
+	type Operation,
+	type OperationContext,
+	OperationError,
+	pathParams,
+	type Result,
+	refuse,
+} from "./kit";
+import { problems } from "./schema";
 
 /** Requests a minute for one key, HTTP and MCP together. */
 export const KEY_LIMIT = 120;
@@ -62,17 +71,31 @@ const MESSAGES: Record<string, string> = {
 	invalid_time_zone: "That isn't an IANA time zone.",
 	invalid_email: "That isn't an email address.",
 	no_emails: "None of these is an email address.",
+	address_required: "The address needs letters or numbers.",
+	address_reserved: "This address belongs to the academy. Pick another.",
+	address_taken: "Another page or share link has this address.",
+	builtin_page:
+		"This page is built in. It can be edited and published, but not renamed, duplicated, scheduled, taken offline or deleted.",
+	page_unfinished:
+		"Some sections aren't finished: see problems. Fix them, or send publishAnyway: true.",
+	invalid_date: "That isn't a date.",
+	component_not_found: "No component has this ID.",
+	component_not_code: "Only code components can be copied.",
+	repo_component:
+		"This component ships with the academy's code. Copy it with create_component and copyFrom, then change the copy.",
+	invalid_section: "This section can't be saved as a component.",
+	in_use: "Pages use this component. Take it off them first: get_component lists them.",
+	not_a_theme_file: "That isn't a theme file. It needs format: yourgpt-academy-theme, and theme.",
+	template_problems: "The email can't be saved like this: see problems.",
 	server_error: "Something went wrong here. Try again.",
 };
-
-export const errorMessage = (code: string) => MESSAGES[code] ?? "The request was refused.";
 
 export function errorBody(error: OperationError) {
 	return {
 		ok: false as const,
 		error: error.code,
 		// Some admin routes explain themselves, such as why an exam can't go live.
-		message: errorMessage(error.code),
+		message: MESSAGES[error.code] ?? "The request was refused.",
 		...error.extra,
 	};
 }
@@ -91,6 +114,11 @@ export function asOperationError(error: unknown): OperationError {
 	return new OperationError(500, "server_error");
 }
 
+async function limit(db: Db, key: string, max: number, seconds: number) {
+	const { ok, retryAfter } = await hit(db, key, max, seconds);
+	if (!ok) throw new OperationError(429, "rate_limited", { retryAfter });
+}
+
 /** Checks the key in the Authorization header, and counts the request. */
 export async function authenticate(c: ApiContext, via: KeyUse["via"]): Promise<KeyRequest> {
 	const db = getDb(c.env.DB);
@@ -99,13 +127,10 @@ export async function authenticate(c: ApiContext, via: KeyUse["via"]): Promise<K
 	if (!match) throw new OperationError(401, "missing_key");
 	const found = await authenticateKey(db, match[1], c.executionCtx);
 	if ("error" in found) {
-		const tries = await hit(db, `api-bad:${await ipKey(c.req.raw)}`, BAD_KEY_LIMIT, 60);
-		if (!tries.ok)
-			throw new OperationError(429, "rate_limited", { retryAfter: tries.retryAfter });
+		await limit(db, `api-bad:${await ipKey(c.req.raw)}`, BAD_KEY_LIMIT, 60);
 		throw new OperationError(401, found.error);
 	}
-	const count = await hit(db, `api-key:${found.key.id}`, KEY_LIMIT, 60);
-	if (!count.ok) throw new OperationError(429, "rate_limited", { retryAfter: count.retryAfter });
+	await limit(db, `api-key:${found.key.id}`, KEY_LIMIT, 60);
 	c.set("session", found.session);
 	return { ...found, c, use: markKeyUse(db, { id: found.key.id, name: found.key.name, via }) };
 }
@@ -128,17 +153,33 @@ export async function readBody(c: ApiContext): Promise<unknown> {
 
 /**
  * The admin routes operations may call, without a way in from the network: a request gets a session
- * only from `callAdmin`. API key and team routes aren't here, so no operation can reach them.
+ * only from `callAdmin`. Only these areas are open, so an operation can't reach API keys, the team,
+ * deploy settings or stored secrets even by mistake.
  */
+const OPEN = new Set([
+	"appearance",
+	"certificates",
+	"components",
+	"courses",
+	"emails",
+	"exam-questions",
+	"learners",
+	"lessons",
+	"pages",
+	"settings",
+	"share-links",
+	"translations",
+]);
 const adminRoutes = new Hono<HonoEnv>();
 const callers = new WeakMap<Request, { session: CurrentSession; db: HonoEnv["Variables"]["db"] }>();
 adminRoutes.use("*", async (c, next) => {
-	const caller = callers.get(c.req.raw);
-	c.set("session", caller?.session ?? null);
-	c.set("db", caller?.db ?? getDb(c.env.DB));
+	if (!OPEN.has(c.req.path.split("/")[1])) return c.json({ ok: false, error: "not_found" }, 404);
+	const { session, db } = callers.get(c.req.raw)!;
+	c.set("session", session);
+	c.set("db", db);
 	await next();
 });
-for (const routes of [admin, content, certificationAdmin, growth, emailsAdmin])
+for (const routes of [admin, content, certificationAdmin, growth, emailsAdmin, customize])
 	adminRoutes.route("/", routes);
 adminRoutes.onError((error) => {
 	throw error;
@@ -174,14 +215,9 @@ export async function runOperation(
 ): Promise<Result> {
 	const refused = allowed(req, op);
 	if (refused) throw new OperationError(403, refused);
-	const issues = problems(objectField(op.input, op.required), input);
-	if (issues.length) throw new OperationError(422, "invalid_input", { issues });
+	refuse(problems(inputSchema(op), input));
 	const db = req.c.get("db");
-	if (op.hourlyLimit) {
-		const count = await hit(db, `api-op:${op.name}:${req.key.id}`, op.hourlyLimit, 3600);
-		if (!count.ok)
-			throw new OperationError(429, "rate_limited", { retryAfter: count.retryAfter });
-	}
+	if (op.hourlyLimit) await limit(db, `api-op:${op.name}:${req.key.id}`, op.hourlyLimit, 3600);
 	const ctx: OperationContext = {
 		env: req.c.env,
 		db,
@@ -191,8 +227,7 @@ export async function runOperation(
 	const result = await op.run(ctx, input as Record<string, any>);
 	// Most admin routes keep their own record, which names the key. This covers the rest.
 	if (op.access === "write" && !req.use.logged) {
-		const values = Object.entries(input as Record<string, unknown>);
-		const target = values.find(([k]) => op.path.includes(`{${k}}`))?.[1];
+		const target = (input as Record<string, unknown>)[pathParams(op)[0]];
 		await audit(db, req.session.user.id, `api.${op.name}`, target ? String(target) : null, {
 			text: `used “${op.title}”`,
 		});

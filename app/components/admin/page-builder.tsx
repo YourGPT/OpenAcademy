@@ -10,10 +10,9 @@ import {
 	type SectionDoc,
 	type SectionGroup,
 	sectionId,
-	sectionProblems,
 	sectionType,
 } from "@server/lib/page-model";
-import { type ComponentInfo, componentIds } from "@server/lib/page-resolve";
+import { type ComponentInfo, componentIds, docProblems } from "@server/lib/page-resolve";
 import {
 	ArrowLeft,
 	Blocks,
@@ -185,15 +184,13 @@ export function PageBuilder({
 	}, [doc, locales, defaultLocale, fields]);
 	const problems = useMemo(
 		() =>
-			doc.sections.flatMap((s) => {
-				// A shared component's text is in the component.
-				const shared = s.componentId ? byId[s.componentId]?.section : null;
-				const found = sectionProblems(shared ? { ...shared, hidden: s.hidden } : s);
-				const label = shared
-					? byId[s.componentId!].name
-					: (sectionType(s.type)?.name ?? s.type);
-				return found.map((problem) => ({ id: s.id, label, problem }));
-			}),
+			docProblems(doc, byId).map(({ section: s, problem }) => ({
+				id: s.id,
+				label:
+					(s.componentId && byId[s.componentId]?.section && byId[s.componentId].name) ||
+					(sectionType(s.type)?.name ?? s.type),
+				problem,
+			})),
 		[doc, byId],
 	);
 	const current = doc.sections.find((s) => s.id === selected) ?? null;

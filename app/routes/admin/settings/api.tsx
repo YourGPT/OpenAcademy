@@ -7,7 +7,14 @@ import { KeyRound, Loader2, Plus } from "lucide-react";
 import { useState } from "react";
 import { redirect, useRevalidator } from "react-router";
 import { toast } from "sonner";
-import { buttonClass, CopyButton, EmptyState, Pill, type PillTone } from "@/components/admin/bits";
+import {
+	ActivityList,
+	buttonClass,
+	CopyButton,
+	EmptyState,
+	Pill,
+	type PillTone,
+} from "@/components/admin/bits";
 import { Field, inputClass, Segmented } from "@/components/admin/editor-bits";
 import { SETTINGS_SECTIONS } from "@/components/admin/nav";
 import { visibleSections } from "@/components/admin/shell";
@@ -110,9 +117,9 @@ export default function ApiSettings({ loaderData: d }: Route.ComponentProps) {
 				<div className="flex flex-col gap-1">
 					<h2 className="m-0 text-xl font-semibold tracking-[-0.01em]">API keys & MCP</h2>
 					<p className="m-0 max-w-2xl text-sm leading-[1.55] text-muted-foreground">
-						Manage courses, exams, learners and settings from your own scripts, or from
-						AI apps such as Claude. A key acts as the person who made it: it can't do
-						more than their role allows, and it stops when they leave the team.
+						Manage courses, exams, learners, pages and settings from your own scripts,
+						or from AI apps such as Claude. A key acts as the person who made it: it
+						can't do more than their role allows, and it stops when they leave the team.
 					</p>
 				</div>
 				{!creating ? (
@@ -238,25 +245,7 @@ export default function ApiSettings({ loaderData: d }: Route.ComponentProps) {
 						The last 10. They're in Team activity too.
 					</span>
 				</div>
-				{d.activity.length ? (
-					<ul className="m-0 flex list-none flex-col divide-y rounded-xl border p-0">
-						{d.activity.map((a) => (
-							<li key={a.id} className="flex items-center gap-3 px-4 py-3 text-sm">
-								<span className="min-w-0 flex-1">
-									<span className="font-medium">{a.who}</span>{" "}
-									<span className="text-zinc-600">{a.what}</span>
-								</span>
-								<span className="shrink-0 text-xs text-muted-foreground">
-									{day(a.at, "")}
-								</span>
-							</li>
-						))}
-					</ul>
-				) : (
-					<p className="m-0 rounded-xl border border-dashed p-5 text-sm text-muted-foreground">
-						Nothing yet.
-					</p>
-				)}
+				<ActivityList items={d.activity} when={(at) => day(at, "")} />
 			</section>
 
 			<Dialog open={Boolean(made)} onOpenChange={(open) => !open && setMade(null)}>

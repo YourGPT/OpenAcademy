@@ -119,32 +119,39 @@ async function examStats(db: Db, examIds: string[] | null, courseIds: string[] |
 
 // --- Overview ----------------------------------------------------------------------------------
 
+/** One course's line in the overview. */
+export async function examRow(
+	db: Db,
+	course: Awaited<ReturnType<typeof listCourses>>[number],
+	exam: typeof exams.$inferSelect | undefined,
+) {
+	const [bank, stats] = exam
+		? await Promise.all([loadBank(db, exam.id), examStats(db, [exam.id], [course.id])])
+		: [[], null];
+	return {
+		courseId: course.id,
+		title: course.title,
+		lessons: course.publishedCount,
+		visibility: course.visibility,
+		bank: bank.length,
+		questionCount: exam?.questionCount ?? DEFAULT_RULES.questionCount,
+		languages: LOCALES.map((l) => ({
+			code: l,
+			complete: bank.length > 0 && examLanguages(bank).includes(l),
+		})),
+		status: !exam ? "none" : exam.enabled ? "live" : "draft",
+		passRate: stats?.passRate ?? null,
+		issued: stats?.issued ?? 0,
+	};
+}
+
 /** Every course's exam, totals and recent certificates, for the Certification overview. */
 export async function certificationOverview(db: Db) {
 	const list = await listCourses(db, "en");
 	const examRows = await db.select().from(exams).all();
 	const byCourse = new Map(examRows.map((e) => [e.courseId, e]));
 	const rows = [];
-	for (const course of list) {
-		const exam = byCourse.get(course.id);
-		const bank = exam ? await loadBank(db, exam.id) : [];
-		const stats = exam ? await examStats(db, [exam.id], [course.id]) : null;
-		rows.push({
-			courseId: course.id,
-			title: course.title,
-			lessons: course.publishedCount,
-			visibility: course.visibility,
-			bank: bank.length,
-			questionCount: exam?.questionCount ?? DEFAULT_RULES.questionCount,
-			languages: LOCALES.map((l) => ({
-				code: l,
-				complete: bank.length > 0 && examLanguages(bank).includes(l),
-			})),
-			status: !exam ? "none" : exam.enabled ? "live" : "draft",
-			passRate: stats?.passRate ?? null,
-			issued: stats?.issued ?? 0,
-		});
-	}
+	for (const course of list) rows.push(await examRow(db, course, byCourse.get(course.id)));
 	const totals = await examStats(db, null, null);
 	const recent = await db
 		.select({
@@ -453,7 +460,7 @@ certificationAdmin.post(
 	},
 );
 
-async function questionWithCourse(db: Db, id: string) {
+export async function questionWithCourse(db: Db, id: string) {
 	const q = await db.select().from(examQuestions).where(eq(examQuestions.id, id)).get();
 	if (!q) return null;
 	const exam = await db.select().from(exams).where(eq(exams.id, q.examId)).get();

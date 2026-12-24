@@ -16,7 +16,7 @@ export type ApiContext = Context<HonoEnv>;
 
 export const apiError = (
 	c: ApiContext,
-	status: 400 | 401 | 403 | 404 | 405 | 409 | 410 | 413 | 422 | 429 | 500,
+	status: 400 | 401 | 403 | 404 | 409 | 410 | 422 | 429 | 500,
 	error: string,
 	extra?: Record<string, unknown>,
 ) => c.json({ ok: false, error, ...extra }, status);

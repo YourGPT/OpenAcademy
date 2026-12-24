@@ -10,158 +10,64 @@
 import { and, eq, inArray } from "drizzle-orm";
 import {
 	audiences,
-	certificates,
 	chapters,
 	courses,
 	courseTranslations,
-	examQuestions,
 	examQuestionTranslations,
 	exams,
 	lessons,
 	lessonTranslations,
-	shareLinks,
 } from "../../../db/schema";
-import { LOCALES } from "../../../locales";
-import type { Db } from "../../db";
-import { APP_VERSION, type AppEnv, siteOrigin } from "../../env";
+import { APP_VERSION, siteOrigin } from "../../env";
 import { inChunks } from "../../lib/chunks";
 import { canReachCourse, courseScope, inScope } from "../../lib/course-access";
-import { EMAILS, type EmailDef, type EmailKind } from "../../lib/email-model";
-import type { Permission } from "../../lib/permissions";
-import type { SessionUser } from "../../lib/session";
 import { getSettings } from "../../lib/settings";
 import { overview } from "../../services/analytics";
 import { members, rulesOf } from "../../services/audiences";
 import { getCourse, getLesson, listCourses, listPaths } from "../../services/catalog";
 import { certificateStatus } from "../../services/certificates";
-import { editedEmails, emailSwitches } from "../../services/emails";
 import { learnerFacts } from "../../services/learners";
 import { getSiteInfo } from "../../services/site";
 import {
-	certificationOverview,
 	courseExamDetail,
+	examRow,
 	issuedCount,
 	issuedRows,
+	questionWithCourse,
 } from "../certification-admin";
 import { learnerDetail, learnerList, shareLinkList } from "../growth";
-import type { Field, Fields } from "./schema";
+import { APPEARANCE_OPERATIONS } from "./appearance";
+import { COMPONENT_OPERATIONS } from "./components";
+import { EMAIL_OPERATIONS } from "./emails";
+import {
+	answered,
+	choice,
+	clearable,
+	flag,
+	id,
+	iso,
+	isoDate,
+	locale,
+	needed,
+	type Operation,
+	type OperationContext,
+	OperationError,
+	PAGES,
+	pageOf,
+	paging,
+	text,
+	whole,
+	without,
+} from "./kit";
+import { PAGE_OPERATIONS } from "./pages";
+import type { Fields } from "./schema";
 
-export class OperationError extends Error {
-	constructor(
-		public status: number,
-		public code: string,
-		public extra: Record<string, unknown> = {},
-	) {
-		super(code);
-	}
-}
-
-export interface Pagination {
-	page: number;
-	perPage: number;
-	total: number;
-	pages: number;
-}
-
-export interface Result {
-	data: unknown;
-	pagination?: Pagination;
-}
-
-export interface OperationContext {
-	env: AppEnv;
-	db: Db;
-	user: SessionUser;
-	/** Calls one of the admin's routes as the key's creator. Throws its error. */
-	admin(method: string, path: string, body?: unknown): Promise<Record<string, any>>;
-}
-
-export interface Operation {
-	/** The MCP tool's name, and the operationId. */
-	name: string;
-	title: string;
-	description: string;
-	method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
-	/** Under /api/v1, with {parameters}. */
-	path: string;
-	/** A read-only key can use "read" operations only. */
-	access: "read" | "write";
-	/** What the key's creator must be allowed to do. */
-	permission: Permission;
-	input: Fields;
-	required?: string[];
-	/** Deletes something, or takes something away from learners. */
-	destructive?: boolean;
-	/** Can send email to people. */
-	sendsEmail?: boolean;
-	/** Calls an hour per key, for the ones that send a lot. */
-	hourlyLimit?: number;
-	run(ctx: OperationContext, input: Record<string, any>): Promise<Result>;
-}
-
-// --- Fields --------------------------------------------------------------------------------------
-
-/** No dots or slashes, so an ID can't change the path of an admin route. */
-const id = (description: string): Field => ({
-	type: "string",
-	description,
-	pattern: "^[A-Za-z0-9_-]{1,64}$",
-});
-const text = (description: string, maxLength: number): Field => ({
-	type: "string",
-	description,
-	maxLength,
-});
-const needed = (description: string, maxLength: number): Field => ({
-	...text(description, maxLength),
-	minLength: 1,
-});
-const clearable = (description: string, maxLength: number): Field => ({
-	...text(`${description} Null clears it.`, maxLength),
-	nullable: true,
-});
-const flag = (description: string): Field => ({ type: "boolean", description });
-const choice = (values: readonly string[], description: string): Field => ({
-	type: "string",
-	enum: values,
-	description,
-});
-const whole = (description: string, minimum: number, maximum: number): Field => ({
-	type: "integer",
-	description,
-	minimum,
-	maximum,
-});
-const locale = (description: string) => choice(LOCALES, description);
-
-const PAGES: Fields = {
-	page: { ...whole("Page number, from 1.", 1, 100_000), default: 1 },
-	perPage: { ...whole("Rows per page.", 1, 100), default: 25 },
-};
 const courseId = id("Course ID, from list_courses.");
 const lessonId = id("Lesson ID, from get_course.");
+const questionId = id("Question ID, from get_exam.");
+const certificateId = id("Credential ID, such as YGA-7K3M-92QD.");
+const linkId = id("Share link ID, from list_share_links.");
 const VISIBILITY = ["public", "link", "hidden"] as const;
-
-function paging(input: Record<string, any>, total: number): Pagination {
-	const perPage = input.perPage ?? 25;
-	return {
-		page: input.page ?? 1,
-		perPage,
-		total,
-		pages: Math.max(1, Math.ceil(total / perPage)),
-	};
-}
-
-function pageOf<T>(rows: T[], input: Record<string, any>): Result {
-	const p = paging(input, rows.length);
-	return { data: rows.slice((p.page - 1) * p.perPage, p.page * p.perPage), pagination: p };
-}
-
-const without = (input: Record<string, any>, ...keys: string[]) =>
-	Object.fromEntries(Object.entries(input).filter(([k]) => !keys.includes(k)));
-
-const iso = (v: number | Date | null | undefined) =>
-	v === null || v === undefined ? null : new Date(v).toISOString();
 
 // --- Checks --------------------------------------------------------------------------------------
 
@@ -189,8 +95,6 @@ async function needAnyCourse(ctx: OperationContext, courseId: unknown) {
 		.get();
 	if (!row) throw new OperationError(404, "course_not_found");
 }
-
-const answered = (res: Record<string, any>): Result => ({ data: without(res, "ok") });
 
 // --- Operations ----------------------------------------------------------------------------------
 
@@ -221,16 +125,11 @@ const shareLinkFields: Fields = {
 	},
 	requireEmail: flag("Ask visitors for their email first."),
 	showTutor: flag("Show the AI tutor on the Before your call page."),
-	expiresAt: {
-		type: "string",
-		description: "When it stops working, as an ISO 8601 date. Null: never.",
-		pattern: "^\\d{4}-\\d{2}-\\d{2}([T ][0-9:.]+(Z|[+-]\\d{2}:?\\d{2})?)?$",
-		nullable: true,
-	},
+	expiresAt: { ...isoDate("When it stops working. Null: never."), nullable: true },
 	enabled: flag("Off: the link stops working."),
 };
 
-export const OPERATIONS: Operation[] = [
+const ACADEMY_OPERATIONS: Operation[] = [
 	{
 		name: "get_academy",
 		title: "Get the academy",
@@ -284,7 +183,6 @@ export const OPERATIONS: Operation[] = [
 		access: "read",
 		permission: "courses.edit",
 		input: { courseId },
-		required: ["courseId"],
 		async run(ctx, input) {
 			await needCourse(ctx, input.courseId);
 			const d = (await getCourse(ctx.db, { id: input.courseId }))!;
@@ -345,7 +243,6 @@ export const OPERATIONS: Operation[] = [
 			pathId: { ...id("Learning path ID, from get_academy."), nullable: true },
 			slug: needed("Address of the course page. Old links stop working.", 80),
 		},
-		required: ["courseId"],
 		async run(ctx, input) {
 			await needCourse(ctx, input.courseId);
 			return answered(
@@ -369,7 +266,6 @@ export const OPERATIONS: Operation[] = [
 			label: clearable("Short tag on the course card.", 40),
 			description: clearable("Text on the course page.", 4000),
 		},
-		required: ["courseId", "locale"],
 		async run(ctx, input) {
 			await needCourse(ctx, input.courseId);
 			const old = await ctx.db
@@ -413,7 +309,7 @@ export const OPERATIONS: Operation[] = [
 				items: lessonId,
 			},
 		},
-		required: ["courseId", "lessonIds"],
+		required: ["lessonIds"],
 		async run(ctx, input) {
 			if (new Set(input.lessonIds).size !== input.lessonIds.length)
 				throw new OperationError(400, "order_mismatch");
@@ -435,7 +331,6 @@ export const OPERATIONS: Operation[] = [
 		permission: "courses.edit",
 		destructive: true,
 		input: { courseId },
-		required: ["courseId"],
 		async run(ctx, input) {
 			await needCourse(ctx, input.courseId);
 			return answered(await ctx.admin("DELETE", `/courses/${input.courseId}`));
@@ -456,7 +351,6 @@ export const OPERATIONS: Operation[] = [
 			lessonId,
 			transcript: locale("Also return the transcript in this language."),
 		},
-		required: ["lessonId"],
 		async run(ctx, input) {
 			const row = await needLesson(ctx, input.lessonId);
 			const d = (await getLesson(ctx.db, input.lessonId, row.originalLocale))!;
@@ -511,7 +405,6 @@ export const OPERATIONS: Operation[] = [
 			title: needed("Title.", 140),
 			description: clearable("Text under the video.", 4000),
 		},
-		required: ["lessonId"],
 		async run(ctx, input) {
 			await needLesson(ctx, input.lessonId);
 			return answered(
@@ -544,7 +437,6 @@ export const OPERATIONS: Operation[] = [
 				},
 			},
 		},
-		required: ["lessonId", "locale"],
 		async run(ctx, input) {
 			await needLesson(ctx, input.lessonId);
 			const wanted: string[] = (input.chapters ?? []).map((ch: { id: string }) => ch.id);
@@ -597,7 +489,6 @@ export const OPERATIONS: Operation[] = [
 		permission: "courses.edit",
 		destructive: true,
 		input: { lessonId },
-		required: ["lessonId"],
 		async run(ctx, input) {
 			await needLesson(ctx, input.lessonId);
 			return answered(await ctx.admin("DELETE", `/lessons/${input.lessonId}`));
@@ -616,11 +507,22 @@ export const OPERATIONS: Operation[] = [
 		permission: "admin.access",
 		input: { ...PAGES },
 		async run({ db, user }, input) {
-			const all = await certificationOverview(db);
-			return pageOf(
-				inScope(user, all.courses, (c) => c.courseId),
+			const [all, rules] = await Promise.all([
+				listCourses(db, "en"),
+				db.select().from(exams).all(),
+			]);
+			const page = pageOf(
+				inScope(user, all, (c) => c.id),
 				input,
 			);
+			const data = (page.data as typeof all).map((c) =>
+				examRow(
+					db,
+					c,
+					rules.find((e) => e.courseId === c.id),
+				),
+			);
+			return { data: await Promise.all(data), pagination: page.pagination };
 		},
 	},
 	{
@@ -633,7 +535,6 @@ export const OPERATIONS: Operation[] = [
 		access: "read",
 		permission: "admin.access",
 		input: { courseId },
-		required: ["courseId"],
 		async run(ctx, input) {
 			await needCourse(ctx, input.courseId);
 			return { data: await courseExamDetail(ctx.db, input.courseId) };
@@ -659,7 +560,6 @@ export const OPERATIONS: Operation[] = [
 			reviewAfterPass: flag("Show missed questions after passing."),
 			answersAfterFail: flag("Show the right answers after failing."),
 		},
-		required: ["courseId"],
 		async run(ctx, input) {
 			await needCourse(ctx, input.courseId);
 			return answered(
@@ -681,7 +581,7 @@ export const OPERATIONS: Operation[] = [
 		access: "write",
 		permission: "certification.edit",
 		input: { courseId, ...questionFields },
-		required: ["courseId", "prompt", "options", "correctOption"],
+		required: ["prompt", "options", "correctOption"],
 		async run(ctx, input) {
 			await needCourse(ctx, input.courseId);
 			return answered(
@@ -702,17 +602,11 @@ export const OPERATIONS: Operation[] = [
 		path: "/exam-questions/{questionId}",
 		access: "write",
 		permission: "certification.edit",
-		input: { questionId: id("Question ID, from get_exam."), ...questionFields },
-		required: ["questionId"],
+		input: { questionId, ...questionFields },
 		async run(ctx, input) {
-			const found = await ctx.db
-				.select({ q: examQuestions, courseId: exams.courseId })
-				.from(examQuestions)
-				.innerJoin(exams, eq(exams.id, examQuestions.examId))
-				.where(eq(examQuestions.id, input.questionId))
-				.get();
+			const found = await questionWithCourse(ctx.db, input.questionId);
 			if (!found) throw new OperationError(404, "not_found");
-			const course = await needCourse(ctx, found.courseId);
+			const course = await needCourse(ctx, found.exam.courseId);
 			const body: Record<string, unknown> = without(
 				input,
 				"questionId",
@@ -759,8 +653,7 @@ export const OPERATIONS: Operation[] = [
 		access: "write",
 		permission: "certification.edit",
 		destructive: true,
-		input: { questionId: id("Question ID, from get_exam.") },
-		required: ["questionId"],
+		input: { questionId },
 		run: async (ctx, input) =>
 			answered(await ctx.admin("DELETE", `/exam-questions/${input.questionId}`)),
 	},
@@ -784,12 +677,11 @@ export const OPERATIONS: Operation[] = [
 			const course = input.courseId ?? null;
 			const q = (input.search ?? "").trim();
 			const scope = courseScope(user);
-			const p = paging(input, await issuedCount(db, course, q, scope));
-			const rows = await issuedRows(db, course, q, {
-				scope,
-				limit: p.perPage,
-				offset: (p.page - 1) * p.perPage,
-			});
+			const { page, perPage } = paging(input, 0);
+			const [total, rows] = await Promise.all([
+				issuedCount(db, course, q, scope),
+				issuedRows(db, course, q, { scope, limit: perPage, offset: (page - 1) * perPage }),
+			]);
 			return {
 				data: rows.map((r) => ({
 					...r,
@@ -798,7 +690,7 @@ export const OPERATIONS: Operation[] = [
 					expiresAt: iso(r.expiresAt),
 					revokedAt: iso(r.revokedAt),
 				})),
-				pagination: p,
+				pagination: paging(input, total),
 			};
 		},
 	},
@@ -814,19 +706,12 @@ export const OPERATIONS: Operation[] = [
 		destructive: true,
 		sendsEmail: true,
 		input: {
-			certificateId: id("Credential ID, such as YGA-7K3M-92QD."),
+			certificateId,
 			reason: text("Why.", 300),
 		},
-		required: ["certificateId"],
 		async run(ctx, input) {
-			const cert = await ctx.db
-				.select({ id: certificates.id })
-				.from(certificates)
-				.where(eq(certificates.id, input.certificateId))
-				.get();
-			if (!cert) throw new OperationError(404, "not_found");
 			return answered(
-				await ctx.admin("POST", `/certificates/${cert.id}/revoke`, {
+				await ctx.admin("POST", `/certificates/${input.certificateId}/revoke`, {
 					reason: input.reason ?? "",
 				}),
 			);
@@ -840,8 +725,7 @@ export const OPERATIONS: Operation[] = [
 		path: "/certificates/{certificateId}/restore",
 		access: "write",
 		permission: "certificates.revoke",
-		input: { certificateId: id("Credential ID, such as YGA-7K3M-92QD.") },
-		required: ["certificateId"],
+		input: { certificateId },
 		run: async (ctx, input) =>
 			answered(await ctx.admin("POST", `/certificates/${input.certificateId}/restore`)),
 	},
@@ -868,7 +752,7 @@ export const OPERATIONS: Operation[] = [
 				source: input.source,
 				lang: input.language,
 				page: input.page,
-				perPage: input.perPage ?? 25,
+				perPage: input.perPage,
 			});
 			return {
 				data: res.rows.map((r) => ({ ...r, lastActive: iso(r.lastActive) })),
@@ -886,7 +770,6 @@ export const OPERATIONS: Operation[] = [
 		access: "read",
 		permission: "learners.view",
 		input: { learnerId: id("Learner ID, from list_learners.") },
-		required: ["learnerId"],
 		async run({ env, db }, input) {
 			const d = await learnerDetail(env, db, input.learnerId);
 			if (!d) throw new OperationError(404, "not_found");
@@ -974,8 +857,10 @@ export const OPERATIONS: Operation[] = [
 		permission: "audiences.manage",
 		input: { ...PAGES },
 		async run({ db }, input) {
-			const facts = await learnerFacts(db);
-			const rows = await db.select().from(audiences).orderBy(audiences.createdAt).all();
+			const [facts, rows] = await Promise.all([
+				learnerFacts(db),
+				db.select().from(audiences).orderBy(audiences.createdAt).all(),
+			]);
 			const page = pageOf(rows, input);
 			const data = [];
 			for (const a of page.data as typeof rows) {
@@ -1036,8 +921,7 @@ export const OPERATIONS: Operation[] = [
 		path: "/share-links/{linkId}",
 		access: "write",
 		permission: "share.manage",
-		input: { linkId: id("Share link ID, from list_share_links."), ...shareLinkFields },
-		required: ["linkId"],
+		input: { linkId, ...shareLinkFields },
 		async run(ctx, input) {
 			await needAnyCourse(ctx, input.courseId);
 			return answered(
@@ -1054,16 +938,9 @@ export const OPERATIONS: Operation[] = [
 		access: "write",
 		permission: "share.manage",
 		destructive: true,
-		input: { linkId: id("Share link ID, from list_share_links.") },
-		required: ["linkId"],
+		input: { linkId },
 		async run(ctx, input) {
-			const row = await ctx.db
-				.select({ id: shareLinks.id })
-				.from(shareLinks)
-				.where(eq(shareLinks.id, input.linkId))
-				.get();
-			if (!row) throw new OperationError(404, "not_found");
-			return answered(await ctx.admin("DELETE", `/share-links/${row.id}`));
+			return answered(await ctx.admin("DELETE", `/share-links/${input.linkId}`));
 		},
 	},
 
@@ -1120,52 +997,14 @@ export const OPERATIONS: Operation[] = [
 		},
 		run: async (ctx, input) => answered(await ctx.admin("PUT", "/settings/general", input)),
 	},
-	{
-		name: "list_emails",
-		title: "List emails",
-		description:
-			"Every email the academy sends: the event behind it, whether it's on, and whether its template was edited.",
-		method: "GET",
-		path: "/emails",
-		access: "read",
-		permission: "emails.edit",
-		input: {},
-		async run({ db }) {
-			const [on, edited] = await Promise.all([emailSwitches(db), editedEmails(db)]);
-			return {
-				data: (EMAILS as readonly EmailDef[]).map((e) => ({
-					kind: e.id,
-					name: e.name,
-					event: e.event,
-					group: e.group,
-					enabled: on[e.id as EmailKind],
-					alwaysOn: !!e.locked,
-					edited: edited.has(e.id),
-				})),
-			};
-		},
-	},
-	{
-		name: "set_email_enabled",
-		title: "Turn an email on or off",
-		description: "Sign-in codes, test codes and team invites are always on.",
-		method: "PATCH",
-		path: "/emails/{kind}",
-		access: "write",
-		permission: "emails.edit",
-		input: {
-			kind: choice(
-				EMAILS.map((e) => e.id),
-				"Which email, from list_emails.",
-			),
-			enabled: flag("Whether it's sent."),
-		},
-		required: ["kind", "enabled"],
-		run: async (ctx, input) =>
-			answered(
-				await ctx.admin("PUT", `/emails/${input.kind}/switch`, { enabled: input.enabled }),
-			),
-	},
+];
+
+export const OPERATIONS: Operation[] = [
+	...ACADEMY_OPERATIONS,
+	...EMAIL_OPERATIONS,
+	...PAGE_OPERATIONS,
+	...COMPONENT_OPERATIONS,
+	...APPEARANCE_OPERATIONS,
 ];
 
 export const OPERATION_BY_NAME = new Map(OPERATIONS.map((o) => [o.name, o]));

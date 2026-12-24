@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "e75d30dc-7b0b-4fee-9dc9-08a7b8ecf519",
+  "id": "b813775e-de80-4103-b0fd-99b90298595d",
   "prevId": "65218c00-5fb2-42dd-8ac8-f66ce218b0c7",
   "tables": {
     "api_keys": {
@@ -486,6 +486,14 @@
             "created_at"
           ],
           "isUnique": false
+        },
+        "audit_log_key_idx": {
+          "name": "audit_log_key_idx",
+          "columns": [
+            "created_at"
+          ],
+          "isUnique": false,
+          "where": "\"audit_log\".\"api_key_id\" is not null"
         }
       },
       "foreignKeys": {},
