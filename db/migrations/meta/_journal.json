@@ -64,6 +64,13 @@
       "when": 1797853423802,
       "tag": "0008_lesson_stream_claims",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1798050077098,
+      "tag": "0009_m6_emails",
+      "breakpoints": true
     }
   ]
 }

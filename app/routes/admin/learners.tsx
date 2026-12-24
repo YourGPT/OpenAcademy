@@ -531,12 +531,14 @@ function InviteDialog({
 	async function send() {
 		setBusy(true);
 		try {
-			const res = await api<{ invited: number; emailed: number; bad: string[] }>(
-				"/admin/learners/invite",
-				{ body: { emails, courseId } },
-			);
+			const res = await api<{
+				invited: number;
+				emailed: number;
+				emailOff: boolean;
+				bad: string[];
+			}>("/admin/learners/invite", { body: { emails, courseId } });
 			toast.success(
-				`Invited ${res.invited}${res.emailed < res.invited ? `. ${res.invited - res.emailed} emails went to the log, because email isn't set up.` : "."}${res.bad.length ? ` Skipped: ${res.bad.join(", ")}` : ""}`,
+				`Invited ${res.invited}${res.emailOff ? ". No email went out: “Learner invite” is off under Settings › Emails." : res.emailed < res.invited ? `. ${res.invited - res.emailed} emails weren't delivered. See Settings › Emails.` : "."}${res.bad.length ? ` Skipped: ${res.bad.join(", ")}` : ""}`,
 			);
 			await revalidator.revalidate();
 			onClose();

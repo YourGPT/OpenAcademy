@@ -1,0 +1,115 @@
+{
+	"shared": {
+		"unsubscribeReason": "Recibes este correo porque pediste novedades de los cursos de {academy}.",
+		"unsubscribe": "Cancelar suscripción"
+	},
+	"roles": {
+		"owner": "Propietario",
+		"admin": "Administrador",
+		"editor": "Editor",
+		"support": "miembro de Soporte",
+		"viewer": "Lector"
+	},
+	"emails": {
+		"sign-in-code": {
+			"subject": "Tu código de {academy}: {code}",
+			"body": "Tu código para iniciar sesión en {academy} es:",
+			"note": "Sirve durante 10 minutos. Si no lo pediste, puedes ignorar este correo."
+		},
+		"test-code": {
+			"subject": "Correo de prueba de {academy}: {code}",
+			"body": "El correo de {academy} llega a esta bandeja. Este código es solo una prueba:",
+			"note": "Sirve durante 10 minutos. Si no lo pediste, puedes ignorar este correo."
+		},
+		"team-invite": {
+			"subject": "{inviter} te invitó a gestionar {academy}",
+			"body": "{inviter} te invitó a unirte al equipo de {academy} como {role}.\n\nAbre la invitación con esta dirección de correo. Si no has iniciado sesión, te enviaremos un código de 6 dígitos. Este enlace funciona durante 7 días.",
+			"button": "Abrir la invitación"
+		},
+		"learner-invite": {
+			"subject": "Te invitan a {academy}",
+			"body": "Te han invitado a aprender con {academy}.\n\nEmpieza por {course}.",
+			"button": "Abrir la academia"
+		},
+		"welcome": {
+			"subject": "Te damos la bienvenida a {academy}",
+			"heading": "Te damos la bienvenida a {academy}",
+			"body": "Hola, {name}:\n\nTu cuenta está lista. Aprende a tu ritmo: guardamos por dónde vas, así que puedes parar cuando quieras y seguir más tarde.",
+			"button": "Empezar a aprender"
+		},
+		"course-completed": {
+			"subject": "Terminaste {course}",
+			"heading": "Terminaste {course}",
+			"body": "Hola, {name}:\n\nHas visto todos los videos de {course}. ¡Bien hecho!",
+			"button": "Ver qué sigue"
+		},
+		"exam-passed": {
+			"subject": "Aprobaste el examen de {course}",
+			"heading": "¡Aprobaste!",
+			"body": "Acertaste {score} de {total} en el examen de {course}.\n\nTu certificado está listo para descargar y compartir. Su ID es {certificateId}.",
+			"button": "Ver tu certificado",
+			"note": "Puedes corregir el nombre durante 7 días."
+		},
+		"exam-failed": {
+			"subject": "Tu resultado del examen de {course}",
+			"heading": "Esta vez no",
+			"body": "Acertaste {score} de {total} en el examen de {course}. Necesitas {passMark} para aprobar.\n\nIntentos restantes: {triesLeft}\n\nPuedes volver a intentarlo a partir del {retryAt}.",
+			"button": "Repasar el curso"
+		},
+		"exam-retry": {
+			"subject": "Ya puedes repetir el examen de {course}",
+			"body": "Tu próximo intento del examen de {course} ya está disponible.",
+			"button": "Hacer el examen"
+		},
+		"certificate-revoked": {
+			"subject": "Tu certificado de {course} fue revocado",
+			"body": "{academy} revocó tu certificado {certificateId} de {course}.\n\nMotivo: {reason}",
+			"note": "Si crees que es un error, responde a este email."
+		},
+		"new-video": {
+			"subject": "Nuevo en {course}: {video}",
+			"heading": "{video}",
+			"body": "Hay un video nuevo en {course}.\n\n{description}",
+			"button": "Ver ahora"
+		},
+		"inactivity": {
+			"subject": "Sigue donde lo dejaste en {course}",
+			"heading": "¿Seguimos?",
+			"body": "Hola, {name}:\n\nGuardamos por dónde ibas en {course}. Lo siguiente: {video}.",
+			"button": "Seguir viendo"
+		},
+		"call-booked": {
+			"subject": "Antes de tu llamada con {academy}",
+			"body": "Tu llamada está reservada.\n\nAntes de vernos, unos vídeos cortos responden a las preguntas más habituales. Míralos en tu propia página, en tu idioma.",
+			"button": "Ver antes de la llamada"
+		},
+		"call-focus": {
+			"subject": "Antes de tu llamada: {guest}",
+			"body": "{guest} ({guestEmail}) completó «Antes de tu llamada».\n\nLlamada: {when}\n\nTemas: {topics}\n\nTamaño del equipo: {teamSize}\n\nNota: {note}"
+		},
+		"tutor-handoff": {
+			"subject": "{academy}: un estudiante quiere hablar con una persona",
+			"body": "{learner} pidió hablar con una persona.",
+			"quote": "{question}",
+			"note": "Video: {video}\n\nResponde a este correo para contestarle."
+		},
+		"upload-ready": {
+			"subject": "Lista para revisar: {folder}",
+			"body": "La carpeta {folder} ya está comprobada y lista para revisar.\n\nCurso: {course}",
+			"button": "Revisar la carpeta"
+		},
+		"upload-missing": {
+			"subject": "Problema con la carpeta {folder}",
+			"body": "La carpeta {folder} todavía no se puede publicar.\n\nCurso: {course}",
+			"quote": "{problems}",
+			"button": "Subirla de nuevo"
+		},
+		"weekly-summary": {
+			"subject": "Tu semana en {academy}",
+			"heading": "{period}",
+			"body": "Estudiantes activos: {learners}\n\nVideos vistos: {videos}\n\nPreguntas al tutor: {questions}",
+			"quote": "{topQuestions}",
+			"button": "Abrir el resumen"
+		}
+	}
+}

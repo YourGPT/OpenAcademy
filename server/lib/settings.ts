@@ -1,6 +1,7 @@
 import { eq, inArray } from "drizzle-orm";
 import { settings } from "../../db/schema";
 import type { Db } from "../db";
+import { DEFAULT_BRAND, type EmailBrand, INACTIVE_DAYS } from "./email-model";
 import type { Theme } from "./theme";
 
 export type Template = "classic" | "editorial" | "studio";
@@ -42,6 +43,10 @@ export interface SettingValues {
 		lastError: string | null;
 		lastErrorAt: number | null;
 	};
+	/** The look every email shares: colors, logo and footer. */
+	"emails.brand": EmailBrand;
+	/** Days without a visit before the inactivity reminder. */
+	"emails.options": { inactiveDays: number };
 	"r2.status": {
 		checkedAt: number | null;
 		ok: boolean;
@@ -119,6 +124,8 @@ export const SETTING_DEFAULTS: SettingValues = {
 	"languages.fallback": "captions",
 	"languages.options": { matchBrowser: true, keepProgress: true },
 	"email.status": { via: null, lastSentAt: null, lastError: null, lastErrorAt: null },
+	"emails.brand": DEFAULT_BRAND,
+	"emails.options": { inactiveDays: INACTIVE_DAYS.default },
 	"r2.status": { checkedAt: null, ok: false, error: null, corsOrigin: null },
 	"video.delivery": "r2",
 	"video.stream": {

@@ -153,17 +153,6 @@
 		"lastOwner": "Eres la única persona propietaria de la academia. Primero nombra a otra.",
 		"confirmMismatch": "Ese no es tu correo electrónico."
 	},
-	"email": {
-		"subject": "Tu código de {academy}: {code}",
-		"intro": "Tu código para iniciar sesión en {academy} es:",
-		"validity": "Sirve durante 10 minutos. Si no lo pediste, puedes ignorar este correo.",
-		"testSubject": "Correo de prueba de {academy}: {code}",
-		"testIntro": "El correo de {academy} llega a esta bandeja. Este código es solo una prueba:",
-		"inviteSubject": "Te invitan a {academy}",
-		"inviteIntro": "Te han invitado a aprender con {academy}.",
-		"inviteCourse": "Empieza por {course}.",
-		"inviteButton": "Abrir la academia"
-	},
 	"errors": {
 		"notFoundTitle": "No encontramos la página",
 		"notFoundSub": "Puede que el enlace sea antiguo o que la página se haya movido.",
@@ -422,15 +411,6 @@
 		"nameNotSet": "Sin definir",
 		"nameAsked": "Te lo pedimos en tu primer examen"
 	},
-	"emailCert": {
-		"revokedSubject": "Tu certificado de {course} fue revocado",
-		"revokedIntro": "{academy} revocó tu certificado {id} de {course}.",
-		"revokedReason": "Motivo: {reason}",
-		"revokedHelp": "Si crees que es un error, responde a este email.",
-		"retrySubject": "Ya puedes repetir el examen de {course}",
-		"retryIntro": "Tu próximo intento del examen de {course} ya está disponible.",
-		"retryButton": "Hacer el examen"
-	},
 	"beforeCall": {
 		"booked": "Tu llamada está reservada",
 		"headline": "Llega a la llamada sabiendo ya lo básico.",
@@ -468,10 +448,6 @@
 		"noPrimer": "Los vídeos de esta página aún no están listos.",
 		"allCourses": "Todos los cursos",
 		"hostVideo": "Un saludo rápido de {host}",
-		"emailSubject": "Antes de tu llamada con {academy}",
-		"emailIntro": "Tu llamada está reservada.",
-		"emailBody": "Antes de vernos, unos vídeos cortos responden a las preguntas más habituales. Míralos en tu propia página, en tu idioma.",
-		"emailButton": "Ver antes de la llamada",
 		"linkExpired": "Este enlace ha caducado.",
 		"linkOff": "Este enlace no está disponible."
 	},
@@ -503,5 +479,18 @@
 		"coursesTitle": "Todos los cursos",
 		"noCourses": "Todavía no hay cursos para mostrar.",
 		"social": "Síguenos"
+	},
+	"unsubscribe": {
+		"title": "Novedades de los cursos",
+		"working": "Cancelando la suscripción…",
+		"done": "Suscripción cancelada",
+		"doneBody": "No recibirás novedades de los cursos de {academy}. Los correos necesarios, como los códigos de acceso y los resultados de exámenes, seguirán llegando.",
+		"undo": "Volver a activar las novedades",
+		"on": "Las novedades de los cursos están activadas de nuevo.",
+		"invalid": "Este enlace ya no funciona",
+		"invalidBody": "Inicia sesión y desactiva las novedades en Mi aprendizaje.",
+		"button": "Cancelar suscripción",
+		"error": "No ha funcionado. Inténtalo de nuevo.",
+		"home": "Ir a la academia"
 	}
 }

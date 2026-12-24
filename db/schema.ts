@@ -13,6 +13,7 @@ import {
 	text,
 	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import type { EmailDoc } from "../server/lib/email-model";
 import { ROLES, type Role } from "../server/lib/permissions";
 
 const id = () =>
@@ -789,6 +790,59 @@ export const auditLog = sqliteTable(
 		createdAt: createdAt(),
 	},
 	(t) => [index("audit_log_created_idx").on(t.createdAt)],
+);
+
+// ---------------------------------------------------------------------------
+// Emails (Settings › Emails)
+// ---------------------------------------------------------------------------
+
+/** What the admin changed about an email: its switch and its template. No row: the built-in one. */
+export const emailTemplates = sqliteTable("email_templates", {
+	/** An email in server/lib/email-model.ts, such as "welcome". */
+	kind: text("kind").primaryKey(),
+	/** Null: the default. Some switches live in settings instead (see server/services/emails.ts). */
+	enabled: bool("enabled"),
+	/** The edited template; null uses the built-in one. */
+	doc: json<EmailDoc>("doc"),
+	updatedBy: text("updated_by"),
+	updatedAt: updatedAt(),
+});
+
+/**
+ * Every email an event asked for, one row each. The row is written first and a queue message sends
+ * it. `dedupeKey` names the event, so an event that runs twice still makes one email. Sign-in codes
+ * aren't kept here.
+ */
+export const emailSends = sqliteTable(
+	"email_sends",
+	{
+		id: id(),
+		kind: text("kind").notNull(),
+		dedupeKey: text("dedupe_key").notNull(),
+		userId: text("user_id"),
+		/** Emptied after 90 days. */
+		email: text("email").notNull(),
+		replyTo: text("reply_to"),
+		locale: text("locale").notNull().default("en"),
+		/** The template's variables. Emptied once the email is done. */
+		vars: json<Record<string, string>>("vars"),
+		/** logged: no sender is set up. skipped: switched off or unsubscribed before it went out. */
+		status: text("status", {
+			enum: ["queued", "sending", "sent", "logged", "skipped", "failed"],
+		})
+			.notNull()
+			.default("queued"),
+		attempts: integer("attempts").notNull().default(0),
+		error: text("error"),
+		createdAt: createdAt(),
+		updatedAt: updatedAt(),
+	},
+	(t) => [
+		uniqueIndex("email_sends_dedupe_unique").on(t.dedupeKey),
+		index("email_sends_status_idx").on(t.status, t.updatedAt),
+		index("email_sends_created_idx").on(t.createdAt),
+		index("email_sends_user_idx").on(t.userId),
+	],
 );
 
 /** Background job runs from the hourly cron and the queue. */

@@ -3,6 +3,7 @@
  * renderer (Satori → resvg → pdf-lib) makes the PDF, the 3508 × 2480 social image and the smaller
  * preview the verify page shows. Files are made on first request and kept in R2.
  */
+
 import { and, eq } from "drizzle-orm";
 import { certificates, courses, courseTranslations, exams, users } from "../../db/schema";
 import { isLocale, type Locale, translate } from "../../locales";
@@ -15,11 +16,13 @@ import {
 import type { CertificateView } from "../certificates/templates";
 import type { Db } from "../db";
 import { type AppEnv, siteOrigin } from "../env";
-import { noticeEmail, sendEmail } from "../lib/email";
 import { getSetting } from "../lib/settings";
 import { track } from "./analytics";
 import { pick } from "./catalog";
+import { courseTitle } from "./email-events";
+import { notify, offeredLocale } from "./emails";
 import { courseWatch } from "./exams";
+import { getSiteInfo } from "./site";
 
 export type Certificate = typeof certificates.$inferSelect;
 
@@ -402,37 +405,22 @@ export async function revokeCertificate(env: AppEnv, db: Db, cert: Certificate, 
 		.where(eq(certificates.id, cert.id));
 	const user = await db.select().from(users).where(eq(users.id, cert.userId)).get();
 	if (!user) return;
-	const locale: Locale = isLocale(user.locale)
-		? user.locale
-		: isLocale(cert.locale)
-			? cert.locale
-			: "en";
-	const [academy, tr, course] = await Promise.all([
-		getSetting(db, "academy"),
-		db
-			.select()
-			.from(courseTranslations)
-			.where(eq(courseTranslations.courseId, cert.courseId))
-			.all(),
-		db.select().from(courses).where(eq(courses.id, cert.courseId)).get(),
-	]);
-	const courseTitle = pick(tr, locale, course?.originalLocale ?? "en")?.title ?? "";
-	const vars = { academy: academy.name, course: courseTitle, id: cert.id, reason };
-	const lines = [translate(locale, "emailCert.revokedIntro", vars)];
-	if (reason) lines.push(translate(locale, "emailCert.revokedReason", vars));
-	lines.push(translate(locale, "emailCert.revokedHelp", vars));
-	const message = noticeEmail({
+	const [academy, site] = await Promise.all([getSetting(db, "academy"), getSiteInfo(db)]);
+	const locale = offeredLocale(site, user.locale, cert.locale);
+	await notify(env, db, {
+		kind: "certificate-revoked",
+		// Restored and revoked again is a new event.
+		key: `certificate-revoked:${cert.id}:${revokedAt.getTime()}`,
+		to: user.email,
+		userId: user.id,
 		locale,
-		academy: academy.name,
-		subject: translate(locale, "emailCert.revokedSubject", vars),
-		lines,
+		replyTo: academy.contactEmail,
+		vars: {
+			course: await courseTitle(db, cert.courseId, locale),
+			certificateId: cert.id,
+			reason,
+		},
 	});
-	await sendEmail(
-		env,
-		db,
-		{ to: user.email, ...message, replyTo: academy.contactEmail || undefined },
-		`[certificates] ${cert.id} revoked; would email ${user.email}`,
-	).catch((error) => console.error("[certificates] revoke email", error));
 }
 
 /** LinkedIn's "Add licence or certification" form, filled in. */

@@ -72,9 +72,13 @@ const NOTIFICATIONS = [
 	{
 		id: "handoff",
 		title: "A learner asks to talk to a person",
-		body: "Goes to the tutor's handoff email too.",
+		body: "Goes to the tutor's handoff email, or the contact email.",
 	},
-	{ id: "weekly", title: "Weekly summary", body: "Learners, watch time and top questions." },
+	{
+		id: "weekly",
+		title: "Weekly summary",
+		body: "Learners, videos watched and top questions, on Monday mornings.",
+	},
 ] as const;
 
 function Section({
@@ -287,7 +291,10 @@ export default function GeneralSettings({ loaderData }: Route.ComponentProps) {
 				</p>
 			</Section>
 
-			<Section title="Notifications" sub="Emails to the admins of this workspace.">
+			<Section
+				title="Notifications"
+				sub="Emails to the academy's contact email. Edit their text under Emails."
+			>
 				<div className="flex flex-col">
 					{NOTIFICATIONS.map((n, i) => (
 						<label

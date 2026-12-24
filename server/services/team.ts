@@ -3,14 +3,17 @@
  * is a row in team_invites; its ID is the token in the emailed sign-in link, valid 7 days. The
  * role is given when that email signs in.
  */
+
 import { and, desc, eq, exists, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { auditLog, courses, teamInvites, users } from "../../db/schema";
 import type { Db } from "../db";
 import type { AppEnv } from "../env";
-import { maskEmail, noticeEmail, sendEmail } from "../lib/email";
+import { roleText } from "../lib/email-defaults";
 import { canManageRole, ROLE_LABELS, type Role } from "../lib/permissions";
-import { getSetting } from "../lib/settings";
 import { audit } from "./accounts";
+import { teamLocale } from "./email-events";
+import { notify } from "./emails";
+import { getSiteInfo } from "./site";
 
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const INVITABLE: Role[] = ["admin", "editor", "support", "viewer"];
@@ -102,26 +105,24 @@ async function sendInviteEmail(
 	invite: InviteRow,
 	opts: { origin: string; inviterName: string },
 ) {
-	const academy = (await getSetting(db, "academy")).name;
-	const role = ROLE_LABELS[invite.role];
-	const roleName = invite.role === "support" ? "Support team member" : role;
-	const message = noticeEmail({
-		locale: "en",
-		academy,
-		subject: `${opts.inviterName} invited you to run ${academy}`,
-		lines: [
-			`${opts.inviterName} invited you to join the ${academy} team as ${/^[aeiou]/i.test(roleName) ? "an" : "a"} ${roleName}.`,
-			"Open the invitation with this email address. If you’re signed out, we’ll send you a 6-digit code. This link works for 7 days.",
-		],
-		button: { label: "Open invitation", url: inviteUrl(opts.origin, invite.id) },
-	});
-	const result = await sendEmail(
+	const locale = await teamLocale(db, await getSiteInfo(db), invite.email);
+	await notify(
 		env,
 		db,
-		{ to: invite.email, ...message },
-		`[academy] No email sender could send this, so here is the team invite link for ${maskEmail(invite.email)}: ${inviteUrl(opts.origin, invite.id)}`,
+		{
+			kind: "team-invite",
+			// "Send again" renews createdAt, which makes it a new event.
+			key: `team-invite:${invite.id}:${invite.createdAt.getTime()}`,
+			to: invite.email,
+			locale,
+			vars: {
+				inviter: opts.inviterName,
+				role: roleText(locale, invite.role),
+				link: inviteUrl(opts.origin, invite.id),
+			},
+		},
+		{ now: true },
 	);
-	return result;
 }
 
 export async function inviteMembers(

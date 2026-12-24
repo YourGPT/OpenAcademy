@@ -9,6 +9,7 @@ import { certification } from "./certification";
 import { certificationAdmin } from "./certification-admin";
 import { content } from "./content";
 import { customize } from "./customize";
+import { emails, emailsAdmin } from "./emails";
 import { growth } from "./growth";
 import { learning } from "./learning";
 import { me } from "./me";
@@ -23,7 +24,9 @@ export const api = new Hono<HonoEnv>();
  */
 api.use("*", async (c, next) => {
 	// Webhooks from booking tools come from their servers, with a token and a signature instead.
-	const hook = new URL(c.req.url).pathname.startsWith("/api/hooks/");
+	// So does an email app's own Unsubscribe button, with a signed link.
+	const path = new URL(c.req.url).pathname;
+	const hook = path.startsWith("/api/hooks/") || path === "/api/email/unsubscribe";
 	if (!hook && c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.method !== "OPTIONS") {
 		const origin = c.req.header("origin");
 		const own = new URL(c.req.url).origin;
@@ -48,6 +51,8 @@ api.route("/", certification);
 api.route("/admin", certificationAdmin);
 api.route("/admin", growth);
 api.route("/admin", customize);
+api.route("/admin", emailsAdmin);
+api.route("/email", emails);
 api.route("/", beforeCall);
 
 if (import.meta.env.DEV) {

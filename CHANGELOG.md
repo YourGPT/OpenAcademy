@@ -18,6 +18,18 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - The player: "Start over" and other jumps before playback starts (to 0 too) beat the saved place, on hls.js, Safari's HLS and the MP4. A lesson whose video is replaced while the page is open gets a fresh player on the new video, while new links to the same video still don't restart it. Switching to the MP4 after an HLS error keeps playing even when the browser already shows the video as paused.
 - README: how to turn Stream on, and what R2 and Stream cost.
 
+### Emails
+
+- Settings › Emails (Owners and Admins, `emails.edit`): every email the academy sends, the event behind it, an on/off switch, how many went out, and the last 15 with their status. Sign-in codes, test codes and team invites can be edited but not switched off.
+- A block editor for each email: drag blocks into order, write in each language, insert variables, see it live at desktop and phone width, send yourself a test, and reset to the default. Templates can't add scripts, unsafe links or email headers, and a template that would lock people out (no code, no invite link) can't be saved.
+- New emails: welcome, course completed, exam passed, exam not passed, new video, inactivity reminder, folder ready for review, folder missing a file, and a weekly summary (off until you turn it on). Defaults are in English, Spanish, Hindi and Hebrew (right to left).
+- **After updating, the new learner emails and folder notices are on.** Switch off the ones you don't want under Settings › Emails.
+- Course news emails (new video, exam open again, inactivity) have an unsubscribe link that works without signing in, and one-click unsubscribe in the email app.
+- Each event sends at most once, each email is retried on its own, and one failure doesn't stop the others.
+- Fixed: the notification switches in Settings › General were saved but did nothing. They now control the matching emails.
+- Fixed: team invites, handoffs and call notes were always in English, and the exam reminder's link ignored the academy's default language.
+- Tables `email_templates` and `email_sends` (migration `0009`).
+
 ### Fixes from the retest
 
 - A failed exam shows its result (score, questions missed, tries left) with "Try again" when there's no wait between tries. Before, it went straight back to the start form.

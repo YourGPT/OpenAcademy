@@ -2,14 +2,15 @@
  * "Delete my account": removes the person and everything kept about them. Rows that point at the
  * user cascade (sessions, progress, exam attempts, certificates, audience membership, personal
  * pre-call links). This also removes what doesn't cascade: tutor questions, their events, sign-in
- * codes, pending team invites, rate-limit counters and the certificate files in R2.
+ * codes, pending team invites, the email log, rate-limit counters and the certificate files in R2.
  *
  * The audit log keeps its entries (the email in them is masked) so the team's actions stay
  * accountable.
  */
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, or } from "drizzle-orm";
 import {
 	certificates,
+	emailSends,
 	events,
 	loginCodes,
 	rateLimits,
@@ -39,6 +40,9 @@ export async function deleteAccount(
 	await db.batch([
 		db.delete(tutorQuestions).where(eq(tutorQuestions.userId, user.id)),
 		db.delete(events).where(eq(events.userId, user.id)),
+		db
+			.delete(emailSends)
+			.where(or(eq(emailSends.userId, user.id), eq(emailSends.email, email))),
 		db.delete(loginCodes).where(eq(loginCodes.email, email)),
 		db.delete(teamInvites).where(eq(teamInvites.email, email)),
 		db

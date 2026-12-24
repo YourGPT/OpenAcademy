@@ -2,6 +2,7 @@
  * Learner and public certification APIs: the course exam (start, answer, submit, result), the
  * learner's certificates (name fix, share tracking) and the public verify lookup.
  */
+
 import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
@@ -36,6 +37,7 @@ import {
 	shareUrls,
 	verifyUrl,
 } from "../services/certificates";
+import { examFinished } from "../services/email-events";
 import {
 	type Attempt,
 	attemptView,
@@ -232,6 +234,9 @@ certification.post("/exam-attempts/:id/submit", requireUser, async (c) => {
 			);
 		}
 	}
+	// Also when a submit is sent again soon after, in case the first one stopped halfway.
+	if (attempt.submittedAt && Date.now() - attempt.submittedAt.getTime() < 3600_000)
+		await examFinished(c.env, db, attempt.id);
 	return c.json({
 		ok: true,
 		result: await attemptResult(c.env, db, exam, attempt, exam.courseId, c.req.raw),

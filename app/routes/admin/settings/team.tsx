@@ -72,6 +72,7 @@ const GRID: [string, Cell[]][] = [
 	["Pages and sections", [Y(), Y(), Y(), N, N]],
 	["Code components and custom code", [Y(), Y(), N, N, N]],
 	["Appearance, templates and general settings", [Y(), Y(), N, N, N]],
+	["Emails and their templates", [Y(), Y(), N, N, N]],
 	["Team members", [Y(), Y("Not the owner"), N, N, N]],
 	["Deploy settings and ownership", [Y(), N, N, N, N]],
 ];

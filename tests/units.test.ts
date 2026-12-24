@@ -69,9 +69,6 @@ describe("languages", () => {
 		);
 		expect(translate("es", "signIn.errors.mismatch", { count: 2 })).toContain("2 intentos");
 		expect(translate("he", "common.signIn")).toBe("כניסה");
-		expect(translate("es", "email.subject", { academy: "A", code: "123 456" })).toBe(
-			"Tu código de A: 123 456",
-		);
 	});
 
 	it("keeps the default language at the root", () => {

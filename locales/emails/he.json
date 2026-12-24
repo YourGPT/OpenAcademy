@@ -1,0 +1,115 @@
+{
+	"shared": {
+		"unsubscribeReason": "קיבלתם את האימייל הזה כי ביקשתם עדכוני קורסים מ{academy}.",
+		"unsubscribe": "הסרה מרשימת התפוצה"
+	},
+	"roles": {
+		"owner": "בעלים",
+		"admin": "אדמין",
+		"editor": "עורך",
+		"support": "חבר צוות תמיכה",
+		"viewer": "צופה"
+	},
+	"emails": {
+		"sign-in-code": {
+			"subject": "הקוד שלך ל{academy}: {code}",
+			"body": "קוד הכניסה שלך ל{academy}:",
+			"note": "הקוד תקף ל-10 דקות. אם לא ביקשת אותו, אפשר להתעלם מהאימייל הזה."
+		},
+		"test-code": {
+			"subject": "אימייל בדיקה מ{academy}: {code}",
+			"body": "אימיילים מ{academy} מגיעים לתיבה הזו. הקוד הזה הוא רק בדיקה:",
+			"note": "הקוד תקף ל-10 דקות. אם לא ביקשת אותו, אפשר להתעלם מהאימייל הזה."
+		},
+		"team-invite": {
+			"subject": "הוזמנתם על ידי {inviter} לנהל את {academy}",
+			"body": "הוזמנתם על ידי {inviter} להצטרף לצוות של {academy} בתפקיד {role}.\n\nפתחו את ההזמנה עם כתובת האימייל הזו. אם אינכם מחוברים, נשלח לכם קוד בן 6 ספרות. הקישור תקף ל-7 ימים.",
+			"button": "לפתיחת ההזמנה"
+		},
+		"learner-invite": {
+			"subject": "הוזמנתם ל{academy}",
+			"body": "הוזמנתם ללמוד ב{academy}.\n\nהתחילו ב{course}.",
+			"button": "לפתיחת האקדמיה"
+		},
+		"welcome": {
+			"subject": "ברוכים הבאים ל{academy}",
+			"heading": "ברוכים הבאים ל{academy}",
+			"body": "שלום {name},\n\nהחשבון שלכם מוכן. אפשר ללמוד בקצב שלכם: המקום שלכם נשמר, כך שאפשר לעצור בכל רגע ולהמשיך אחר כך.",
+			"button": "להתחיל ללמוד"
+		},
+		"course-completed": {
+			"subject": "סיימתם את {course}",
+			"heading": "סיימתם את {course}",
+			"body": "שלום {name},\n\nצפיתם בכל הסרטונים של {course}. כל הכבוד!",
+			"button": "מה הלאה"
+		},
+		"exam-passed": {
+			"subject": "עברתם את המבחן ב{course}",
+			"heading": "עברתם!",
+			"body": "עניתם נכון על {score} מתוך {total} שאלות במבחן של {course}.\n\nהתעודה שלכם מוכנה להורדה ולשיתוף. המזהה שלה הוא {certificateId}.",
+			"button": "לצפייה בתעודה",
+			"note": "אפשר לתקן את השם שמופיע עליה במשך 7 ימים."
+		},
+		"exam-failed": {
+			"subject": "התוצאה שלכם במבחן של {course}",
+			"heading": "לא הפעם",
+			"body": "עניתם נכון על {score} מתוך {total} שאלות במבחן של {course}. כדי לעבור צריך {passMark}.\n\nניסיונות שנותרו: {triesLeft}\n\nאפשר לנסות שוב החל מ-{retryAt}.",
+			"button": "לחזרה על הקורס"
+		},
+		"exam-retry": {
+			"subject": "אפשר לגשת שוב למבחן ב{course}",
+			"body": "הניסיון הבא שלכם במבחן של {course} פתוח.",
+			"button": "למבחן"
+		},
+		"certificate-revoked": {
+			"subject": "התעודה שלכם ל{course} בוטלה",
+			"body": "{academy} ביטלה את התעודה {certificateId} שלכם ל{course}.\n\nסיבה: {reason}",
+			"note": "אם לדעתכם זו טעות, השיבו לאימייל הזה."
+		},
+		"new-video": {
+			"subject": "חדש ב{course}: {video}",
+			"heading": "{video}",
+			"body": "יש סרטון חדש ב{course}.\n\n{description}",
+			"button": "לצפייה עכשיו"
+		},
+		"inactivity": {
+			"subject": "המשיכו מאיפה שעצרתם ב{course}",
+			"heading": "ממשיכים?",
+			"body": "שלום {name},\n\nהמקום שלכם ב{course} נשמר. הסרטון הבא: {video}.",
+			"button": "להמשך הצפייה"
+		},
+		"call-booked": {
+			"subject": "לפני השיחה שלכם עם {academy}",
+			"body": "השיחה שלכם נקבעה.\n\nלפני שניפגש, כמה סרטונים קצרים עונים על השאלות שרוב האנשים שואלים. צפו בהם בדף האישי שלכם, בשפה שלכם.",
+			"button": "לצפייה לפני השיחה"
+		},
+		"call-focus": {
+			"subject": "לפני השיחה: {guest}",
+			"body": "התקבל טופס \"לפני השיחה\" מ-{guest} ({guestEmail}).\n\nשיחה: {when}\n\nנושאים: {topics}\n\nגודל הצוות: {teamSize}\n\nהערה: {note}"
+		},
+		"tutor-handoff": {
+			"subject": "{academy}: בקשה לדבר עם נציג אנושי",
+			"body": "התקבלה בקשה מ-{learner} לדבר עם נציג אנושי.",
+			"quote": "{question}",
+			"note": "סרטון: {video}\n\nכדי לענות, השיבו לאימייל הזה."
+		},
+		"upload-ready": {
+			"subject": "מוכן לבדיקה: {folder}",
+			"body": "התיקייה {folder} נבדקה ומוכנה לסקירה.\n\nקורס: {course}",
+			"button": "לסקירת התיקייה"
+		},
+		"upload-missing": {
+			"subject": "בעיה בתיקייה {folder}",
+			"body": "עדיין אי אפשר לפרסם את התיקייה {folder}.\n\nקורס: {course}",
+			"quote": "{problems}",
+			"button": "להעלאה מחדש"
+		},
+		"weekly-summary": {
+			"subject": "השבוע שלכם ב{academy}",
+			"heading": "{period}",
+			"body": "לומדים פעילים: {learners}\n\nסרטונים שנצפו: {videos}\n\nשאלות למורה: {questions}",
+			"quote": "{topQuestions}",
+			"button": "לפתיחת הסקירה"
+		}
+	}
+}

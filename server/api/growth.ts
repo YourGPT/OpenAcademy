@@ -2,15 +2,15 @@
  * Admin growth APIs: Overview, Learners (list, detail, invite, CSV), Audiences (rules, preview,
  * send now, CSV, the events webhook), Share links and the "Before your call" page settings.
  */
+
 import { and, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { audienceSends, audiences, courses, pages, shareLinks } from "../../db/schema";
-import { isLocale, LOCALES, type Locale, translate } from "../../locales";
+import { LOCALES } from "../../locales";
 import type { Db } from "../db";
 import { type AppEnv, isValidEmail, normalizeEmail, siteOrigin } from "../env";
 import { queueAudienceSend } from "../jobs";
 import { randomToken } from "../lib/crypto";
-import { noticeEmail, sendEmail } from "../lib/email";
 import { getSetting, type SettingValues, setSetting } from "../lib/settings";
 import { audit, ensureLearner } from "../services/accounts";
 import { eventCounts, TRACKED_EVENTS } from "../services/analytics";
@@ -25,6 +25,8 @@ import {
 	validDestinationUrl,
 } from "../services/audiences";
 import { listCourses } from "../services/catalog";
+import { courseTitle } from "../services/email-events";
+import { emailOn, notify, offeredLocale, pageUrl } from "../services/emails";
 import { currentCourse, type LearnerFacts, lastActive, learnerFacts } from "../services/learners";
 import { cleanSlug, linkStatus } from "../services/share-links";
 import { getSiteInfo } from "../services/site";
@@ -248,39 +250,40 @@ growth.post("/learners/invite", requirePermission("learners.view"), async (c) =>
 		typeof body.courseId === "string" && body.courseId
 			? await db.select().from(courses).where(eq(courses.id, body.courseId)).get()
 			: undefined;
-	const titles = course ? await listCourses(db, site.defaultLocale) : [];
-	const courseTitle = course ? titles.find((x) => x.id === course.id)?.title : null;
+	const on = await emailOn(db, "learner-invite");
+	const batch = crypto.randomUUID();
 	let sent = 0;
 	for (const email of good) {
 		const learner = await ensureLearner(db, email, { source: "invite" });
-		const locale: Locale =
-			isLocale(learner.locale) && (site.locales as string[]).includes(learner.locale)
-				? learner.locale
-				: site.defaultLocale;
-		const prefix = locale === site.defaultLocale ? "" : `/${locale}`;
-		const url = `${siteOrigin(c.env, c.req.raw)}${prefix}${course ? `/courses/${course.slug}` : "/"}`;
-		const vars = { academy: academy.name, course: courseTitle ?? "" };
-		const lines = [translate(locale, "email.inviteIntro", vars)];
-		if (courseTitle) lines.push(translate(locale, "email.inviteCourse", vars));
-		const message = noticeEmail({
-			locale,
-			academy: academy.name,
-			subject: translate(locale, "email.inviteSubject", vars),
-			lines,
-			button: { label: translate(locale, "email.inviteButton", vars), url },
-		});
-		const result = await sendEmail(
+		const locale = offeredLocale(site, learner.locale);
+		const status = await notify(
 			c.env,
 			db,
-			{ to: email, ...message, replyTo: academy.contactEmail || undefined },
-			`[invite] ${email}: ${url}`,
-		).catch(() => null);
-		if (result && result.via !== "log") sent++;
+			{
+				kind: "learner-invite",
+				key: `learner-invite:${batch}:${learner.id}`,
+				to: email,
+				userId: learner.id,
+				locale,
+				replyTo: academy.contactEmail,
+				vars: {
+					course: course ? await courseTitle(db, course.id, locale) : "",
+					link: pageUrl(
+						siteOrigin(c.env, c.req.raw),
+						site,
+						locale,
+						course ? `/courses/${course.slug}` : "/",
+					),
+				},
+			},
+			{ now: true },
+		);
+		if (status === "sent") sent++;
 	}
 	await audit(db, c.get("session")!.user.id, "learners.invite", course?.id ?? null, {
 		count: good.length,
 	});
-	return c.json({ ok: true, invited: good.length, emailed: sent, bad });
+	return c.json({ ok: true, invited: good.length, emailed: sent, emailOff: !on, bad });
 });
 
 // --- Audiences -----------------------------------------------------------------------------------

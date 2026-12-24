@@ -8,6 +8,7 @@ export default [
 	layout("routes/admin/editor-layout.tsx", [
 		route("admin/appearance", "routes/admin/appearance-editor.tsx"),
 		route("admin/pages/:pageId", "routes/admin/page-builder.tsx"),
+		route("admin/emails/:kind", "routes/admin/email-editor.tsx"),
 		route("admin/components/:componentId", "routes/admin/component-editor.tsx"),
 	]),
 	route("admin", "routes/admin/layout.tsx", [
@@ -30,6 +31,7 @@ export default [
 			route("appearance", "routes/admin/settings/appearance.tsx"),
 			route("pages", "routes/admin/settings/pages.tsx"),
 			route("components", "routes/admin/settings/components.tsx"),
+			route("emails", "routes/admin/settings/emails.tsx"),
 			route("team", "routes/admin/settings/team.tsx"),
 			route("system", "routes/admin/settings/system.tsx"),
 			route(":section", "routes/admin/settings/later.tsx"),
@@ -40,6 +42,7 @@ export default [
 	route(":lang?", "routes/site/layout.tsx", [
 		index("routes/site/home.tsx"),
 		route("sign-in", "routes/site/sign-in.tsx"),
+		route("unsubscribe", "routes/site/unsubscribe.tsx"),
 		route("my-learning", "routes/site/my-learning.tsx"),
 		route("courses/:courseSlug", "routes/site/course.tsx"),
 		route("courses/:courseSlug/exam", "routes/site/exam.tsx"),

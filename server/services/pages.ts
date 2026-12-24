@@ -36,6 +36,7 @@ export const RESERVED_PAGE_SLUGS = new Set([
 	"courses",
 	"certificates",
 	"verify",
+	"unsubscribe",
 	"before-your-call",
 	"b",
 	"robots.txt",
