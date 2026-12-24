@@ -139,7 +139,7 @@ export function TutorPanel({
 			return;
 		}
 		try {
-			await api("/tutor/handoff", {
+			const { delivered } = await api<{ delivered: boolean }>("/tutor/handoff", {
 				body: {
 					lessonId: context.lessonId,
 					chapterId: context.chapterId,
@@ -149,7 +149,8 @@ export function TutorPanel({
 				},
 			});
 			setDraft("");
-			setNotice(t("tutor.humanSent"));
+			// Without an email, the question is still in the admin: no promise of a reply.
+			setNotice(t(delivered ? "tutor.humanSent" : "tutor.humanSaved"));
 		} catch (error) {
 			setNotice(
 				error instanceof ApiError && error.code === "rate_limited"

@@ -496,16 +496,24 @@ export interface EmailProblem {
 		| "bad_image"
 		| "code_required"
 		| "code_in_subject"
-		| "link_required";
+		| "link_required"
+		| "too_long"
+		| "too_many_blocks";
 	/** The block it's in, if it's in one. */
 	blockId?: string;
-	/** The variable or address at fault, or the language. */
+	/** The variable, address or field at fault, or the language. */
 	detail?: string;
+	/** For too_long: the language, when the field has one per language. */
+	locale?: string;
+	/** The limit that was passed. */
+	max?: number;
 }
 
-const MAX_BLOCKS = 40;
-const MAX_LINE = 300;
-const MAX_TEXT = 5000;
+/** Characters per field, and blocks per email. */
+export const EMAIL_LIMITS = { blocks: 40, line: 300, text: 5000, url: 2000, footer: 1000 };
+
+export const fieldLimit = (kind: BlockField["kind"]): number =>
+	kind === "text" ? EMAIL_LIMITS.text : kind === "line" ? EMAIL_LIMITS.line : EMAIL_LIMITS.url;
 
 /** Control characters out. One line stays one line, so nothing typed can add an email header. */
 export function oneLine(value: string): string {
@@ -524,18 +532,23 @@ function cleanTexts(raw: unknown): Record<string, string> {
 	if (!raw || typeof raw !== "object") return out;
 	for (const [locale, value] of Object.entries(raw)) {
 		if (!isLocale(locale) || typeof value !== "string") continue;
-		const text = oneLine(value).slice(0, MAX_LINE);
+		const text = oneLine(value).slice(0, EMAIL_LIMITS.line + 1);
 		if (text) out[locale] = text;
 	}
 	return out;
 }
 
-/** Keeps only what the editor can make: known blocks, fields and languages. */
+/**
+ * Keeps only what the editor can make: known blocks, fields and languages. Anything over a limit
+ * keeps one more than the limit, so emailProblems still refuses it instead of it being cut quietly.
+ */
 export function cleanEmailDoc(raw: unknown): EmailDoc {
 	const src = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
 	const blocks: EmailBlock[] = [];
 	const ids = new Set<string>();
-	for (const item of Array.isArray(src.blocks) ? src.blocks.slice(0, MAX_BLOCKS) : []) {
+	for (const item of Array.isArray(src.blocks)
+		? src.blocks.slice(0, EMAIL_LIMITS.blocks + 1)
+		: []) {
 		const b = (item && typeof item === "object" ? item : {}) as Record<string, any>;
 		const def = blockDef(String(b.type));
 		if (!def) continue;
@@ -548,10 +561,9 @@ export function cleanEmailDoc(raw: unknown): EmailDoc {
 				for (const [locale, texts] of Object.entries(b.text ?? {})) {
 					const value = (texts as Record<string, unknown> | null)?.[field.key];
 					if (!isLocale(locale) || typeof value !== "string") continue;
-					const text =
-						field.kind === "text"
-							? multiLine(value).trim().slice(0, MAX_TEXT)
-							: oneLine(value).slice(0, MAX_LINE);
+					const text = (
+						field.kind === "text" ? multiLine(value).trim() : oneLine(value)
+					).slice(0, fieldLimit(field.kind) + 1);
 					if (text) block.text[locale] = { ...block.text[locale], [field.key]: text };
 				}
 			} else {
@@ -560,7 +572,7 @@ export function cleanEmailDoc(raw: unknown): EmailDoc {
 				if (field.kind === "choice") {
 					if (field.options!.some((o) => o.value === value))
 						block.data[field.key] = value;
-				} else block.data[field.key] = oneLine(value).slice(0, 2000);
+				} else block.data[field.key] = oneLine(value).slice(0, fieldLimit(field.kind) + 1);
 			}
 		}
 		blocks.push(block);
@@ -582,14 +594,39 @@ export function emailProblems(
 		for (const detail of unknownVars(kind, text))
 			out.push({ code: "unknown_variable", detail, blockId });
 	};
+	const checkLength = (
+		text: string,
+		max: number,
+		detail: string,
+		where: Partial<EmailProblem>,
+	) => {
+		if (text.length > max) out.push({ code: "too_long", detail, max, ...where });
+	};
+	if (doc.blocks.length > EMAIL_LIMITS.blocks)
+		out.push({ code: "too_many_blocks", max: EMAIL_LIMITS.blocks });
 	if (!doc.subject[defaultLocale]) out.push({ code: "subject_required", detail: defaultLocale });
 	for (const [locale, subject] of Object.entries(doc.subject)) {
 		checkVars(subject);
+		checkLength(subject, EMAIL_LIMITS.line, "Subject", { locale });
 		if (def.needs === "code" && !subject.includes("{code}"))
 			out.push({ code: "code_in_subject", detail: locale });
 	}
-	for (const text of Object.values(doc.preheader)) checkVars(text);
+	for (const [locale, text] of Object.entries(doc.preheader)) {
+		checkVars(text);
+		checkLength(text, EMAIL_LIMITS.line, "Preview line", { locale });
+	}
 	for (const b of doc.blocks) {
+		for (const field of blockDef(b.type)?.fields ?? []) {
+			const max = fieldLimit(field.kind);
+			if (!field.perLanguage)
+				checkLength(b.data[field.key] ?? "", max, field.label, { blockId: b.id });
+			else
+				for (const [locale, texts] of Object.entries(b.text))
+					checkLength(texts[field.key] ?? "", max, field.label, {
+						blockId: b.id,
+						locale,
+					});
+		}
 		for (const texts of Object.values(b.text))
 			for (const text of Object.values(texts)) {
 				checkVars(text, b.id);
@@ -638,13 +675,21 @@ export const DEFAULT_BRAND: EmailBrand = {
 	footer: {},
 };
 
+/** The languages whose footer is over the limit. */
+export function longFooters(footer: unknown): string[] {
+	if (!footer || typeof footer !== "object") return [];
+	return Object.entries(footer)
+		.filter(([, x]) => typeof x === "string" && x.trim().length > EMAIL_LIMITS.footer)
+		.map(([locale]) => locale);
+}
+
 export function cleanBrand(raw: unknown): EmailBrand {
 	const b = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
 	const footer: Record<string, string> = {};
 	if (b.footer && typeof b.footer === "object")
 		for (const [locale, value] of Object.entries(b.footer))
 			if (isLocale(locale) && typeof value === "string" && value.trim())
-				footer[locale] = multiLine(value).trim().slice(0, 1000);
+				footer[locale] = multiLine(value).trim().slice(0, EMAIL_LIMITS.footer);
 	return {
 		accent: isColor(b.accent) ? b.accent.toUpperCase() : DEFAULT_BRAND.accent,
 		background: isColor(b.background) ? b.background.toUpperCase() : DEFAULT_BRAND.background,

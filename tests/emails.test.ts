@@ -14,6 +14,7 @@ import {
 	lessons,
 	lessonTranslations,
 	progress,
+	teamInvites,
 	users,
 } from "../db/schema";
 import { LOCALES, localeDir } from "../locales";
@@ -24,6 +25,7 @@ import { defaultEmail, EMAIL_TEXTS } from "../server/lib/email-defaults";
 import {
 	cleanEmailDoc,
 	DEFAULT_BRAND,
+	EMAIL_LIMITS,
 	EMAILS,
 	type EmailDoc,
 	type EmailKind,
@@ -35,6 +37,7 @@ import {
 import { renderEmail, textOn } from "../server/lib/email-render";
 import { can } from "../server/lib/permissions";
 import { getSetting, setSetting } from "../server/lib/settings";
+import { ensureLearner, findOrCreateUser } from "../server/services/accounts";
 import {
 	courseCompleted,
 	emailInactive,
@@ -46,6 +49,7 @@ import {
 	welcomeLearner,
 } from "../server/services/email-events";
 import { deliver, notify, sweepEmails } from "../server/services/emails";
+import { inviteMembers, resendInvite } from "../server/services/team";
 import { call, json, ORIGIN, signIn } from "./helpers";
 import worker from "./worker";
 
@@ -214,6 +218,7 @@ describe("the email module", () => {
 
 	const rowsOf = (kind: EmailKind) =>
 		db.select().from(emailSends).where(eq(emailSends.kind, kind)).all();
+	const rowsOfTemplates = () => db.select().from(emailTemplates).all();
 	const person = async (email: string, more: Partial<typeof users.$inferInsert> = {}) =>
 		(
 			await db
@@ -657,6 +662,134 @@ describe("the email module", () => {
 			email: "team@academy.test",
 			replyTo: "asks@academy.test",
 		});
+	});
+
+	it("refuses content over a limit instead of cutting it", async () => {
+		const save = (doc: EmailDoc) =>
+			call("/admin/emails/welcome/template", { method: "PUT", cookie: owner, body: { doc } });
+		const problems = async (doc: EmailDoc) => {
+			const res = await save(doc);
+			expect(res.status).toBe(422);
+			return (await json(res)).problems;
+		};
+		const { text, line, blocks, footer } = EMAIL_LIMITS;
+		expect(await problems(textDoc("x".repeat(text + 500)))).toMatchObject([
+			{ code: "too_long", detail: "Text", locale: "en", max: text },
+		]);
+		expect(await problems(textDoc("Hi", "s".repeat(line + 40)))).toMatchObject([
+			{ code: "too_long", detail: "Subject", locale: "en", max: line },
+		]);
+		const many = {
+			...textDoc("Hi"),
+			blocks: Array.from({ length: blocks + 8 }, () => newBlock("divider")),
+		};
+		expect(await problems(many)).toMatchObject([{ code: "too_many_blocks", max: blocks }]);
+		expect(await rowsOfTemplates()).toHaveLength(0);
+
+		// Right at the limits, everything is kept.
+		const full = textDoc("x".repeat(text), "s".repeat(line));
+		full.blocks.push(...Array.from({ length: blocks - 1 }, () => newBlock("divider")));
+		const saved = await json<{ doc: EmailDoc }>(await save(full));
+		expect(saved.doc.blocks).toHaveLength(blocks);
+		expect(saved.doc.blocks[0].text.en.text).toHaveLength(text);
+		expect(saved.doc.subject.en).toHaveLength(line);
+
+		const before = await getSetting(db, "emails.brand");
+		const res = await call("/admin/emails/settings", {
+			method: "PUT",
+			cookie: owner,
+			body: { brand: { ...DEFAULT_BRAND, footer: { en: "f".repeat(footer + 1) } } },
+		});
+		expect(res.status).toBe(422);
+		expect(await getSetting(db, "emails.brand")).toEqual(before);
+	});
+
+	it("a handoff says it was delivered only when its email went out", async () => {
+		const cookie = await signIn("handoff@academy.test");
+		const ask = async (box: ReturnType<typeof mailbox>, question: string) => {
+			const res = await worker.fetch(
+				new Request(`${ORIGIN}/api/tutor/handoff`, {
+					method: "POST",
+					headers: { "content-type": "application/json", cookie, origin: ORIGIN },
+					body: JSON.stringify({ question }),
+				}) as Request<unknown, IncomingRequestCfProperties>,
+				box.env,
+				createExecutionContext(),
+			);
+			expect(res.status).toBe(200);
+			return (await json<{ delivered: boolean }>(res)).delivered;
+		};
+		const down = mailbox(() => new Error("E_RECIPIENT_SUPPRESSED"));
+		expect(await ask(down, "First?")).toBe(false);
+		expect(await ask(down, "First?")).toBe(false);
+		const up = mailbox();
+		expect(await ask(up, "Second?")).toBe(true);
+		expect(await ask(up, "Second?")).toBe(true);
+		expect(up.sent).toHaveLength(1);
+	});
+
+	it("says which team invites didn't go out", async () => {
+		const box = mailbox((to) =>
+			to.startsWith("bad") ? new Error("E_RECIPIENT_SUPPRESSED") : null,
+		);
+		const actor = { id: ownerId, name: "Owner", email: "mail-owner@academy.test" };
+		const result = await inviteMembers(box.env, db, {
+			emails: ["good-invite@academy.test", "bad-invite@academy.test"],
+			role: "viewer",
+			courseAccess: null,
+			actor: { ...actor, role: "owner" },
+			origin: ORIGIN,
+		});
+		expect(result.invited).toHaveLength(2);
+		expect(result.unsent).toEqual(["bad-invite@academy.test"]);
+		for (const [email, sent] of [
+			["good-invite@academy.test", true],
+			["bad-invite@academy.test", false],
+		] as const) {
+			const invite = (await db
+				.select()
+				.from(teamInvites)
+				.where(eq(teamInvites.email, email))
+				.get())!;
+			expect(await resendInvite(box.env, db, invite, actor, ORIGIN), email).toBe(sent);
+		}
+	});
+
+	it("an invited learner's language is the academy's until they first sign in", async () => {
+		await db.update(languages).set({ isDefault: false });
+		await db.update(languages).set({ isDefault: true }).where(eq(languages.code, "es"));
+		const invited = await ensureLearner(db, "lang@academy.test", { source: "invite" });
+		await db.update(languages).set({ isDefault: false });
+		await db.update(languages).set({ isDefault: true }).where(eq(languages.code, "en"));
+		expect(invited.locale).toBe("es");
+
+		const enter = (locale: string) =>
+			findOrCreateUser(db, invited.email, { newsOptIn: false, locale });
+		const first = await enter("he");
+		expect(first).toMatchObject({ locale: "he", firstSignIn: true });
+		const box = mailbox();
+		await welcomeLearner(box.env, db, first);
+		await box.run();
+		expect(box.sent[0].html).toContain('dir="rtl"');
+		// Later sign-ins keep the language they have.
+		expect(await enter("en")).toMatchObject({ locale: "he", firstSignIn: false });
+	});
+
+	it("the folder notice says a file is missing", async () => {
+		const files = ["sample.mp4", "poster.webp", "captions/en.vtt"].map((path) => ({
+			path: `sample/${path}`,
+			size: 10,
+		}));
+		const started = await call("/admin/uploads", {
+			cookie: owner,
+			body: { courseId, folder: "sample", files },
+		});
+		expect(started.status).toBe(200);
+		const { uploadId } = await json(started);
+		const done = await call(`/admin/uploads/${uploadId}/complete`, { cookie: owner, body: {} });
+		expect(done.status).toBe(422);
+		const [row] = await rowsOf("upload-missing");
+		expect(row.vars?.problems).toContain("poster.webp: This file is missing.");
 	});
 
 	it("unsubscribes with one click, without signing in, and can be undone", async () => {

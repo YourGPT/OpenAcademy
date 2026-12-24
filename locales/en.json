@@ -210,6 +210,7 @@
 		"human": "Talk to a person",
 		"humanNeedsQuestion": "Type your question first, then choose Talk to a person.",
 		"humanSent": "Sent to the team with this video and the time. They'll reply by email.",
+		"humanSaved": "Your question is saved for the team.",
 		"humanFailed": "Couldn't reach the team. Try again later.",
 		"notSetUp": "The tutor isn't set up for this academy yet.",
 		"loading": "The tutor is still loading. Try again in a moment.",

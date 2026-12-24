@@ -21,7 +21,7 @@ export async function reload(page: Page): Promise<void> {
 	await hydrated(page);
 }
 
-/** Signs in through the API, waiting out the resend cooldown if an earlier test just sent a code. */
+/** Signs in through the API and returns the user, waiting out the resend cooldown if an earlier test just sent a code. */
 export async function signInContext(context: BrowserContext, email: string) {
 	const request = context.request;
 	const headers = { origin: test.info().project.use.baseURL! };
@@ -43,4 +43,5 @@ export async function signInContext(context: BrowserContext, email: string) {
 		.toMatch(/^\d{6}$/);
 	const res = await request.post("/api/auth/verify", { data: { email, code }, headers });
 	expect(res.ok()).toBe(true);
+	return ((await res.json()) as { user: { id: string } }).user;
 }

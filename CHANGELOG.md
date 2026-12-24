@@ -28,6 +28,10 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - Each event sends at most once, each email is retried on its own, and one failure doesn't stop the others.
 - Fixed: the notification switches in Settings › General were saved but did nothing. They now control the matching emails.
 - Fixed: team invites, handoffs and call notes were always in English, and the exam reminder's link ignored the academy's default language.
+- The editor says when a text, subject or number of blocks is over the limit instead of cutting it, and keeps what's typed while a save is running.
+- "Talk to a person" promises a reply by email only when the email went out. Team invites say when their email didn't.
+- Invited learners get emails in the academy's default language until they first sign in, then in the language they signed in with.
+- Settings › General saves only what was changed there, so an older tab can't undo a switch changed under Emails.
 - Tables `email_templates` and `email_sends` (migration `0009`).
 
 ### API keys, management API and MCP
@@ -49,6 +53,17 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - Web addresses in course and video descriptions are links.
 - Hebrew names line up with the other languages on Languages and Review.
 - `/favicon.ico` serves the academy's favicon, or a default one, instead of a 404.
+
+### Fixes to Appearance and Pages
+
+- A renamed or deleted page is gone from its old address within about a minute, in every language. Before, a cached copy stayed public for up to a day.
+- A live page's new address waits for Publish. Then the old address redirects to the new one, and header and footer links to the page are updated. Deleting a page lists the menu links to it and can remove them.
+- Publishing says which languages still show the default language's text, and first asks about starter text, videos, images and embeds nobody picked, and buttons without a link. Sections with nothing picked no longer leave a gap on the live page.
+- The menu picker shows course titles, and adds them in each language.
+- On Hebrew pages, text that falls back to English keeps its punctuation in place. In the editors, boxes for Hebrew text are right-to-left.
+- Pages can't take a two-letter address (it could become a language's), share links can't take `/unsubscribe`, and a duplicated page skips addresses that share links use.
+- The Pages list shows the day and time a page goes live, in your time zone, and its legend explains every language chip.
+- The default footer's "Certificates" link opens My learning, where learners find their own, instead of the page that checks one. Footers already saved in Appearance keep their link: change it there.
 
 ## 1.2.1 (unreleased): fixes from the UI test pass
 

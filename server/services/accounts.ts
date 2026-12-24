@@ -4,6 +4,7 @@ import { isLocale } from "../../locales";
 import type { Db } from "../db";
 import type { Role } from "../lib/permissions";
 import type { SessionUser } from "../lib/session";
+import { getSiteInfo } from "./site";
 
 export function toSessionUser(row: typeof users.$inferSelect): SessionUser {
 	return {
@@ -42,6 +43,8 @@ export async function findOrCreateUser(
 				lastActiveAt: now,
 				// Ticking the box opts in; leaving it unticked keeps their earlier choice.
 				newsOptIn: existing.newsOptIn || opts.newsOptIn,
+				// Invited or booked earlier: the page they first sign in from says their language.
+				...(existing.lastSignInAt ? {} : { locale }),
 			})
 			.where(eq(users.id, existing.id))
 			.returning()
@@ -87,7 +90,8 @@ export async function ensureLearner(
 		}
 		return existing;
 	}
-	const locale = opts.locale && isLocale(opts.locale) ? opts.locale : "en";
+	const locale =
+		opts.locale && isLocale(opts.locale) ? opts.locale : (await getSiteInfo(db)).defaultLocale;
 	return (
 		(await db
 			.insert(users)

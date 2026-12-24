@@ -180,7 +180,7 @@ test("a share link opens the “Before your call” page", async ({ browser }) =
 	await expect(
 		view.getByRole("heading", { name: "La introducción antes de la llamada" }),
 	).toBeVisible();
-	await expect(view.getByText(/Vídeo 1 ·/)).toBeVisible();
+	await expect(view.getByText(/Video 1 ·/)).toBeVisible();
 	await visitor.close();
 
 	await reload(page);

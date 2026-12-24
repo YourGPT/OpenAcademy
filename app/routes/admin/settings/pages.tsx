@@ -7,6 +7,7 @@ import { useState } from "react";
 import { Link, redirect, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { Pill } from "@/components/admin/bits";
+import { LocalDate } from "@/components/admin/local-date";
 import { SETTINGS_SECTIONS } from "@/components/admin/nav";
 import { visibleSections } from "@/components/admin/shell";
 import { ApiError, api } from "@/lib/api";
@@ -325,23 +326,21 @@ export default function PagesSettings({ loaderData: d }: Route.ComponentProps) {
 											<span className="flex flex-col">
 												<span>{p.updatedBy ?? "—"}</span>
 												<span className="text-xs text-muted-foreground">
-													{new Date(p.updatedAt).toLocaleDateString(
-														"en",
-														{
-															timeZone: "UTC",
-															month: "short",
-															day: "numeric",
-														},
-													)}
+													<LocalDate at={p.updatedAt} />
 												</span>
 											</span>
 										</td>
 										<td className="px-4 py-3">
 											<span className="flex flex-col items-start gap-1">
 												<Pill tone={STATUS[p.status].tone}>
-													{p.status === "scheduled" && p.publishAt
-														? `Goes live ${new Date(p.publishAt).toLocaleDateString("en", { timeZone: "UTC", month: "short", day: "numeric" })}`
-														: STATUS[p.status].label}
+													{p.status === "scheduled" && p.publishAt ? (
+														<span>
+															Goes live{" "}
+															<LocalDate at={p.publishAt} time />
+														</span>
+													) : (
+														STATUS[p.status].label
+													)}
 												</Pill>
 												{p.unpublishedChanges && p.status !== "draft" ? (
 													<span className="text-xs text-muted-foreground">
@@ -377,6 +376,12 @@ export default function PagesSettings({ loaderData: d }: Route.ComponentProps) {
 							HI
 						</span>
 						Some sections show {d.defaultLocale.toUpperCase()}
+					</span>
+					<span className="flex items-center gap-1.5">
+						<span className="rounded border border-dashed border-zinc-300 px-1 font-mono text-[10px] font-semibold text-zinc-400">
+							HE
+						</span>
+						Not written yet
 					</span>
 				</div>
 			</section>

@@ -113,6 +113,9 @@ function ago(ms: number | null) {
 	});
 }
 
+const unsentText = (emails: string[]) =>
+	`The email to ${emails.join(", ")} hasn't gone out. The reason is under Settings › Emails. Choose Resend to try again.`;
+
 export default function TeamSettings({ loaderData: d }: Route.ComponentProps) {
 	const revalidator = useRevalidator();
 	const [inviting, setInviting] = useState(d.members.length <= 1);
@@ -160,11 +163,13 @@ export default function TeamSettings({ loaderData: d }: Route.ComponentProps) {
 		}
 	};
 
+	/** `fn` can return a warning to show instead of `ok`. */
 	async function run(key: string, fn: () => Promise<unknown>, ok: string) {
 		setBusy(key);
 		try {
-			await fn();
-			toast.success(ok);
+			const warning = await fn();
+			if (typeof warning === "string") toast.warning(warning);
+			else toast.success(ok);
 			await revalidator.revalidate();
 			return true;
 		} catch (error) {
@@ -193,22 +198,24 @@ export default function TeamSettings({ loaderData: d }: Route.ComponentProps) {
 		const done = await run(
 			"invite",
 			async () => {
-				const res = await api<{ invited: string[]; skipped: { email: string }[] }>(
-					"/admin/team/invite",
-					{
-						method: "POST",
-						body: {
-							emails,
-							role,
-							courseAccess: role === "editor" && scope === "some" ? picks : null,
-						},
+				const res = await api<{
+					invited: string[];
+					unsent: string[];
+					skipped: { email: string }[];
+				}>("/admin/team/invite", {
+					method: "POST",
+					body: {
+						emails,
+						role,
+						courseAccess: role === "editor" && scope === "some" ? picks : null,
 					},
-				);
+				});
 				if (res.skipped.length)
 					toast.message(
 						`${res.skipped.map((s) => s.email).join(", ")} already on the team.`,
 					);
 				if (!res.invited.length) throw new Error("none");
+				if (res.unsent.length) return unsentText(res.unsent);
 			},
 			`Invite sent. It works for 7 days.`,
 		);
@@ -504,11 +511,18 @@ export default function TeamSettings({ loaderData: d }: Route.ComponentProps) {
 														onClick={() =>
 															run(
 																m.id,
-																() =>
-																	api(
+																async () => {
+																	const { sent } = await api<{
+																		sent: boolean;
+																	}>(
 																		`/admin/team/invites/${m.id}/resend`,
 																		{ method: "POST" },
-																	),
+																	);
+																	if (!sent)
+																		return unsentText([
+																			m.email,
+																		]);
+																},
 																`Invite sent to ${m.email} again.`,
 															)
 														}

@@ -18,6 +18,8 @@ export interface SettingValues {
 	/** Used on dark backgrounds (the Studio template, dark footers). */
 	"branding.logoDarkKey": string | null;
 	"branding.faviconKey": string | null;
+	/** Addresses that pages had before, and the page each one now leads to. */
+	"pages.redirects": Record<string, string>;
 	/** Let code components run scripts (Owner only, in System). Still sandboxed. */
 	"components.scripts": boolean;
 	"access.mode": AccessMode;
@@ -110,6 +112,7 @@ export const SETTING_DEFAULTS: SettingValues = {
 	"branding.logoKey": null,
 	"branding.logoDarkKey": null,
 	"branding.faviconKey": null,
+	"pages.redirects": {},
 	"components.scripts": false,
 	"access.mode": "public",
 	notifications: { upload: true, missing: true, handoff: true, weekly: false },

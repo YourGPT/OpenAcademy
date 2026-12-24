@@ -1,6 +1,6 @@
 {
 	"shared": {
-		"unsubscribeReason": "קיבלתם את האימייל הזה כי ביקשתם עדכוני קורסים מ{academy}.",
+		"unsubscribeReason": "קיבלתם את האימייל הזה כי ביקשתם עדכוני קורסים מ-{academy}.",
 		"unsubscribe": "הסרה מרשימת התפוצה"
 	},
 	"roles": {
@@ -12,13 +12,13 @@
 	},
 	"emails": {
 		"sign-in-code": {
-			"subject": "הקוד שלך ל{academy}: {code}",
-			"body": "קוד הכניסה שלך ל{academy}:",
+			"subject": "הקוד שלך ל-{academy}: {code}",
+			"body": "קוד הכניסה שלך ל-{academy}:",
 			"note": "הקוד תקף ל-10 דקות. אם לא ביקשת אותו, אפשר להתעלם מהאימייל הזה."
 		},
 		"test-code": {
-			"subject": "אימייל בדיקה מ{academy}: {code}",
-			"body": "אימיילים מ{academy} מגיעים לתיבה הזו. הקוד הזה הוא רק בדיקה:",
+			"subject": "אימייל בדיקה מ-{academy}: {code}",
+			"body": "אימיילים מ-{academy} מגיעים לתיבה הזו. הקוד הזה הוא רק בדיקה:",
 			"note": "הקוד תקף ל-10 דקות. אם לא ביקשת אותו, אפשר להתעלם מהאימייל הזה."
 		},
 		"team-invite": {
@@ -27,13 +27,13 @@
 			"button": "לפתיחת ההזמנה"
 		},
 		"learner-invite": {
-			"subject": "הוזמנתם ל{academy}",
-			"body": "הוזמנתם ללמוד ב{academy}.\n\nהתחילו ב{course}.",
+			"subject": "הוזמנתם ל-{academy}",
+			"body": "הוזמנתם ללמוד ב-{academy}.\n\nהתחילו ב-{course}.",
 			"button": "לפתיחת האקדמיה"
 		},
 		"welcome": {
-			"subject": "ברוכים הבאים ל{academy}",
-			"heading": "ברוכים הבאים ל{academy}",
+			"subject": "ברוכים הבאים ל-{academy}",
+			"heading": "ברוכים הבאים ל-{academy}",
 			"body": "שלום {name},\n\nהחשבון שלכם מוכן. אפשר ללמוד בקצב שלכם: המקום שלכם נשמר, כך שאפשר לעצור בכל רגע ולהמשיך אחר כך.",
 			"button": "להתחיל ללמוד"
 		},
@@ -44,7 +44,7 @@
 			"button": "מה הלאה"
 		},
 		"exam-passed": {
-			"subject": "עברתם את המבחן ב{course}",
+			"subject": "עברתם את המבחן ב-{course}",
 			"heading": "עברתם!",
 			"body": "עניתם נכון על {score} מתוך {total} שאלות במבחן של {course}.\n\nהתעודה שלכם מוכנה להורדה ולשיתוף. המזהה שלה הוא {certificateId}.",
 			"button": "לצפייה בתעודה",
@@ -57,25 +57,25 @@
 			"button": "לחזרה על הקורס"
 		},
 		"exam-retry": {
-			"subject": "אפשר לגשת שוב למבחן ב{course}",
+			"subject": "אפשר לגשת שוב למבחן ב-{course}",
 			"body": "הניסיון הבא שלכם במבחן של {course} פתוח.",
 			"button": "למבחן"
 		},
 		"certificate-revoked": {
-			"subject": "התעודה שלכם ל{course} בוטלה",
-			"body": "{academy} ביטלה את התעודה {certificateId} שלכם ל{course}.\n\nסיבה: {reason}",
+			"subject": "התעודה שלכם ל-{course} בוטלה",
+			"body": "{academy} ביטלה את התעודה {certificateId} שלכם ל-{course}.\n\nסיבה: {reason}",
 			"note": "אם לדעתכם זו טעות, השיבו לאימייל הזה."
 		},
 		"new-video": {
-			"subject": "חדש ב{course}: {video}",
+			"subject": "חדש ב-{course}: {video}",
 			"heading": "{video}",
-			"body": "יש סרטון חדש ב{course}.\n\n{description}",
+			"body": "יש סרטון חדש ב-{course}.\n\n{description}",
 			"button": "לצפייה עכשיו"
 		},
 		"inactivity": {
-			"subject": "המשיכו מאיפה שעצרתם ב{course}",
+			"subject": "המשיכו מאיפה שעצרתם ב-{course}",
 			"heading": "ממשיכים?",
-			"body": "שלום {name},\n\nהמקום שלכם ב{course} נשמר. הסרטון הבא: {video}.",
+			"body": "שלום {name},\n\nהמקום שלכם ב-{course} נשמר. הסרטון הבא: {video}.",
 			"button": "להמשך הצפייה"
 		},
 		"call-booked": {
@@ -105,7 +105,7 @@
 			"button": "להעלאה מחדש"
 		},
 		"weekly-summary": {
-			"subject": "השבוע שלכם ב{academy}",
+			"subject": "השבוע שלכם ב-{academy}",
 			"heading": "{period}",
 			"body": "לומדים פעילים: {learners}\n\nסרטונים שנצפו: {videos}\n\nשאלות למורה: {questions}",
 			"quote": "{topQuestions}",

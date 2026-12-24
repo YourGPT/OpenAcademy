@@ -339,6 +339,16 @@ export async function notify(
 	}
 }
 
+/** What became of an event's email. */
+export async function emailStatus(db: Db, key: string): Promise<EmailSend["status"] | undefined> {
+	const row = await db
+		.select({ status: emailSends.status })
+		.from(emailSends)
+		.where(eq(emailSends.dedupeKey, key))
+		.get();
+	return row?.status;
+}
+
 /** Refusals that another try won't change. */
 const PERMANENT = /E_RECIPIENT_SUPPRESSED|E_VALIDATION_ERROR|E_CONTENT_TOO_LARGE/;
 

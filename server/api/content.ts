@@ -376,7 +376,9 @@ content.post("/uploads/:id/complete", requirePermission("videos.publish"), async
 		await uploadRejected(c.env, db, {
 			folder: upload.folder,
 			courseId: upload.courseId,
-			problems: done.missing,
+			problems: done.missing.map(
+				(path) => `${path}: This file is missing. It didn't arrive.`,
+			),
 		});
 		return apiError(c, 422, "files_missing", { missing: done.missing });
 	}

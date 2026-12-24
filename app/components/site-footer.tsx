@@ -109,7 +109,7 @@ export function SiteFooter() {
 						muted,
 					)}
 				>
-					<span>{copyright}</span>
+					<bdi>{copyright}</bdi>
 					<span className="flex-1" />
 					{links.map((l) => (
 						<SmartLink
@@ -141,7 +141,9 @@ export function SiteFooter() {
 						<SiteBrand size={30} onDark={dark} />
 					</span>
 					{tagline ? (
-						<p className={cn("m-0 text-sm leading-relaxed", muted)}>{tagline}</p>
+						<p className={cn("m-0 text-sm leading-relaxed", muted)}>
+							<bdi>{tagline}</bdi>
+						</p>
 					) : null}
 					{socialLinks}
 				</div>
@@ -176,7 +178,7 @@ export function SiteFooter() {
 						muted,
 					)}
 				>
-					<span>{copyright}</span>
+					<bdi>{copyright}</bdi>
 					<span className="flex-1" />
 					{f.language ? <LanguageSwitcher compact /> : null}
 					{powered}

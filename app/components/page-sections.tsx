@@ -20,6 +20,14 @@ export type SectionExtras = PageExtras & {
 
 type Builtins = Partial<Record<string, (s: RenderSection) => React.ReactNode>>;
 
+/** Sections with nothing picked yet leave no gap on the live page. */
+function isBlank(s: RenderSection, extras: SectionExtras): boolean {
+	if (s.type === "video") return !extras.videos[str(s.values.lessonId)];
+	if (s.type === "image") return !str(s.values.image);
+	if (s.type === "embed") return !str(s.values.url);
+	return false;
+}
+
 /**
  * A page's sections. In the builder's preview, the unsaved page replaces the loaded one. Built-in
  * blocks (the home page's hero, a page's own content) are drawn by the page through `builtins`.
@@ -103,6 +111,7 @@ function SectionView({
 			</div>
 		);
 	}
+	if (!preview && isBlank(s, extras)) return null;
 	const center = s.style.align === "center";
 	const dark = s.style.bg === "dark";
 	return (
@@ -153,7 +162,7 @@ function Button({
 					: "border bg-background text-foreground hover:bg-zinc-50",
 			)}
 		>
-			{text}
+			<bdi>{text}</bdi>
 		</SmartLink>
 	);
 }
@@ -162,10 +171,12 @@ function Heading({ text, level = 2 }: { text: string; level?: 1 | 2 }) {
 	if (!text) return null;
 	return level === 1 ? (
 		<h1 className="m-0 text-[42px] font-semibold leading-[1.08] tracking-[-0.03em] max-sm:text-[30px]">
-			{text}
+			<bdi>{text}</bdi>
 		</h1>
 	) : (
-		<h2 className="m-0 text-2xl font-semibold tracking-[-0.02em]">{text}</h2>
+		<h2 className="m-0 text-2xl font-semibold tracking-[-0.02em]">
+			<bdi>{text}</bdi>
+		</h2>
 	);
 }
 
@@ -185,7 +196,7 @@ function Paragraphs({ text, className }: { text: string; className?: string }) {
 							className,
 						)}
 					>
-						{p}
+						<bdi>{p}</bdi>
 					</p>
 				))}
 		</>
@@ -223,7 +234,7 @@ function SectionBody({
 				>
 					{str(v.kicker) ? (
 						<span className="text-[13px] font-semibold uppercase tracking-[0.08em] text-link">
-							{str(v.kicker)}
+							<bdi>{str(v.kicker)}</bdi>
 						</span>
 					) : null}
 					<Heading text={str(v.heading)} level={1} />
@@ -270,7 +281,7 @@ function SectionBody({
 										className="mt-0.5 size-4 shrink-0 text-link"
 										aria-hidden="true"
 									/>
-									{item}
+									<bdi>{item}</bdi>
 								</li>
 							))}
 						</ul>
@@ -290,7 +301,7 @@ function SectionBody({
 					/>
 					{str(v.caption) ? (
 						<figcaption className="text-sm text-muted-foreground">
-							{str(v.caption)}
+							<bdi>{str(v.caption)}</bdi>
 						</figcaption>
 					) : null}
 				</figure>
@@ -391,7 +402,9 @@ function SectionBody({
 								className="flex flex-col gap-1.5"
 							>
 								{c.heading ? (
-									<h3 className="m-0 text-base font-semibold">{c.heading}</h3>
+									<h3 className="m-0 text-base font-semibold">
+										<bdi>{c.heading}</bdi>
+									</h3>
 								) : null}
 								<Paragraphs
 									text={c.text}
@@ -410,7 +423,7 @@ function SectionBody({
 						data-heading=""
 						className="m-0 text-2xl font-medium leading-snug tracking-[-0.01em]"
 					>
-						“{str(v.quote)}”
+						<bdi>“{str(v.quote)}”</bdi>
 					</blockquote>
 					{str(v.author) ? (
 						<figcaption className="text-sm text-muted-foreground">
@@ -420,9 +433,14 @@ function SectionBody({
 									dark ? "text-zinc-50" : "text-foreground",
 								)}
 							>
-								{str(v.author)}
+								<bdi>{str(v.author)}</bdi>
 							</span>
-							{str(v.role) ? ` · ${str(v.role)}` : ""}
+							{str(v.role) ? (
+								<>
+									{" · "}
+									<bdi>{str(v.role)}</bdi>
+								</>
+							) : null}
 						</figcaption>
 					) : null}
 				</figure>
@@ -481,7 +499,7 @@ function SectionBody({
 				<div className="flex w-full flex-col gap-4 rounded-xl border bg-card p-6 text-start text-foreground">
 					<span className="flex items-center gap-2 font-semibold">
 						<Sparkle className="size-4 text-link" aria-hidden="true" />
-						{str(v.heading) || t("site.askTutor")}
+						<bdi>{str(v.heading) || t("site.askTutor")}</bdi>
 					</span>
 					{starters.length ? (
 						<div className="flex flex-wrap gap-2">
@@ -492,7 +510,7 @@ function SectionBody({
 									to={lesson}
 									className="rounded-full border px-3 py-1.5 text-sm text-foreground no-underline hover:bg-zinc-50"
 								>
-									{q}
+									<bdi>{q}</bdi>
 								</Link>
 							))}
 						</div>
@@ -556,7 +574,7 @@ function SectionBody({
 								className="group px-5 py-4"
 							>
 								<summary className="flex cursor-pointer list-none items-center justify-between gap-4 font-medium [&::-webkit-details-marker]:hidden">
-									{item.q}
+									<bdi>{item.q}</bdi>
 									<ChevronDown
 										className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
 										aria-hidden="true"
@@ -584,9 +602,11 @@ function SectionBody({
 								key={i}
 								className="flex flex-col gap-1"
 							>
-								<dt className="order-2 text-sm text-muted-foreground">{x.label}</dt>
+								<dt className="order-2 text-sm text-muted-foreground">
+									<bdi>{x.label}</bdi>
+								</dt>
 								<dd className="m-0 text-4xl font-semibold tracking-[-0.03em]">
-									{x.value}
+									<bdi>{x.value}</bdi>
 								</dd>
 							</div>
 						))}

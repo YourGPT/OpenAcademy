@@ -267,7 +267,7 @@ export function defaultTheme(template = "classic"): Theme {
 							hi: "कोर्स",
 							he: "קורסים",
 						}),
-						link("Certificates", "/verify", {
+						link("Certificates", "/my-learning", {
 							es: "Certificados",
 							hi: "प्रमाणपत्र",
 							he: "תעודות",
@@ -435,6 +435,57 @@ export function normalizeTheme(raw: unknown, fallbackTemplate = "classic"): Them
 		menu: Array.isArray(r.menu) ? menu(r.menu) : base.menu,
 		css: typeof r.css === "string" ? r.css.slice(0, 50_000) : "",
 		head: typeof r.head === "string" ? r.head.slice(0, 20_000) : "",
+	};
+}
+
+/** The page address a link opens ("webinar" for /webinar, /es/webinar?x=1 or /webinar#faq). */
+export function linkedPage(href: string): string | null {
+	return href.match(/^\/(?:[a-z]{2}\/)?([a-z0-9-]+)\/?(?=[?#]|$)/)?.[1] ?? null;
+}
+
+/** Where the header and footer link to these page addresses, by the text learners see. */
+export function linksToPages(theme: Theme, slugs: string[], locale: string): string[] {
+	const hit = (href: string) => slugs.includes(linkedPage(href) ?? "");
+	const named = (place: string, label: Text) => `${place}: ${pickText(label, locale)}`;
+	return [
+		...theme.menu.filter((m) => hit(m.href)).map((m) => named("Header menu", m.label)),
+		...(hit(theme.header.buttonLink) ? [named("Header button", theme.header.buttonText)] : []),
+		...(hit(theme.header.announcementLink)
+			? [named("Announcement", theme.header.announcementText)]
+			: []),
+		...theme.footer.columns.flatMap((c) =>
+			c.links.filter((m) => hit(m.href)).map((m) => named("Footer", m.label)),
+		),
+	];
+}
+
+/** Points links at `slugs` to the page's new address or, with `to` null, takes them out. */
+export function relinkPages(theme: Theme, slugs: string[], to: string | null): Theme {
+	const hit = (href: string) => slugs.includes(linkedPage(href) ?? "");
+	const relink = (href: string) =>
+		!hit(href)
+			? href
+			: to
+				? href.replace(/^(\/(?:[a-z]{2}\/)?)[a-z0-9-]+/, (_, prefix) => `${prefix}${to}`)
+				: "";
+	const items = (list: MenuItem[]) =>
+		list.map((m) => ({ ...m, href: relink(m.href) })).filter((m) => m.href);
+	const { header, footer } = theme;
+	const buttonLink = relink(header.buttonLink);
+	return {
+		...theme,
+		menu: items(theme.menu),
+		header: {
+			...header,
+			buttonLink,
+			// A button that lost its page would go nowhere.
+			button: header.button && (Boolean(buttonLink) || !header.buttonLink),
+			announcementLink: relink(header.announcementLink),
+		},
+		footer: {
+			...footer,
+			columns: footer.columns.map((c) => ({ ...c, links: items(c.links) })),
+		},
 	};
 }
 

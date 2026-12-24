@@ -1,4 +1,4 @@
-import { type Locale, localeName } from "@locales/index";
+import { type Locale, localeDir, localeName } from "@locales/index";
 import { getAppContext } from "@server/context";
 import { COMPONENT_FIELD_TYPES, type ComponentField } from "@server/lib/page-model";
 import { can } from "@server/lib/permissions";
@@ -680,6 +680,7 @@ function CodeEditor({ d }: { d: CodeData }) {
 									</span>
 									<FieldInput
 										id={`sample-${f.key}`}
+										dir={f.perLanguage ? localeDir(lang) : undefined}
 										field={{ ...f, type: f.type === "bool" ? "bool" : f.type }}
 										value={samples[key]?.[f.key]}
 										fallback={samples[d.defaultLocale]?.[f.key]}
