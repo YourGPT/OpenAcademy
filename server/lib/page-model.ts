@@ -344,6 +344,8 @@ export interface PageDoc {
 	title: Text;
 	description: Text;
 	sections: SectionDoc[];
+	/** In a live page's draft: the new address, which takes over at the next publish. */
+	slug?: string;
 }
 
 export const DEFAULT_STYLE: SectionStyle = {
@@ -481,7 +483,7 @@ export function pageTitle(doc: PageDoc, locale: string, defaultLocale: string): 
 // Cleaning what the builder sends
 // ---------------------------------------------------------------------------
 
-const STYLE_KEYS = {
+export const STYLE_KEYS = {
 	bg: ["none", "soft", "accent", "dark"],
 	width: ["normal", "wide", "full"],
 	spacing: ["s", "m", "l"],
@@ -692,6 +694,12 @@ export function builtinDoc(slug: string): PageDoc {
 	return { title: {}, description: {}, sections: [newSection("builtin")] };
 }
 
+/** Where learners open a page. */
+export function pagePath(slug: string): string {
+	if (!isBuiltinSlug(slug)) return `/${slug}`;
+	return BUILTIN_PAGES[slug as keyof typeof BUILTIN_PAGES]?.path ?? "/";
+}
+
 export function builtinName(slug: string, courseTitle?: string): string {
 	if (slug.startsWith("@course/")) return `Course page · ${courseTitle ?? "course"}`;
 	return BUILTIN_PAGES[slug as keyof typeof BUILTIN_PAGES]?.name ?? slug;
@@ -706,6 +714,88 @@ export const STARTERS = [
 ] as const;
 export type StarterId = (typeof STARTERS)[number]["id"];
 
+/** Starter text that says what to write. A page that still has it isn't finished. */
+const TO_WRITE = {
+	summary: "Say in one or two sentences what people get from this page.",
+	first: "The first thing",
+	second: "The second thing",
+	third: "The third thing",
+	who: "Who we are and why we teach.",
+	story: "Tell the story behind the academy.",
+	person: "What they do",
+	course: "What this course helps people do.",
+	length: "47 min",
+};
+
+export type PageProblem = "placeholder" | "empty" | "video" | "image" | "embed" | "button";
+
+/** What each section is there for. One without any of it isn't finished. */
+const MAIN: Record<string, string[]> = {
+	text: ["heading", "body", "list"],
+	buttons: ["buttons"],
+	columns: ["columns"],
+	quote: ["quote"],
+	hero: ["heading"],
+	faq: ["items"],
+	stats: ["items"],
+	cta: ["heading"],
+	html: ["html"],
+};
+
+/** Like `isEmpty`, and a list whose rows are all blank is blank too. */
+function isBlank(v: unknown): boolean {
+	if (Array.isArray(v)) return v.every(isBlank);
+	if (v && typeof v === "object") return Object.values(v).every(isBlank);
+	return typeof v === "boolean" || isEmpty(v);
+}
+
+/** Whether a section would only leave an empty band, or a quote's marks, on the live page. */
+export function nothingToShow(type: string, values: Record<string, unknown>): boolean {
+	if (!MAIN[type]) return false;
+	if (type === "quote") return isBlank(values.quote);
+	return (sectionType(type)?.fields ?? [])
+		.filter((f) => f.type !== "link")
+		.every((f) => isBlank(values[f.key]));
+}
+
+/**
+ * What a visible section still lacks: its content, a video, image or address nobody picked, or a
+ * button that goes nowhere. Or it still has starter text. `fields`: a code component's own.
+ */
+export function sectionProblems(section: SectionDoc, fields: FieldDef[] = []): PageProblem[] {
+	if (section.hidden) return [];
+	const { type, data } = section;
+	const texts = Object.values(section.text);
+	const out: PageProblem[] = [];
+	const starter = new Set(Object.values(TO_WRITE));
+	const hasStarter = (v: unknown): boolean =>
+		typeof v === "string"
+			? starter.has(v.trim())
+			: Boolean(v) && typeof v === "object" && Object.values(v as object).some(hasStarter);
+	if (texts.some(hasStarter)) out.push("placeholder");
+	const blankEverywhere = (key: string) => [data, ...texts].every((t) => isBlank(t[key]));
+	if (
+		MAIN[type]?.every(blankEverywhere) ||
+		fields.some((f) => f.required && f.type !== "bool" && blankEverywhere(f.key))
+	)
+		out.push("empty");
+	if (type === "video" && isEmpty(data.lessonId)) out.push("video");
+	if (type === "image" && isEmpty(data.image)) out.push("image");
+	if (type === "embed" && isEmpty(data.url)) out.push("embed");
+	const rows = [data.buttons, ...texts.map((t) => t.buttons)].flatMap((b) =>
+		Array.isArray(b) ? (b as { text?: string; link?: string }[]) : [],
+	);
+	if (
+		// The home page's own band opens the first course when it has no link.
+		(type !== "home.cta" &&
+			isEmpty(data.buttonLink) &&
+			texts.some((t) => !isEmpty(t.buttonText))) ||
+		rows.some((b) => b?.text && !b.link)
+	)
+		out.push("button");
+	return out;
+}
+
 /** A new page's first sections, with English placeholder text to write over. */
 export function starterDoc(starter: StarterId, name: string, locale = "en"): PageDoc {
 	const s = (type: string, text: Record<string, unknown>, data: Record<string, unknown> = {}) =>
@@ -716,13 +806,13 @@ export function starterDoc(starter: StarterId, name: string, locale = "en"): Pag
 			s("hero", {
 				kicker: "Live webinar",
 				heading: name,
-				text: "Say in one or two sentences what people get from this page.",
+				text: TO_WRITE.summary,
 				buttonText: "Save my seat",
 			}),
 			s("video", { heading: "Watch the preview" }),
 			s("text", {
 				heading: "What you'll learn",
-				list: ["The first thing", "The second thing", "The third thing"],
+				list: [TO_WRITE.first, TO_WRITE.second, TO_WRITE.third],
 			}),
 			s("faq", {
 				heading: "Questions",
@@ -755,14 +845,14 @@ export function starterDoc(starter: StarterId, name: string, locale = "en"): Pag
 			}),
 		],
 		about: [
-			s("hero", { heading: name, text: "Who we are and why we teach." }),
-			s("text", { heading: "Our story", body: "Tell the story behind the academy." }),
+			s("hero", { heading: name, text: TO_WRITE.who }),
+			s("text", { heading: "Our story", body: TO_WRITE.story }),
 			s("columns", {
 				heading: "The team",
 				columns: [
-					{ heading: "Name", text: "What they do" },
-					{ heading: "Name", text: "What they do" },
-					{ heading: "Name", text: "What they do" },
+					{ heading: "Name", text: TO_WRITE.person },
+					{ heading: "Name", text: TO_WRITE.person },
+					{ heading: "Name", text: TO_WRITE.person },
 				],
 			}),
 			s("cta", { heading: "Get in touch", buttonText: "Email us" }),
@@ -770,13 +860,13 @@ export function starterDoc(starter: StarterId, name: string, locale = "en"): Pag
 		course: [
 			s("hero", {
 				heading: name,
-				text: "What this course helps people do.",
+				text: TO_WRITE.course,
 				buttonText: "Start the course",
 			}),
 			s("stats", {
 				items: [
 					{ value: "10", label: "short lessons" },
-					{ value: "47 min", label: "in all" },
+					{ value: TO_WRITE.length, label: "in all" },
 					{ value: "1", label: "certificate" },
 				],
 			}),

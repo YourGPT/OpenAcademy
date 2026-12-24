@@ -5,9 +5,15 @@ export const ORIGIN = "http://academy.test";
 /** Calls the Worker like a browser on the academy's own site would. */
 export async function call(
 	path: string,
-	init: { method?: string; body?: unknown; cookie?: string; origin?: string | null } = {},
+	init: {
+		method?: string;
+		body?: unknown;
+		cookie?: string;
+		origin?: string | null;
+		headers?: Record<string, string>;
+	} = {},
 ): Promise<Response> {
-	const headers = new Headers();
+	const headers = new Headers(init.headers);
 	if (init.body !== undefined) headers.set("content-type", "application/json");
 	if (init.cookie) headers.set("cookie", init.cookie);
 	const method = init.method ?? (init.body === undefined ? "GET" : "POST");

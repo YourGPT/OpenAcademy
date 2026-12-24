@@ -5,11 +5,13 @@
 import {
 	type ComponentField,
 	DEFAULT_SHOW,
+	type FieldDef,
 	fieldsFor,
 	type PageDoc,
 	type ResolvedSection,
 	resolveSection,
 	type SectionDoc,
+	sectionProblems,
 } from "./page-model";
 import { fillTemplate } from "./sandbox";
 import { pickText } from "./theme";
@@ -104,4 +106,24 @@ export function componentIds(doc: PageDoc | null | undefined): string[] {
 				.map((s) => s.componentId!),
 		),
 	];
+}
+
+/** A component's own fields, or null when it's gone. */
+export const fieldsOf =
+	(components: ComponentLookup) =>
+	(componentId: string): FieldDef[] | null =>
+		Object.hasOwn(components, componentId)
+			? fieldsFor({ type: "component" }, components[componentId])
+			: null;
+
+/** What the page's visible sections still lack. A shared component's text is in the component. */
+export function docProblems(doc: PageDoc, components: ComponentLookup) {
+	return doc.sections.flatMap((section) => {
+		const component = section.componentId ? components[section.componentId] : null;
+		const shared = component?.section;
+		return sectionProblems(
+			shared ? { ...shared, hidden: section.hidden } : section,
+			component?.kind === "code" ? component.fields : [],
+		).map((problem) => ({ section, problem }));
+	});
 }

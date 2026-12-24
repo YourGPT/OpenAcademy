@@ -2,15 +2,16 @@
  * Admin growth APIs: Overview, Learners (list, detail, invite, CSV), Audiences (rules, preview,
  * send now, CSV, the events webhook), Share links and the "Before your call" page settings.
  */
-import { and, desc, eq } from "drizzle-orm";
+
+import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { Hono } from "hono";
 import { audienceSends, audiences, courses, pages, shareLinks } from "../../db/schema";
-import { isLocale, LOCALES, type Locale, translate } from "../../locales";
+import { LOCALES } from "../../locales";
 import type { Db } from "../db";
 import { type AppEnv, isValidEmail, normalizeEmail, siteOrigin } from "../env";
 import { queueAudienceSend } from "../jobs";
 import { randomToken } from "../lib/crypto";
-import { noticeEmail, sendEmail } from "../lib/email";
+import { parseDate } from "../lib/dates";
 import { getSetting, type SettingValues, setSetting } from "../lib/settings";
 import { audit, ensureLearner } from "../services/accounts";
 import { eventCounts, TRACKED_EVENTS } from "../services/analytics";
@@ -25,6 +26,8 @@ import {
 	validDestinationUrl,
 } from "../services/audiences";
 import { listCourses } from "../services/catalog";
+import { courseTitle } from "../services/email-events";
+import { emailOn, notify, offeredLocale, pageUrl } from "../services/emails";
 import { currentCourse, type LearnerFacts, lastActive, learnerFacts } from "../services/learners";
 import { cleanSlug, linkStatus } from "../services/share-links";
 import { getSiteInfo } from "../services/site";
@@ -47,6 +50,8 @@ export interface LearnerQuery {
 	source?: string;
 	lang?: string;
 	page?: number;
+	/** Rows per page, LEARNERS_PAGE by default. */
+	perPage?: number;
 }
 
 export const LEARNERS_PAGE = 25;
@@ -62,7 +67,8 @@ export async function learnerList(db: Db, query: LearnerQuery) {
 		.filter((f) => !q || f.email.includes(q) || (f.name ?? "").toLowerCase().includes(q))
 		.sort((a, b) => (lastActive(b) ?? b.createdAt) - (lastActive(a) ?? a.createdAt));
 	const page = Math.max(1, Math.floor(query.page ?? 1));
-	const rows = filtered.slice((page - 1) * LEARNERS_PAGE, page * LEARNERS_PAGE).map((f) => {
+	const perPage = query.perPage ?? LEARNERS_PAGE;
+	const rows = filtered.slice((page - 1) * perPage, page * perPage).map((f) => {
 		const cur = currentCourse(f);
 		return {
 			id: f.id,
@@ -81,7 +87,7 @@ export async function learnerList(db: Db, query: LearnerQuery) {
 		total: facts.length,
 		matching: filtered.length,
 		page,
-		pages: Math.max(1, Math.ceil(filtered.length / LEARNERS_PAGE)),
+		pages: Math.max(1, Math.ceil(filtered.length / perPage)),
 		languages: [...new Set(facts.map((f) => f.watchLocale))].sort(),
 	};
 }
@@ -90,7 +96,16 @@ export async function learnerList(db: Db, query: LearnerQuery) {
 export async function learnerDetail(env: AppEnv, db: Db, userId: string) {
 	const [f] = await learnerFacts(db, { userIds: [userId] });
 	if (!f) return null;
-	const [list, site] = await Promise.all([listCourses(db, "en"), getSiteInfo(db)]);
+	const [list, site, calls] = await Promise.all([
+		listCourses(db, "en"),
+		getSiteInfo(db),
+		db
+			.select({ meetingAt: shareLinks.meetingAt, focus: shareLinks.focus })
+			.from(shareLinks)
+			.where(and(eq(shareLinks.userId, userId), isNotNull(shareLinks.focus)))
+			.orderBy(desc(shareLinks.createdAt))
+			.all(),
+	]);
 	const titles = new Map(list.map((c) => [c.id, c]));
 	const questions = await db.$client
 		.prepare(
@@ -149,6 +164,22 @@ export async function learnerDetail(env: AppEnv, db: Db, userId: string) {
 					url: `${siteOrigin(env)}/b/${f.booking.slug}`,
 				}
 			: null,
+		/** What they asked the host to focus on, for each booked call. */
+		callNotes: calls.map(({ meetingAt, focus }) => {
+			const f = focus as {
+				topics?: string[];
+				teamSize?: string;
+				note?: string;
+				sentAt?: number;
+			};
+			return {
+				meetingAt: meetingAt?.getTime() ?? null,
+				topics: f.topics ?? [],
+				teamSize: f.teamSize ?? null,
+				note: f.note ?? "",
+				sentAt: f.sentAt ?? null,
+			};
+		}),
 		defaultLocale: site.defaultLocale,
 	};
 }
@@ -248,39 +279,40 @@ growth.post("/learners/invite", requirePermission("learners.view"), async (c) =>
 		typeof body.courseId === "string" && body.courseId
 			? await db.select().from(courses).where(eq(courses.id, body.courseId)).get()
 			: undefined;
-	const titles = course ? await listCourses(db, site.defaultLocale) : [];
-	const courseTitle = course ? titles.find((x) => x.id === course.id)?.title : null;
+	const on = await emailOn(db, "learner-invite");
+	const batch = crypto.randomUUID();
 	let sent = 0;
 	for (const email of good) {
 		const learner = await ensureLearner(db, email, { source: "invite" });
-		const locale: Locale =
-			isLocale(learner.locale) && (site.locales as string[]).includes(learner.locale)
-				? learner.locale
-				: site.defaultLocale;
-		const prefix = locale === site.defaultLocale ? "" : `/${locale}`;
-		const url = `${siteOrigin(c.env, c.req.raw)}${prefix}${course ? `/courses/${course.slug}` : "/"}`;
-		const vars = { academy: academy.name, course: courseTitle ?? "" };
-		const lines = [translate(locale, "email.inviteIntro", vars)];
-		if (courseTitle) lines.push(translate(locale, "email.inviteCourse", vars));
-		const message = noticeEmail({
-			locale,
-			academy: academy.name,
-			subject: translate(locale, "email.inviteSubject", vars),
-			lines,
-			button: { label: translate(locale, "email.inviteButton", vars), url },
-		});
-		const result = await sendEmail(
+		const locale = offeredLocale(site, learner.locale);
+		const status = await notify(
 			c.env,
 			db,
-			{ to: email, ...message, replyTo: academy.contactEmail || undefined },
-			`[invite] ${email}: ${url}`,
-		).catch(() => null);
-		if (result && result.via !== "log") sent++;
+			{
+				kind: "learner-invite",
+				key: `learner-invite:${batch}:${learner.id}`,
+				to: email,
+				userId: learner.id,
+				locale,
+				replyTo: academy.contactEmail,
+				vars: {
+					course: course ? await courseTitle(db, course.id, locale) : "",
+					link: pageUrl(
+						siteOrigin(c.env, c.req.raw),
+						site,
+						locale,
+						course ? `/courses/${course.slug}` : "/",
+					),
+				},
+			},
+			{ now: true },
+		);
+		if (status === "sent") sent++;
 	}
 	await audit(db, c.get("session")!.user.id, "learners.invite", course?.id ?? null, {
 		count: good.length,
 	});
-	return c.json({ ok: true, invited: good.length, emailed: sent, bad });
+	return c.json({ ok: true, invited: good.length, emailed: sent, emailOff: !on, bad });
 });
 
 // --- Audiences -----------------------------------------------------------------------------------
@@ -546,11 +578,16 @@ export async function shareLinkList(env: AppEnv, db: Db) {
 	}));
 }
 
+/** What `linkInput` would leave out. A language the link already has may have been turned off since. */
+function linkProblem(body: Record<string, unknown>, locales: string[], current?: string | null) {
+	if (body.expiresAt && !parseDate(body.expiresAt)) return "invalid_date";
+	const { locale } = body;
+	if (locale && locale !== current && !locales.includes(String(locale))) return "bad_locale";
+	return null;
+}
+
 function linkInput(body: Record<string, unknown>, locales: string[]) {
 	const target = body.target === "course" ? "course" : "before_call";
-	const expires = body.expiresAt
-		? Number(new Date(String(body.expiresAt))) || Number(body.expiresAt)
-		: null;
 	return {
 		name:
 			String(body.name ?? "")
@@ -562,7 +599,7 @@ function linkInput(body: Record<string, unknown>, locales: string[]) {
 			typeof body.locale === "string" && locales.includes(body.locale) ? body.locale : null,
 		requireEmail: body.requireEmail === true,
 		showTutor: body.showTutor !== false,
-		expiresAt: expires && Number.isFinite(expires) ? new Date(expires) : null,
+		expiresAt: body.expiresAt ? parseDate(body.expiresAt) : null,
 		enabled: body.enabled !== false,
 	};
 }
@@ -577,6 +614,8 @@ growth.post("/share-links", requirePermission("share.manage"), async (c) => {
 	const site = await getSiteInfo(db);
 	const slug = cleanSlug(body.slug ?? body.name);
 	if (!slug) return apiError(c, 422, "bad_slug");
+	const problem = linkProblem(body, site.locales as string[]);
+	if (problem) return apiError(c, 422, problem);
 	const values = linkInput(body, site.locales as string[]);
 	if (values.target === "course" && !values.courseId) return apiError(c, 422, "course_required");
 	const clash = await db
@@ -608,6 +647,8 @@ growth.put("/share-links/:id", requirePermission("share.manage"), async (c) => {
 	if (!row) return apiError(c, 404, "not_found");
 	const body = (await readJson<Record<string, unknown>>(c)) ?? {};
 	const site = await getSiteInfo(db);
+	const problem = linkProblem(body, site.locales as string[], row.locale);
+	if (problem) return apiError(c, 422, problem);
 	const values = linkInput(
 		{ ...row, expiresAt: row.expiresAt?.getTime() ?? null, ...body },
 		site.locales as string[],

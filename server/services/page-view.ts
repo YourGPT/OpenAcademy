@@ -71,7 +71,7 @@ export async function loadPageView(
 		courses: opts.courses,
 		preview,
 		viewer: {
-			signedIn: Boolean(session),
+			user: session?.user ?? null,
 			staff: can(session?.user.role ?? null, "admin.access"),
 		},
 	});

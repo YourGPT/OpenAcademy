@@ -3,14 +3,18 @@
  * is a row in team_invites; its ID is the token in the emailed sign-in link, valid 7 days. The
  * role is given when that email signs in.
  */
+
 import { and, desc, eq, exists, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { auditLog, courses, teamInvites, users } from "../../db/schema";
 import type { Db } from "../db";
 import type { AppEnv } from "../env";
-import { maskEmail, noticeEmail, sendEmail } from "../lib/email";
+import { roleText } from "../lib/email-defaults";
 import { canManageRole, ROLE_LABELS, type Role } from "../lib/permissions";
-import { getSetting } from "../lib/settings";
 import { audit } from "./accounts";
+import { revokeKeysOf } from "./api-keys";
+import { teamLocale } from "./email-events";
+import { notify } from "./emails";
+import { getSiteInfo } from "./site";
 
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const INVITABLE: Role[] = ["admin", "editor", "support", "viewer"];
@@ -101,27 +105,26 @@ async function sendInviteEmail(
 	db: Db,
 	invite: InviteRow,
 	opts: { origin: string; inviterName: string },
-) {
-	const academy = (await getSetting(db, "academy")).name;
-	const role = ROLE_LABELS[invite.role];
-	const roleName = invite.role === "support" ? "Support team member" : role;
-	const message = noticeEmail({
-		locale: "en",
-		academy,
-		subject: `${opts.inviterName} invited you to run ${academy}`,
-		lines: [
-			`${opts.inviterName} invited you to join the ${academy} team as ${/^[aeiou]/i.test(roleName) ? "an" : "a"} ${roleName}.`,
-			"Open the invitation with this email address. If you’re signed out, we’ll send you a 6-digit code. This link works for 7 days.",
-		],
-		button: { label: "Open invitation", url: inviteUrl(opts.origin, invite.id) },
-	});
-	const result = await sendEmail(
+): Promise<boolean> {
+	const locale = await teamLocale(db, await getSiteInfo(db), invite.email);
+	const status = await notify(
 		env,
 		db,
-		{ to: invite.email, ...message },
-		`[academy] No email sender could send this, so here is the team invite link for ${maskEmail(invite.email)}: ${inviteUrl(opts.origin, invite.id)}`,
+		{
+			kind: "team-invite",
+			// "Send again" renews createdAt, which makes it a new event.
+			key: `team-invite:${invite.id}:${invite.createdAt.getTime()}`,
+			to: invite.email,
+			locale,
+			vars: {
+				inviter: opts.inviterName,
+				role: roleText(locale, invite.role),
+				link: inviteUrl(opts.origin, invite.id),
+			},
+		},
+		{ now: true },
 	);
-	return result;
+	return status === "sent";
 }
 
 export async function inviteMembers(
@@ -134,8 +137,14 @@ export async function inviteMembers(
 		actor: { id: string; name: string | null; email: string; role: Role | null };
 		origin: string;
 	},
-): Promise<{ invited: string[]; skipped: { email: string; reason: string }[] }> {
+): Promise<{
+	invited: string[];
+	/** Invited, but the email with the link didn't go out. */
+	unsent: string[];
+	skipped: { email: string; reason: string }[];
+}> {
 	const invited: string[] = [];
+	const unsent: string[] = [];
 	const skipped: { email: string; reason: string }[] = [];
 	for (const email of input.emails) {
 		const existing = await db.select().from(users).where(eq(users.email, email)).get();
@@ -156,7 +165,7 @@ export async function inviteMembers(
 			})
 			.returning()
 			.get())!;
-		await sendInviteEmail(env, db, invite, {
+		const sent = await sendInviteEmail(env, db, invite, {
 			origin: input.origin,
 			inviterName: input.actor.name || input.actor.email,
 		});
@@ -164,27 +173,33 @@ export async function inviteMembers(
 			text: `invited ${email} as ${ROLE_LABELS[input.role]}`,
 		});
 		invited.push(email);
+		if (!sent) unsent.push(email);
 	}
-	return { invited, skipped };
+	return { invited, unsent, skipped };
 }
 
+/** Returns whether the email went out. */
 export async function resendInvite(
 	env: AppEnv,
 	db: Db,
 	invite: InviteRow,
 	actor: { id: string; name: string | null; email: string },
 	origin: string,
-) {
+): Promise<boolean> {
 	const fresh = (await db
 		.update(teamInvites)
 		.set({ createdAt: new Date() })
 		.where(eq(teamInvites.id, invite.id))
 		.returning()
 		.get())!;
-	await sendInviteEmail(env, db, fresh, { origin, inviterName: actor.name || actor.email });
+	const sent = await sendInviteEmail(env, db, fresh, {
+		origin,
+		inviterName: actor.name || actor.email,
+	});
 	await audit(db, actor.id, "team.invite_resend", invite.id, {
 		text: `sent the invite to ${invite.email} again`,
 	});
+	return sent;
 }
 
 /** A verified sign-in can use the pending invite. An existing session must supply the exact link. */
@@ -266,6 +281,8 @@ export async function updateMember(
 				? patch.courseAccess
 				: (member.courseAccess ?? null)
 			: null;
+	// For good: joining the team again later doesn't bring old keys back.
+	if (!nextRole) await revokeKeysOf(db, member.id);
 	await db.update(users).set({ role: nextRole, courseAccess }).where(eq(users.id, member.id));
 	const who = member.name || member.email;
 	if (!nextRole) {
@@ -313,6 +330,7 @@ const ACTION_TEXT: Record<string, string> = {
 	"course.update": "edited a course",
 	"course.delete": "deleted a course",
 	"lesson.publish": "changed a video's status",
+	"lesson.update": "edited a video",
 	"lesson.delete": "deleted a video",
 	"languages.update": "changed the languages",
 	"translations.update": "edited translations",
@@ -322,6 +340,7 @@ const ACTION_TEXT: Record<string, string> = {
 	"audience.create": "created an audience",
 	"audience.send": "sent an audience",
 	"share_link.create": "created a share link",
+	"share_link.update": "edited a share link",
 	"learners.invite": "invited learners",
 	"learners.export": "exported learners",
 };
@@ -333,13 +352,17 @@ export interface ActivityItem {
 	at: number;
 }
 
-/** What the team did, newest first. */
-export async function teamActivity(db: Db, limit = 8): Promise<ActivityItem[]> {
+/** What the team did, newest first. `withKeys`: only what was done with an API key. */
+export async function teamActivity(
+	db: Db,
+	limit = 8,
+	opts: { withKeys?: boolean } = {},
+): Promise<ActivityItem[]> {
 	const rows = await db
 		.select({ a: auditLog, name: users.name, email: users.email })
 		.from(auditLog)
 		.leftJoin(users, eq(users.id, auditLog.actorId))
-		.where(isNotNull(auditLog.actorId))
+		.where(isNotNull(opts.withKeys ? auditLog.apiKeyId : auditLog.actorId))
 		.orderBy(desc(auditLog.createdAt))
 		.limit(limit * 3)
 		.all();
@@ -349,6 +372,7 @@ export async function teamActivity(db: Db, limit = 8): Promise<ActivityItem[]> {
 		let what = typeof data.text === "string" ? data.text : ACTION_TEXT[a.action];
 		if (a.action === "certificate.revoke" && a.target) what = `revoked certificate ${a.target}`;
 		if (!what) continue;
+		if (typeof data.apiKey === "string") what += ` with the API key “${data.apiKey}”`;
 		out.push({ id: a.id, who: name || email || "Someone", what, at: a.createdAt.getTime() });
 		if (out.length >= limit) break;
 	}

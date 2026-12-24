@@ -53,7 +53,7 @@ Codes are sent through the first of these that works:
 2. **`SMTP_URL`**, a secret such as `smtps://user:password@smtp.example.com:465` (TLS) or `smtp://user:password@smtp.example.com:587` (STARTTLS).
 3. **The Worker's logs**, when neither can send.
 
-**Settings › System › Send a test code to me** shows which one worked.
+**Settings › System › Send a test code to me** shows which one worked. What the academy sends, and when, is under [Emails](#emails).
 
 ### All variables and secrets
 
@@ -61,7 +61,7 @@ Codes are sent through the first of these that works:
 | ------------------------------------------ | ---------------- | ------------ | ------------------------------------------------------ |
 | `ADMIN_EMAIL`                              | Variable         | Required     | The first admin (Owner)                                |
 | `SITE_URL`                                 | Variable         | Required     | Links in emails, the CORS rule for uploads             |
-| `EMAIL_FROM`                               | Variable         | Required     | The sender of sign-in codes                            |
+| `EMAIL_FROM`                               | Variable         | Required     | The sender of every email                              |
 | `R2_ACCOUNT_ID`                            | Variable         | For uploads  | Presigned uploads to R2                                |
 | `SESSION_SECRET`                           | Secret           | Made for you | Signs session cookies. Changing it signs everyone out. |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Secrets          | For uploads  | An R2 API token                                        |
@@ -181,9 +181,73 @@ Give an audience a webhook URL (any tool that takes JSON, an n8n Webhook node, a
 
 **Templates from the repo:** add a folder to `themes/` with a `theme.json` (see `themes/README.md` and the example `themes/midnight/`), and it shows up next to the built-in three after the next deploy.
 
-**Pages** (Settings › Pages) are built from sections: hero, text, image, video from a course, buttons, columns, quote, course list, learning paths, tutor chat, certificate showcase, FAQ, numbers, call to action, embed, custom HTML (Owners and Admins), and your components. Each section has text per language; a language with no text yet shows the default language's, and the builder marks it with a dot. Pages save as you go and change for learners only when you publish (now or at a set time). A page at `/webinar` is also at `/es/webinar` and so on. The home page, All courses (`/courses`) and Before your call take sections too.
+**Pages** (Settings › Pages) are built from sections: hero, text, image, video from a course, buttons, columns, quote, course list, learning paths, tutor chat, certificate showcase, FAQ, numbers, call to action, embed, custom HTML (Owners and Admins), and your components. Each section has text per language; a language with no text yet shows the default language's, and the builder marks it with a dot. Pages save as you go and change for learners only when you publish (now or at a set time). That includes a page's address: after you publish a new one, the old address redirects to it and menu links follow. A page at `/webinar` is also at `/es/webinar` and so on. The home page, All courses (`/courses`) and Before your call take sections too.
 
 **Components** (Settings › Components) are reusable: save any section as a component in the builder, or write a code component in HTML and CSS with fields that editors fill in (per language or not). Code components and custom HTML run in a sandboxed iframe with a strict content policy: no access to the academy's cookies, sessions or admin, no network requests, and no scripts unless the Owner turns them on in Settings › System. Changing a component updates every published page that uses it. Developers can add code components as folders in `components/` (see `components/README.md`).
+
+## Emails
+
+**Settings › Emails** (Owners and Admins) lists every email with the event that sends it, a switch and an editor.
+
+| Group       | Emails                                                                                                                                                   |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Learners    | Learner invite, welcome, course completed, exam passed (with the certificate), exam not passed, certificate revoked, before your call                    |
+| Course news | New video, exam open again, inactivity reminder. Only for learners who opted in to course news                                                           |
+| Your team   | Talk to a person, what to cover on a call, folder ready for review, folder missing a file, weekly summary (Mondays from 8:00, off until you turn it on) |
+| Getting in  | Sign-in code, test code, team invite. Always on, since people can't get in without them                                                                  |
+
+- **The editor** builds an email from blocks (heading, text, button, image, two columns, highlight, divider, space, logo) that you drag into order, with text per language and a live preview at desktop and phone width. Variables such as `{name}` and `{course}` fill in when it's sent; a line whose variable is empty is left out. "Send me a test" sends what's on screen, with sample values, to you only. "Reset to default" brings back the built-in version, which exists in all four languages.
+- **Look and timing** sets the colors, logo, footer and the days before the inactivity reminder for every email. Email apps don't show SVG, so an SVG logo is replaced by the academy's name.
+- **Unsubscribe.** Every course news email has a link that turns course news off without signing in, and a List-Unsubscribe header for the email app's own button (when `SITE_URL` is https). Learners can turn it back on there or under My learning.
+- **Sending.** Each event is stored once in `email_sends` under a key that names it, so an event that repeats doesn't send twice. Each email has its own queue message: one that fails is tried four times and doesn't hold up the rest. An email that was cut off mid-send is marked failed rather than risking a second copy. "Recent emails" shows the last 15. Addresses are removed from the log after 90 days.
+
+Team notices go to the contact email in Settings › General. The default texts are in `locales/emails/`.
+
+## API and MCP
+
+Manage the academy from your own scripts, or from an AI app such as Claude. Owners and Admins make keys in **Settings › API keys & MCP**.
+
+- **A key** is read-only, or read and write, and expires after 30, 90 or 365 days, or never. It's shown once; the database keeps only its SHA-256 hash.
+- **It acts as the person who made it**, with the role and courses they have at that moment. It's revoked when they leave the team, and can be revoked on the page at any time.
+- **It can't** change API keys, team members, ownership or deploy settings, export the database, or read webhook addresses and other secrets.
+- **Limits:** 120 requests a minute per key, and 20 calls an hour to invite learners.
+- Changes made with a key are listed on the page and in Team activity, with the key's name.
+
+A read-only key still sees learners' names and emails. Keep keys out of code and chats.
+
+### HTTP API
+
+```bash
+curl https://academy.example.com/api/v1/courses -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+`/api/v1` covers courses, lessons, translations, exams, certificates, learners, invites, analytics, audiences (read only), share links, pages, components, the appearance, general settings, and email switches and templates. `/api/v1/openapi.json` describes every endpoint and needs no key.
+
+- Answers are `{ "ok": true, "data": … }`. Lists take `page` and `perPage` (100 at most) and add `pagination`.
+- Errors are `{ "ok": false, "error": "not_found", "message": "…" }` with a matching HTTP status. `invalid_input` adds `issues`, one per field. A 429 has a `Retry-After` header.
+- `PATCH` changes only the fields you send.
+
+Videos and images are uploaded in the admin, not through the API. So are logos and code for `<head>`: that code runs with each visitor's session, so a key can't read or change it.
+
+**Pages and emails:**
+
+- Creating or editing a page changes only its draft. `POST /pages/{pageId}/publish` makes it public, now or at `publishAt`. It refuses a page with unfinished sections unless you send `publishAnyway`.
+- `GET /section-types` lists what pages are built from. In `sections` (and an email's `blocks`), send `{ "id": "…" }` alone to keep one as it is, or with the fields that change. Ones you leave out are removed.
+- Anything that can't be used, such as an unknown field or a link that isn't allowed, is an `invalid_input` error, and nothing is saved.
+- A change to a component shows at once on every published page that uses it, and a change to an email template is in the next email sent. A change to the appearance (colors, font, header, footer, menus, custom CSS, template) is on the live site at once. None of them has a draft. `GET /appearance` returns the theme as a file; keep it to go back with `POST /appearance/import`.
+- Code components need an Owner or Admin. Only the Owner can let them run scripts, in Settings › System, never with a key.
+
+### MCP
+
+The same operations are tools of an MCP server at `/api/mcp` (Streamable HTTP, with the key as a bearer token). With a read-only key, an AI app sees only the tools that read. Tools that delete, revoke, publish, change settings or take effect at once are marked destructive, so apps can ask you first.
+
+```bash
+claude mcp add --transport http academy https://academy.example.com/api/mcp --header "Authorization: Bearer YOUR_API_KEY"
+```
+
+In the Claude app, add a custom connector with that address, and put `Authorization` with `Bearer YOUR_API_KEY` under request headers. Claude connects from the internet, so this needs a deployed academy.
+
+The server speaks MCP 2026-07-28, 2025-11-25 and 2025-06-18. To add an operation, add an entry to `server/api/v1/operations.ts` (or `pages.ts`, `components.ts` or `emails.ts` beside it): it becomes an endpoint, a tool and part of `openapi.json`.
 
 ## Roles
 
@@ -229,7 +293,7 @@ To run the hourly jobs locally: `curl "http://localhost:5173/cdn-cgi/handler/sch
 | `app/`                                    | Pages, rendered on the server by React Router, with shadcn/ui components |
 | `server/`                                 | The Worker entry, the Hono API (`/api/*`), sign-in, jobs and services    |
 | `db/`                                     | The Drizzle schema and SQL migrations                                    |
-| `locales/`                                | Menus and buttons, one JSON file per language                            |
+| `locales/`                                | Menus, buttons and default emails, one JSON file per language            |
 | `themes/`, `components/`, `certificates/` | Extensions you can add in your copy of the repo                          |
 | `tests/`, `e2e/`                          | Vitest (Workers runtime) and Playwright tests                            |
 

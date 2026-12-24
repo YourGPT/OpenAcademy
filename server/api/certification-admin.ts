@@ -4,7 +4,7 @@
  * (search, CSV export, revoke).
  */
 
-import { and, asc, count, desc, eq, inArray, isNotNull, like, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, like, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
 	certificates,
@@ -119,32 +119,39 @@ async function examStats(db: Db, examIds: string[] | null, courseIds: string[] |
 
 // --- Overview ----------------------------------------------------------------------------------
 
+/** One course's line in the overview. */
+export async function examRow(
+	db: Db,
+	course: Awaited<ReturnType<typeof listCourses>>[number],
+	exam: typeof exams.$inferSelect | undefined,
+) {
+	const [bank, stats] = exam
+		? await Promise.all([loadBank(db, exam.id), examStats(db, [exam.id], [course.id])])
+		: [[], null];
+	return {
+		courseId: course.id,
+		title: course.title,
+		lessons: course.publishedCount,
+		visibility: course.visibility,
+		bank: bank.length,
+		questionCount: exam?.questionCount ?? DEFAULT_RULES.questionCount,
+		languages: LOCALES.map((l) => ({
+			code: l,
+			complete: bank.length > 0 && examLanguages(bank).includes(l),
+		})),
+		status: !exam ? "none" : exam.enabled ? "live" : "draft",
+		passRate: stats?.passRate ?? null,
+		issued: stats?.issued ?? 0,
+	};
+}
+
 /** Every course's exam, totals and recent certificates, for the Certification overview. */
 export async function certificationOverview(db: Db) {
 	const list = await listCourses(db, "en");
 	const examRows = await db.select().from(exams).all();
 	const byCourse = new Map(examRows.map((e) => [e.courseId, e]));
 	const rows = [];
-	for (const course of list) {
-		const exam = byCourse.get(course.id);
-		const bank = exam ? await loadBank(db, exam.id) : [];
-		const stats = exam ? await examStats(db, [exam.id], [course.id]) : null;
-		rows.push({
-			courseId: course.id,
-			title: course.title,
-			lessons: course.publishedCount,
-			visibility: course.visibility,
-			bank: bank.length,
-			questionCount: exam?.questionCount ?? DEFAULT_RULES.questionCount,
-			languages: LOCALES.map((l) => ({
-				code: l,
-				complete: bank.length > 0 && examLanguages(bank).includes(l),
-			})),
-			status: !exam ? "none" : exam.enabled ? "live" : "draft",
-			passRate: stats?.passRate ?? null,
-			issued: stats?.issued ?? 0,
-		});
-	}
+	for (const course of list) rows.push(await examRow(db, course, byCourse.get(course.id)));
 	const totals = await examStats(db, null, null);
 	const recent = await db
 		.select({
@@ -365,6 +372,8 @@ certificationAdmin.put("/courses/:id/exam", requirePermission("certification.edi
 
 interface QuestionInput {
 	locale: string;
+	/** Several languages at once, instead of `locale` and its text. */
+	texts: Record<string, { prompt: string; options: string[]; explanation: string }>;
 	prompt: string;
 	options: string[];
 	explanation: string;
@@ -418,6 +427,23 @@ function cleanText(body: Partial<QuestionInput>) {
 	};
 }
 
+const hasText = (text: { prompt: string; options: string[] }) =>
+	!!text.prompt || text.options.some(Boolean);
+
+/** The texts sent, cleaned. Null when one is in a language that doesn't exist. */
+function sentTexts(body: Partial<QuestionInput>, fallback?: string) {
+	const sent =
+		body.texts && typeof body.texts === "object"
+			? Object.entries(body.texts)
+			: [[body.locale ?? fallback ?? "", body] as const];
+	const out = [];
+	for (const [locale, text] of sent) {
+		if (!isLocale(locale)) return null;
+		out.push({ locale, ...cleanText(text ?? {}) });
+	}
+	return out;
+}
+
 certificationAdmin.post(
 	"/courses/:id/exam/questions",
 	requirePermission("certification.edit"),
@@ -426,11 +452,11 @@ certificationAdmin.post(
 		const course = await courseOr404(db, c.req.param("id"));
 		if (!course) return apiError(c, 404, "not_found");
 		const body = (await readJson<QuestionInput>(c)) ?? {};
-		const locale = isLocale(body.locale) ? body.locale : course.originalLocale;
+		const texts = sentTexts(body, course.originalLocale);
+		if (!texts) return apiError(c, 422, "bad_locale");
 		const correct = int(body.correctOption, 0, OPTION_COUNT - 1);
 		if (correct === null) return apiError(c, 422, "bad_correct_option");
-		const text = cleanText(body);
-		if (!text.prompt) return apiError(c, 422, "prompt_required");
+		if (!texts.some((t) => t.prompt)) return apiError(c, 422, "prompt_required");
 		const links = await checkLinks(db, course.id, body.lessonId, body.chapterId);
 		if (!links) return apiError(c, 422, "bad_link");
 		const exam = await ensureExam(db, course.id);
@@ -448,12 +474,14 @@ certificationAdmin.post(
 				chapterId: links.chapter,
 			})
 			.returning();
-		await db.insert(examQuestionTranslations).values({ questionId: q.id, locale, ...text });
+		await db
+			.insert(examQuestionTranslations)
+			.values(texts.filter(hasText).map((t) => ({ questionId: q.id, ...t })));
 		return c.json({ ok: true, id: q.id });
 	},
 );
 
-async function questionWithCourse(db: Db, id: string) {
+export async function questionWithCourse(db: Db, id: string) {
 	const q = await db.select().from(examQuestions).where(eq(examQuestions.id, id)).get();
 	if (!q) return null;
 	const exam = await db.select().from(exams).where(eq(exams.id, q.examId)).get();
@@ -468,6 +496,8 @@ certificationAdmin.put(
 		const found = await questionWithCourse(db, c.req.param("id"));
 		if (!found) return apiError(c, 404, "not_found");
 		const body = (await readJson<QuestionInput>(c)) ?? {};
+		const texts = body.texts || body.locale !== undefined ? sentTexts(body) : [];
+		if (!texts) return apiError(c, 422, "bad_locale");
 		const updates: Partial<typeof examQuestions.$inferInsert> = {};
 		if (body.correctOption !== undefined) {
 			const correct = int(body.correctOption, 0, OPTION_COUNT - 1);
@@ -475,34 +505,33 @@ certificationAdmin.put(
 			updates.correctOption = correct;
 		}
 		if (body.lessonId !== undefined || body.chapterId !== undefined) {
-			const links = await checkLinks(
-				db,
-				found.exam.courseId,
-				body.lessonId ?? found.q.lessonId,
-				body.chapterId ?? null,
-			);
+			// Null clears a link. A chapter goes with its lesson.
+			const lessonId = body.lessonId === undefined ? found.q.lessonId : body.lessonId;
+			const chapterId =
+				body.chapterId === undefined && lessonId === found.q.lessonId
+					? found.q.chapterId
+					: body.chapterId;
+			const links = await checkLinks(db, found.exam.courseId, lessonId, chapterId);
 			if (!links) return apiError(c, 422, "bad_link");
 			updates.lessonId = links.lesson;
 			updates.chapterId = links.chapter;
 		}
 		if (Object.keys(updates).length)
 			await db.update(examQuestions).set(updates).where(eq(examQuestions.id, found.q.id));
-		if (body.locale !== undefined) {
-			if (!isLocale(body.locale)) return apiError(c, 422, "bad_locale");
-			const text = cleanText(body);
-			if (!text.prompt && !text.options.some(Boolean)) {
+		for (const { locale, ...text } of texts) {
+			if (!hasText(text)) {
 				await db
 					.delete(examQuestionTranslations)
 					.where(
 						and(
 							eq(examQuestionTranslations.questionId, found.q.id),
-							eq(examQuestionTranslations.locale, body.locale),
+							eq(examQuestionTranslations.locale, locale),
 						),
 					);
 			} else {
 				await db
 					.insert(examQuestionTranslations)
-					.values({ questionId: found.q.id, locale: body.locale, ...text })
+					.values({ questionId: found.q.id, locale, ...text })
 					.onConflictDoUpdate({
 						target: [
 							examQuestionTranslations.questionId,
@@ -941,8 +970,20 @@ certificationAdmin.get(
 
 // --- Issued ------------------------------------------------------------------------------------------
 
-export async function issuedRows(db: Db, courseId: string | null, q: string) {
+interface IssuedOptions {
+	/** Only these courses (an editor's), or null for all. */
+	scope?: string[] | null;
+	limit?: number;
+	offset?: number;
+}
+
+function issuedWhere(courseId: string | null, q: string, scope?: string[] | null) {
 	const conditions = [];
+	// One bound value, however many courses.
+	if (scope)
+		conditions.push(
+			sql`${certificates.courseId} IN (SELECT value FROM json_each(${JSON.stringify(scope)}))`,
+		);
 	if (courseId) conditions.push(eq(certificates.courseId, courseId));
 	if (q) {
 		const like_ = `%${q.replace(/[%_]/g, "")}%`;
@@ -954,6 +995,29 @@ export async function issuedRows(db: Db, courseId: string | null, q: string) {
 			),
 		);
 	}
+	return conditions.length ? and(...conditions) : undefined;
+}
+
+export async function issuedCount(
+	db: Db,
+	courseId: string | null,
+	q: string,
+	scope?: string[] | null,
+): Promise<number> {
+	const [row] = await db
+		.select({ n: count() })
+		.from(certificates)
+		.innerJoin(users, eq(users.id, certificates.userId))
+		.where(issuedWhere(courseId, q, scope));
+	return row.n;
+}
+
+export async function issuedRows(
+	db: Db,
+	courseId: string | null,
+	q: string,
+	opts: IssuedOptions = {},
+) {
 	return db
 		.select({
 			id: certificates.id,
@@ -971,9 +1035,10 @@ export async function issuedRows(db: Db, courseId: string | null, q: string) {
 		})
 		.from(certificates)
 		.innerJoin(users, eq(users.id, certificates.userId))
-		.where(conditions.length ? and(...conditions) : undefined)
-		.orderBy(desc(certificates.issuedAt))
-		.limit(500)
+		.where(issuedWhere(courseId, q, opts.scope))
+		.orderBy(desc(certificates.issuedAt), desc(certificates.id))
+		.limit(opts.limit ?? 500)
+		.offset(opts.offset ?? 0)
 		.all();
 }
 

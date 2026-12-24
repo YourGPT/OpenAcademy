@@ -1,0 +1,115 @@
+{
+	"shared": {
+		"unsubscribeReason": "You get this because you asked for course news from {academy}.",
+		"unsubscribe": "Unsubscribe"
+	},
+	"roles": {
+		"owner": "an Owner",
+		"admin": "an Admin",
+		"editor": "an Editor",
+		"support": "a Support team member",
+		"viewer": "a Viewer"
+	},
+	"emails": {
+		"sign-in-code": {
+			"subject": "Your {academy} code: {code}",
+			"body": "Your sign-in code for {academy} is:",
+			"note": "It works for 10 minutes. If you didn't ask for it, you can ignore this email."
+		},
+		"test-code": {
+			"subject": "Test email from {academy}: {code}",
+			"body": "Email from {academy} reaches this inbox. This code is only a test:",
+			"note": "It works for 10 minutes. If you didn't ask for it, you can ignore this email."
+		},
+		"team-invite": {
+			"subject": "{inviter} invited you to run {academy}",
+			"body": "{inviter} invited you to join the {academy} team as {role}.\n\nOpen the invitation with this email address. If you’re signed out, we’ll send you a 6-digit code. This link works for 7 days.",
+			"button": "Open invitation"
+		},
+		"learner-invite": {
+			"subject": "You're invited to {academy}",
+			"body": "You've been invited to learn with {academy}.\n\nStart with {course}.",
+			"button": "Open the academy"
+		},
+		"welcome": {
+			"subject": "Welcome to {academy}",
+			"heading": "Welcome to {academy}",
+			"body": "Hi {name},\n\nYour account is ready. Watch at your own pace: your place is saved, so you can stop at any time and carry on later.",
+			"button": "Start learning"
+		},
+		"course-completed": {
+			"subject": "You finished {course}",
+			"heading": "You finished {course}",
+			"body": "Hi {name},\n\nYou've watched every video in {course}. Well done.",
+			"button": "See what's next"
+		},
+		"exam-passed": {
+			"subject": "You passed the {course} exam",
+			"heading": "You passed",
+			"body": "You got {score} of {total} right in the {course} exam.\n\nYour certificate is ready to download and share. Its ID is {certificateId}.",
+			"button": "See your certificate",
+			"note": "You can fix the name on it for 7 days."
+		},
+		"exam-failed": {
+			"subject": "Your {course} exam result",
+			"heading": "Not this time",
+			"body": "You got {score} of {total} right in the {course} exam. You need {passMark} to pass.\n\nTries left: {triesLeft}\n\nYou can try again from {retryAt}.",
+			"button": "Review the course"
+		},
+		"exam-retry": {
+			"subject": "You can take the {course} exam again",
+			"body": "Your next try at the {course} exam is open.",
+			"button": "Take the exam"
+		},
+		"certificate-revoked": {
+			"subject": "Your {course} certificate was revoked",
+			"body": "{academy} revoked your certificate {certificateId} for {course}.\n\nReason: {reason}",
+			"note": "If you think this is a mistake, reply to this email."
+		},
+		"new-video": {
+			"subject": "New in {course}: {video}",
+			"heading": "{video}",
+			"body": "There's a new video in {course}.\n\n{description}",
+			"button": "Watch now"
+		},
+		"inactivity": {
+			"subject": "Pick up where you left off in {course}",
+			"heading": "Ready to carry on?",
+			"body": "Hi {name},\n\nYour place in {course} is saved. Next up: {video}.",
+			"button": "Continue watching"
+		},
+		"call-booked": {
+			"subject": "Before your call with {academy}",
+			"body": "Your call is booked.\n\nBefore we meet, a few short videos cover the questions most people ask. Watch them on your own page, in your language.",
+			"button": "Watch before the call"
+		},
+		"call-focus": {
+			"subject": "Before your call: {guest}",
+			"body": "{guest} ({guestEmail}) filled in “Before your call”.\n\nCall: {when}\n\nTopics: {topics}\n\nTeam size: {teamSize}\n\nNote: {note}"
+		},
+		"tutor-handoff": {
+			"subject": "{academy}: a learner asked for a person",
+			"body": "{learner} asked to talk to a person.",
+			"quote": "{question}",
+			"note": "Video: {video}\n\nReply to this email to answer them."
+		},
+		"upload-ready": {
+			"subject": "Ready for review: {folder}",
+			"body": "The folder {folder} finished checking and is ready for review.\n\nCourse: {course}",
+			"button": "Review the folder"
+		},
+		"upload-missing": {
+			"subject": "Problem with the folder {folder}",
+			"body": "The folder {folder} can't be published yet.\n\nCourse: {course}",
+			"quote": "{problems}",
+			"button": "Upload it again"
+		},
+		"weekly-summary": {
+			"subject": "Your week at {academy}",
+			"heading": "{period}",
+			"body": "Active learners: {learners}\n\nVideos watched: {videos}\n\nQuestions to the tutor: {questions}",
+			"quote": "{topQuestions}",
+			"button": "Open the overview"
+		}
+	}
+}

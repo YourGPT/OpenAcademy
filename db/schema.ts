@@ -3,6 +3,7 @@
  * and the admin. M1 uses the accounts, settings and job tables; later milestones fill the rest.
  * After changing this file, run `npm run db:generate` to write a migration.
  */
+import { sql } from "drizzle-orm";
 import {
 	type AnySQLiteColumn,
 	index,
@@ -13,6 +14,7 @@ import {
 	text,
 	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import type { EmailDoc } from "../server/lib/email-model";
 import { ROLES, type Role } from "../server/lib/permissions";
 
 const id = () =>
@@ -55,6 +57,8 @@ export const users = sqliteTable(
 			.default("website"),
 		/** The share link that brought them, if any. */
 		sourceLinkId: text("source_link_id"),
+		/** An admin invited them, or they booked a call. Lets them watch when it's invite only. */
+		invitedAt: ts("invited_at"),
 		createdAt: createdAt(),
 		updatedAt: updatedAt(),
 		lastSignInAt: ts("last_sign_in_at"),
@@ -786,9 +790,99 @@ export const auditLog = sqliteTable(
 		action: text("action").notNull(),
 		target: text("target"),
 		data: json<Record<string, unknown>>("data"),
+		/** The API key the change was made with; null when it was made in the admin. */
+		apiKeyId: text("api_key_id"),
 		createdAt: createdAt(),
 	},
-	(t) => [index("audit_log_created_idx").on(t.createdAt)],
+	(t) => [
+		index("audit_log_created_idx").on(t.createdAt),
+		// Settings › API keys lists only these.
+		index("audit_log_key_idx").on(t.createdAt).where(sql`${t.apiKeyId} is not null`),
+	],
+);
+
+/**
+ * API keys for the management API (/api/v1) and the MCP server (/api/mcp). Only a hash is kept.
+ * A key acts as the person who made it, with the role and courses they have now.
+ */
+export const apiKeys = sqliteTable(
+	"api_keys",
+	{
+		id: id(),
+		name: text("name").notNull(),
+		/** The key's first characters, to tell keys apart. */
+		prefix: text("prefix").notNull(),
+		/** SHA-256 of the key, which has 256 random bits. */
+		keyHash: text("key_hash").notNull(),
+		access: text("access", { enum: ["read", "write"] })
+			.notNull()
+			.default("read"),
+		createdBy: text("created_by")
+			.notNull()
+			.references(() => users.id, { onDelete: "cascade" }),
+		createdAt: createdAt(),
+		/** Null: until it's revoked. */
+		expiresAt: ts("expires_at"),
+		lastUsedAt: ts("last_used_at"),
+		revokedAt: ts("revoked_at"),
+	},
+	(t) => [
+		uniqueIndex("api_keys_hash_unique").on(t.keyHash),
+		index("api_keys_creator_idx").on(t.createdBy),
+	],
+);
+
+// ---------------------------------------------------------------------------
+// Emails (Settings › Emails)
+// ---------------------------------------------------------------------------
+
+/** What the admin changed about an email: its switch and its template. No row: the built-in one. */
+export const emailTemplates = sqliteTable("email_templates", {
+	/** An email in server/lib/email-model.ts, such as "welcome". */
+	kind: text("kind").primaryKey(),
+	/** Null: the default. Some switches live in settings instead (see server/services/emails.ts). */
+	enabled: bool("enabled"),
+	/** The edited template; null uses the built-in one. */
+	doc: json<EmailDoc>("doc"),
+	updatedBy: text("updated_by"),
+	updatedAt: updatedAt(),
+});
+
+/**
+ * Every email an event asked for, one row each. The row is written first and a queue message sends
+ * it. `dedupeKey` names the event, so an event that runs twice still makes one email. Sign-in codes
+ * aren't kept here.
+ */
+export const emailSends = sqliteTable(
+	"email_sends",
+	{
+		id: id(),
+		kind: text("kind").notNull(),
+		dedupeKey: text("dedupe_key").notNull(),
+		userId: text("user_id"),
+		/** Emptied after 90 days. */
+		email: text("email").notNull(),
+		replyTo: text("reply_to"),
+		locale: text("locale").notNull().default("en"),
+		/** The template's variables. Emptied once the email is done. */
+		vars: json<Record<string, string>>("vars"),
+		/** logged: no sender is set up. skipped: switched off or unsubscribed before it went out. */
+		status: text("status", {
+			enum: ["queued", "sending", "sent", "logged", "skipped", "failed"],
+		})
+			.notNull()
+			.default("queued"),
+		attempts: integer("attempts").notNull().default(0),
+		error: text("error"),
+		createdAt: createdAt(),
+		updatedAt: updatedAt(),
+	},
+	(t) => [
+		uniqueIndex("email_sends_dedupe_unique").on(t.dedupeKey),
+		index("email_sends_status_idx").on(t.status, t.updatedAt),
+		index("email_sends_created_idx").on(t.createdAt),
+		index("email_sends_user_idx").on(t.userId),
+	],
 );
 
 /** Background job runs from the hourly cron and the queue. */

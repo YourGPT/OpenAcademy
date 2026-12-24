@@ -4,49 +4,27 @@
  */
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { courses, languages, pageContents, pages, users } from "../../db/schema";
-import { isLocale } from "../../locales";
+import { isLocale, LOCALES } from "../../locales";
 import type { Db } from "../db";
 import type { AppEnv } from "../env";
 import {
-	BUILTIN_PAGES,
 	builtinDoc,
 	cleanPageDoc,
 	fieldsFor,
-	isBuiltinSlug,
 	missingText,
 	type PageDoc,
+	pagePath,
 	type StarterId,
+	sectionType,
 	starterDoc,
 } from "../lib/page-model";
-import { componentIds, type RenderSection, resolvePage } from "../lib/page-resolve";
+import { componentIds, fieldsOf, type RenderSection, resolvePage } from "../lib/page-resolve";
+import { getSetting, setSetting } from "../lib/settings";
 import { audit } from "./accounts";
 import { componentLookup } from "./components";
+import { relinkTheme } from "./theme";
 
 export type PageRow = typeof pages.$inferSelect;
-
-/** Paths a custom page can't take: the site's own pages and language codes. */
-export const RESERVED_PAGE_SLUGS = new Set([
-	"admin",
-	"api",
-	"files",
-	"media",
-	"setup",
-	"sign-in",
-	"my-learning",
-	"courses",
-	"certificates",
-	"verify",
-	"before-your-call",
-	"b",
-	"robots.txt",
-	"sitemap.xml",
-	"assets",
-	"cdn-cgi",
-	"en",
-	"es",
-	"hi",
-	"he",
-]);
 
 export function cleanPageSlug(raw: unknown): string {
 	return String(raw ?? "")
@@ -73,6 +51,7 @@ export function docOf(raw: unknown): PageDoc {
 		title: r.title ?? {},
 		description: r.description ?? {},
 		sections: Array.isArray(r.sections) ? r.sections : [],
+		...(typeof r.slug === "string" && r.slug ? { slug: r.slug } : {}),
 	};
 }
 
@@ -118,6 +97,9 @@ export function pageStatus(row: Pick<PageRow, "status" | "publishAt">): PageList
 	return row.publishAt && row.publishAt.getTime() > Date.now() ? "scheduled" : "published";
 }
 
+export const hasUnpublishedChanges = (row: Pick<PageRow, "draft" | "published">) =>
+	JSON.stringify(row.draft) !== JSON.stringify(row.published);
+
 export function languageStates(doc: PageDoc, locales: string[], def: string) {
 	return locales.map((code) => {
 		if (code === def) return { code, state: "full" as const };
@@ -152,9 +134,7 @@ export async function listPages(db: Db): Promise<PageListItem[]> {
 		return {
 			id: p.id,
 			slug: p.slug,
-			path: isBuiltinSlug(p.slug)
-				? (BUILTIN_PAGES[p.slug as keyof typeof BUILTIN_PAGES]?.path ?? "/")
-				: `/${p.slug}`,
+			path: pagePath(p.slug),
 			name: p.name || p.slug,
 			kind: p.kind,
 			status: pageStatus(p),
@@ -162,7 +142,7 @@ export async function listPages(db: Db): Promise<PageListItem[]> {
 			sections: doc.sections.filter((s) => !s.hidden).length,
 			components: doc.sections.filter((s) => s.type === "component").length,
 			languages: languageStates(doc, locales, def),
-			unpublishedChanges: JSON.stringify(p.draft) !== JSON.stringify(p.published),
+			unpublishedChanges: hasUnpublishedChanges(p),
 			updatedBy: who ?? email ?? null,
 			updatedAt: p.updatedAt.getTime(),
 		};
@@ -188,6 +168,7 @@ export async function createPage(
 		})
 		.returning()
 		.get())!;
+	await dropRedirect(db, row.slug);
 	await audit(db, actorId, "page.create", row.id, { text: `created the page ${input.name}` });
 	return row;
 }
@@ -196,7 +177,7 @@ export async function saveDraft(
 	db: Db,
 	page: PageRow,
 	raw: unknown,
-	opts: { allowCode: boolean; actorId: string; name?: string },
+	opts: { allowCode: boolean; actorId: string; name?: string; slug?: string },
 ): Promise<PageDoc> {
 	const { locales } = await enabledLocales(db);
 	const existing = docOf(page.draft);
@@ -206,35 +187,61 @@ export async function saveDraft(
 		locales,
 		allowCode: opts.allowCode,
 		existing: existing.sections,
-		componentFields: (id) =>
-			lookup[id]
-				? fieldsFor(
-						{ type: "component" },
-						{ kind: lookup[id].kind, fields: lookup[id].fields },
-					)
-				: null,
+		componentFields: fieldsOf(lookup),
 	});
 	// Built-in blocks can be hidden or moved but not removed.
 	if (page.kind === "builtin") {
 		for (const s of existing.sections) {
-			if (
-				(s.type === "builtin" || s.type.startsWith("home.")) &&
-				!doc.sections.some((x) => x.id === s.id)
-			)
+			if (sectionType(s.type)?.locked && !doc.sections.some((x) => x.id === s.id))
 				doc.sections.push(s);
 		}
 	}
 	doc.sections = doc.sections.filter(
 		(s) => s.type !== "component" || (s.componentId && lookup[s.componentId]),
 	);
+	// A live page keeps its address until the next publish. A draft's changes at once.
+	const live = page.status === "published";
+	const slug = opts.slug ?? (live ? existing.slug : undefined) ?? page.slug;
+	if (live && slug !== page.slug) doc.slug = slug;
 	await db
 		.update(pages)
-		.set({ draft: doc, updatedBy: opts.actorId, ...(opts.name ? { name: opts.name } : {}) })
+		.set({
+			...(live ? {} : { slug }),
+			draft: doc,
+			updatedBy: opts.actorId,
+			...(opts.name ? { name: opts.name } : {}),
+		})
 		.where(eq(pages.id, page.id));
+	if (!live && slug !== page.slug) await dropRedirect(db, slug);
 	return doc;
 }
 
 const kvKey = (slug: string, locale: string) => `page:${slug}:${locale}`;
+
+/** Clears the cached page at an address, in every language (also those since turned off). */
+async function clearCached(env: AppEnv, slug: string) {
+	await Promise.all(LOCALES.map((l) => env.KV.delete(kvKey(slug, l)).catch(() => undefined)));
+}
+
+/** The addresses a page had before. */
+export async function oldAddresses(db: Db, pageId: string): Promise<string[]> {
+	const redirects = await getSetting(db, "pages.redirects");
+	return Object.keys(redirects).filter((slug) => redirects[slug] === pageId);
+}
+
+/** An address that's used again no longer leads to the page that had it before. */
+async function dropRedirect(db: Db, slug: string) {
+	const { [slug]: old, ...rest } = await getSetting(db, "pages.redirects");
+	if (old) await setSetting(db, "pages.redirects", rest);
+}
+
+/** The address of the live page that used to be at `slug`. */
+export async function movedTo(db: Db, slug: string): Promise<string | null> {
+	const redirects = await getSetting(db, "pages.redirects");
+	if (!Object.hasOwn(redirects, slug)) return null;
+	const page = await db.select().from(pages).where(eq(pages.id, redirects[slug])).get();
+	return page && page.slug !== slug && pageStatus(page) === "published" ? page.slug : null;
+}
 
 export interface PublishedPage {
 	pageId: string;
@@ -259,53 +266,77 @@ export async function writeContents(env: AppEnv, db: Db, page: PageRow, doc: Pag
 			sections: resolved.sections,
 		});
 	}
-	await Promise.all(
-		locales.map((l) => env.KV.delete(kvKey(page.slug, l)).catch(() => undefined)),
-	);
+	await clearCached(env, page.slug);
 }
 
+/** Publishes the draft, at its new address if that changed. Returns how many menu links moved. */
 export async function publishPage(
 	env: AppEnv,
 	db: Db,
 	page: PageRow,
 	opts: { publishAt: Date | null; actorId: string },
-): Promise<void> {
-	const doc = docOf(page.draft);
+): Promise<{ slug: string; menuLinks: number }> {
+	const { slug = page.slug, ...doc } = docOf(page.draft);
+	const moved = slug !== page.slug;
 	await db
 		.update(pages)
 		.set({
+			slug,
 			status: "published",
+			draft: doc,
 			published: doc,
 			publishAt: opts.publishAt,
 			publishedAt: new Date(),
 			updatedBy: opts.actorId,
 		})
 		.where(eq(pages.id, page.id));
-	await writeContents(env, db, { ...page, published: doc }, doc);
+	await writeContents(env, db, { ...page, slug, published: doc }, doc);
+	let menuLinks = 0;
+	if (moved) {
+		await clearCached(env, page.slug);
+		const { [slug]: _, ...redirects } = await getSetting(db, "pages.redirects");
+		await setSetting(db, "pages.redirects", { ...redirects, [page.slug]: page.id });
+		const old = (await oldAddresses(db, page.id)).filter((s) => s !== slug);
+		menuLinks = await relinkTheme(env, db, old, slug, opts.actorId);
+	}
 	await audit(db, opts.actorId, "page.publish", page.id, {
 		text:
 			opts.publishAt && opts.publishAt.getTime() > Date.now()
 				? `scheduled ${page.name || page.slug} to go live`
-				: `published ${page.name || page.slug}`,
+				: `published ${page.name || slug}${moved ? ` at /${slug}` : ""}`,
 	});
+	return { slug, menuLinks };
 }
 
 export async function unpublishPage(env: AppEnv, db: Db, page: PageRow, actorId: string) {
-	const { locales } = await enabledLocales(db);
 	await db
 		.update(pages)
 		.set({ status: "draft", published: null, publishAt: null, updatedBy: actorId })
 		.where(eq(pages.id, page.id));
 	await db.delete(pageContents).where(eq(pageContents.pageId, page.id));
-	await Promise.all(
-		locales.map((l) => env.KV.delete(kvKey(page.slug, l)).catch(() => undefined)),
-	);
+	await clearCached(env, page.slug);
 	await audit(db, actorId, "page.unpublish", page.id, { text: `took ${page.name} offline` });
 }
 
-export async function deletePage(env: AppEnv, db: Db, page: PageRow, actorId: string) {
+export async function deletePage(
+	env: AppEnv,
+	db: Db,
+	page: PageRow,
+	actorId: string,
+	opts: { removeLinks?: boolean } = {},
+) {
+	const old = await oldAddresses(db, page.id);
+	if (opts.removeLinks) await relinkTheme(env, db, [page.slug, ...old], null, actorId);
 	await unpublishPage(env, db, page, actorId);
 	await db.delete(pages).where(eq(pages.id, page.id));
+	if (old.length) {
+		const redirects = Object.entries(await getSetting(db, "pages.redirects"));
+		await setSetting(
+			db,
+			"pages.redirects",
+			Object.fromEntries(redirects.filter(([, id]) => id !== page.id)),
+		);
+	}
 	await audit(db, actorId, "page.delete", page.id, { text: `deleted the page ${page.name}` });
 }
 

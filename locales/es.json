@@ -153,17 +153,6 @@
 		"lastOwner": "Eres la única persona propietaria de la academia. Primero nombra a otra.",
 		"confirmMismatch": "Ese no es tu correo electrónico."
 	},
-	"email": {
-		"subject": "Tu código de {academy}: {code}",
-		"intro": "Tu código para iniciar sesión en {academy} es:",
-		"validity": "Sirve durante 10 minutos. Si no lo pediste, puedes ignorar este correo.",
-		"testSubject": "Correo de prueba de {academy}: {code}",
-		"testIntro": "El correo de {academy} llega a esta bandeja. Este código es solo una prueba:",
-		"inviteSubject": "Te invitan a {academy}",
-		"inviteIntro": "Te han invitado a aprender con {academy}.",
-		"inviteCourse": "Empieza por {course}.",
-		"inviteButton": "Abrir la academia"
-	},
 	"errors": {
 		"notFoundTitle": "No encontramos la página",
 		"notFoundSub": "Puede que el enlace sea antiguo o que la página se haya movido.",
@@ -209,7 +198,9 @@
 		"watching": "Viendo",
 		"preview": "Vista previa: este video aún no está publicado. Solo tu equipo puede verlo.",
 		"signInRequired": "Inicia sesión para ver",
-		"signInRequiredSub": "Esta academia pide iniciar sesión con tu correo antes de ver los videos."
+		"signInRequiredSub": "Esta academia pide iniciar sesión con tu correo antes de ver los videos.",
+		"inviteRequired": "Solo para personas invitadas",
+		"inviteRequiredSub": "Has iniciado sesión como {email}, un correo que no tiene invitación. Pide a la academia que lo invite."
 	},
 	"tutor": {
 		"title": "Tutor del curso",
@@ -221,6 +212,7 @@
 		"human": "Hablar con una persona",
 		"humanNeedsQuestion": "Escribe primero tu pregunta y luego elige Hablar con una persona.",
 		"humanSent": "Enviado al equipo con este video y el momento. Te responderán por correo.",
+		"humanSaved": "Tu pregunta quedó guardada para el equipo.",
 		"humanFailed": "No pudimos contactar al equipo. Inténtalo más tarde.",
 		"notSetUp": "El tutor todavía no está configurado en esta academia.",
 		"loading": "El tutor aún se está cargando. Inténtalo en un momento.",
@@ -340,7 +332,7 @@
 		},
 		"nextDraw": "El próximo intento tendrá otras preguntas.",
 		"lastTry": "Era tu último intento. Escribe a la academia si quieres otro.",
-		"reminder": "Te avisaremos por email cuando puedas intentarlo de nuevo.",
+		"reminder": "Te avisaremos por correo cuando puedas intentarlo de nuevo.",
 		"backToCourse": "Volver al curso",
 		"watchFirst": "Mira todas las lecciones para desbloquear el examen.",
 		"unavailable": "Este curso aún no tiene examen."
@@ -422,36 +414,27 @@
 		"nameNotSet": "Sin definir",
 		"nameAsked": "Te lo pedimos en tu primer examen"
 	},
-	"emailCert": {
-		"revokedSubject": "Tu certificado de {course} fue revocado",
-		"revokedIntro": "{academy} revocó tu certificado {id} de {course}.",
-		"revokedReason": "Motivo: {reason}",
-		"revokedHelp": "Si crees que es un error, responde a este email.",
-		"retrySubject": "Ya puedes repetir el examen de {course}",
-		"retryIntro": "Tu próximo intento del examen de {course} ya está disponible.",
-		"retryButton": "Hacer el examen"
-	},
 	"beforeCall": {
 		"booked": "Tu llamada está reservada",
 		"headline": "Llega a la llamada sabiendo ya lo básico.",
 		"intro": {
-			"one": "Un vídeo corto, de unos {minutes} min. Míralo antes y dedicaremos la llamada a tus preguntas, no a lo básico.",
-			"other": "{count} vídeos cortos, unos {minutes} min en total. Míralos antes y dedicaremos la llamada a tus preguntas, no a lo básico."
+			"one": "Un video corto, de unos {minutes} min. Míralo antes y dedicaremos la llamada a tus preguntas, no a lo básico.",
+			"other": "{count} videos cortos, unos {minutes} min en total. Míralos antes y dedicaremos la llamada a tus preguntas, no a lo básico."
 		},
 		"start": "Empezar la introducción",
 		"continue": "Seguir con la introducción",
 		"askTutor": "Preguntar al tutor",
-		"languages": "Vídeos en {langs}",
+		"languages": "Videos en {langs}",
 		"duration": "{n} minutos · videollamada",
 		"addToCalendar": "Añadir al calendario",
 		"reschedule": "Cambiar la hora",
 		"join": "Enlace para unirte",
-		"cancel": "¿Los vídeos te dieron lo que necesitabas? Cancela la llamada",
+		"cancel": "¿Los videos te dieron lo que necesitabas? Cancela la llamada",
 		"cancelled": "Esta llamada se canceló.",
 		"primerTitle": "La introducción antes de la llamada",
 		"primerSub": "Míralos en cualquier orden. Cada uno dura unos minutos.",
 		"watchedOf": "{n} de {total} vistos",
-		"videoN": "Vídeo {n} · {len}",
+		"videoN": "Video {n} · {len}",
 		"watched": "Visto",
 		"watch": "Ver",
 		"onCallTitle": "En la llamada",
@@ -464,14 +447,10 @@
 		"note": "¿Hay algo concreto que quieras ver?",
 		"send": "Enviar a mi anfitrión",
 		"sent": "Enviado. Tu anfitrión lo verá antes de la llamada.",
-		"tutorNote": "¿Preguntas antes de la llamada? Pregunta al tutor del curso. Conoce estos vídeos.",
-		"noPrimer": "Los vídeos de esta página aún no están listos.",
+		"tutorNote": "¿Preguntas antes de la llamada? Pregunta al tutor del curso. Conoce estos videos.",
+		"noPrimer": "Los videos de esta página aún no están listos.",
 		"allCourses": "Todos los cursos",
 		"hostVideo": "Un saludo rápido de {host}",
-		"emailSubject": "Antes de tu llamada con {academy}",
-		"emailIntro": "Tu llamada está reservada.",
-		"emailBody": "Antes de vernos, unos vídeos cortos responden a las preguntas más habituales. Míralos en tu propia página, en tu idioma.",
-		"emailButton": "Ver antes de la llamada",
 		"linkExpired": "Este enlace ha caducado.",
 		"linkOff": "Este enlace no está disponible."
 	},
@@ -503,5 +482,18 @@
 		"coursesTitle": "Todos los cursos",
 		"noCourses": "Todavía no hay cursos para mostrar.",
 		"social": "Síguenos"
+	},
+	"unsubscribe": {
+		"title": "Novedades de los cursos",
+		"working": "Cancelando la suscripción…",
+		"done": "Suscripción cancelada",
+		"doneBody": "No recibirás novedades de los cursos de {academy}. Los correos necesarios, como los códigos de acceso y los resultados de exámenes, seguirán llegando.",
+		"undo": "Volver a activar las novedades",
+		"on": "Las novedades de los cursos están activadas de nuevo.",
+		"invalid": "Este enlace ya no funciona",
+		"invalidBody": "Inicia sesión y desactiva las novedades en Mi aprendizaje.",
+		"button": "Cancelar suscripción",
+		"error": "No ha funcionado. Inténtalo de nuevo.",
+		"home": "Ir a la academia"
 	}
 }

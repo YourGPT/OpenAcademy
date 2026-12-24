@@ -2,14 +2,17 @@
  * Public endpoints for "Before your call": booking webhooks from Calendly and Cal.com, the form
  * for the host, the cancel button and "Add to calendar". Personal links are found by their slug.
  */
+
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { shareLinks } from "../../db/schema";
 import { isLocale, translate } from "../../locales";
-import { noticeEmail, sendEmail } from "../lib/email";
+import { sha256Hex } from "../lib/crypto";
 import { hit, ipKey } from "../lib/rate-limit";
 import { getSetting } from "../lib/settings";
 import { track } from "../services/analytics";
+import { formatWhen, teamLocale } from "../services/email-events";
+import { notify } from "../services/emails";
 import {
 	findLink,
 	icsFor,
@@ -19,6 +22,7 @@ import {
 	verifyCal,
 	verifyCalendly,
 } from "../services/share-links";
+import { getSiteInfo } from "../services/site";
 import { apiError, type HonoEnv, readJson } from "./types";
 
 export const beforeCall = new Hono<HonoEnv>();
@@ -94,25 +98,26 @@ beforeCall.post("/before-call/focus", async (c) => {
 	const academy = await getSetting(db, "academy");
 	const to = link.meeting?.hostEmail || academy.contactEmail;
 	if (to) {
-		const when = link.meeting?.startsAt ? new Date(link.meeting.startsAt).toUTCString() : "";
-		const lines = [
-			`${link.recipientName ?? link.recipientEmail} (${link.recipientEmail}) filled in "Before your call"${when ? ` for the call on ${when}` : ""}.`,
-			topics.length ? `Topics: ${topics.join(", ")}` : "Topics: none picked",
-			teamSize ? `Team size: ${teamSize}` : "",
-			note ? `Note: ${note}` : "",
-		].filter(Boolean);
-		const message = noticeEmail({
-			locale: "en",
-			academy: academy.name,
-			subject: `Before your call: ${link.recipientName ?? link.recipientEmail}`,
-			lines,
+		const locale = await teamLocale(db, await getSiteInfo(db), to);
+		const answers = await sha256Hex(JSON.stringify([topics, teamSize, note]));
+		await notify(c.env, db, {
+			kind: "call-focus",
+			// The same answers again are a retry; changed answers are worth another email.
+			key: `call-focus:${link.id}:${answers.slice(0, 24)}`,
+			to,
+			locale,
+			replyTo: link.recipientEmail,
+			vars: {
+				guest: link.recipientName ?? link.recipientEmail,
+				guestEmail: link.recipientEmail,
+				when: link.meeting?.startsAt
+					? formatWhen(link.meeting.startsAt, locale, academy.timeZone)
+					: "",
+				topics: topics.join(", "),
+				teamSize,
+				note,
+			},
 		});
-		await sendEmail(
-			c.env,
-			db,
-			{ to, ...message, replyTo: link.recipientEmail ?? undefined },
-			`[before-call] focus from ${link.recipientEmail} for ${to}`,
-		).catch((error) => console.error("[before-call] focus email", error));
 	}
 	return c.json({ ok: true });
 });

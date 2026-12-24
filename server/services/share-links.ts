@@ -5,44 +5,21 @@
  * - When Calendly or Cal.com reports a booking, the invitee gets a learner record (source "call")
  *   and a personal link (/b/<slug>) that shows their meeting and tracks what they watch.
  */
+
 import { and, eq, sql } from "drizzle-orm";
 import { type MeetingInfo, shareLinks } from "../../db/schema";
-import { isLocale, type Locale, translate } from "../../locales";
+import { isLocale } from "../../locales";
 import type { Db } from "../db";
 import { type AppEnv, isValidEmail, normalizeEmail, siteOrigin } from "../env";
+import { isReservedAddress } from "../lib/addresses";
 import { hmacHex, randomBytes, safeEqual } from "../lib/crypto";
-import { noticeEmail, sendEmail } from "../lib/email";
 import { getSetting } from "../lib/settings";
 import { ensureLearner } from "./accounts";
 import { track } from "./analytics";
+import { notify, offeredLocale } from "./emails";
 import { getSiteInfo } from "./site";
 
 export type ShareLink = typeof shareLinks.$inferSelect;
-
-/** Paths a link can't take: the site's own pages, and the language prefixes. */
-export const RESERVED_SLUGS = new Set([
-	"admin",
-	"api",
-	"files",
-	"media",
-	"setup",
-	"sign-in",
-	"my-learning",
-	"courses",
-	"certificates",
-	"verify",
-	"before-your-call",
-	"b",
-	"robots.txt",
-	"sitemap.xml",
-	"assets",
-	"favicon.ico",
-	"cdn-cgi",
-	"en",
-	"es",
-	"hi",
-	"he",
-]);
 
 export function cleanSlug(input: unknown): string | null {
 	if (typeof input !== "string") return null;
@@ -53,7 +30,7 @@ export function cleanSlug(input: unknown): string | null {
 		.replace(/[^a-z0-9]+/g, "-")
 		.replace(/^-+|-+$/g, "")
 		.slice(0, 60);
-	if (slug.length < 2 || RESERVED_SLUGS.has(slug) || /^[a-z]{2}$/.test(slug)) return null;
+	if (slug.length < 2 || isReservedAddress(slug)) return null;
 	return slug;
 }
 
@@ -292,12 +269,7 @@ export async function recordBooking(
 		userId: learner.id,
 		data: { provider: booking.provider, meetingAt: booking.meeting.startsAt },
 	});
-	const settings = await getSetting(db, "booking");
-	if (settings.emailInvitees) {
-		await emailPersonalLink(env, db, link, learner.locale).catch((error) =>
-			console.error("[booking] email", error),
-		);
-	}
+	await emailPersonalLink(env, db, link, learner);
 	return { link, created: true };
 }
 
@@ -311,37 +283,26 @@ export function personalUrl(
 	return `${siteOrigin(env)}${prefix}/b/${link.slug}`;
 }
 
-async function emailPersonalLink(env: AppEnv, db: Db, link: ShareLink, userLocale: string) {
+async function emailPersonalLink(
+	env: AppEnv,
+	db: Db,
+	link: ShareLink,
+	learner: { id: string; locale: string },
+) {
 	const [academy, site] = await Promise.all([getSetting(db, "academy"), getSiteInfo(db)]);
-	const offered = site.locales as string[];
-	const wanted = isLocale(link.locale)
-		? link.locale
-		: isLocale(userLocale)
-			? userLocale
-			: site.defaultLocale;
-	const locale: Locale = offered.includes(wanted) ? wanted : site.defaultLocale;
-	const url = personalUrl(env, link, locale, site.defaultLocale);
-	const vars = { academy: academy.name, name: link.recipientName ?? "" };
-	const message = noticeEmail({
+	const locale = offeredLocale(site, link.locale, learner.locale);
+	await notify(env, db, {
+		kind: "call-booked",
+		key: `call-booked:${link.id}`,
+		to: link.recipientEmail!,
+		userId: learner.id,
 		locale,
-		academy: academy.name,
-		subject: translate(locale, "beforeCall.emailSubject", vars),
-		lines: [
-			translate(locale, "beforeCall.emailIntro", vars),
-			translate(locale, "beforeCall.emailBody", vars),
-		],
-		button: { label: translate(locale, "beforeCall.emailButton", vars), url },
-	});
-	await sendEmail(
-		env,
-		db,
-		{
-			to: link.recipientEmail!,
-			...message,
-			replyTo: link.meeting?.hostEmail || academy.contactEmail || undefined,
+		replyTo: link.meeting?.hostEmail || academy.contactEmail,
+		vars: {
+			name: link.recipientName,
+			link: personalUrl(env, link, locale, site.defaultLocale),
 		},
-		`[booking] personal link for ${link.recipientEmail}: ${url}`,
-	);
+	});
 }
 
 /** An .ics file for "Add to calendar". */

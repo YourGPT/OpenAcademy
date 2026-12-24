@@ -18,6 +18,44 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - The player: "Start over" and other jumps before playback starts (to 0 too) beat the saved place, on hls.js, Safari's HLS and the MP4. A lesson whose video is replaced while the page is open gets a fresh player on the new video, while new links to the same video still don't restart it. Switching to the MP4 after an HLS error keeps playing even when the browser already shows the video as paused.
 - README: how to turn Stream on, and what R2 and Stream cost.
 
+### Emails
+
+- Settings › Emails (Owners and Admins, `emails.edit`): every email the academy sends, the event behind it, an on/off switch, how many went out, and the last 15 with their status. Sign-in codes, test codes and team invites can be edited but not switched off.
+- A block editor for each email: drag blocks into order, write in each language, insert variables, see it live at desktop and phone width, send yourself a test, and reset to the default. Templates can't add scripts, unsafe links or email headers, and a template that would lock people out (no code, no invite link) can't be saved.
+- New emails: welcome, course completed, exam passed, exam not passed, new video, inactivity reminder, folder ready for review, folder missing a file, and a weekly summary (off until you turn it on). Defaults are in English, Spanish, Hindi and Hebrew (right to left).
+- **After updating, the new learner emails and folder notices are on.** Switch off the ones you don't want under Settings › Emails.
+- Course news emails (new video, exam open again, inactivity) have an unsubscribe link that works without signing in, and one-click unsubscribe in the email app.
+- Each event sends at most once, each email is retried on its own, and one failure doesn't stop the others.
+- Fixed: the notification switches in Settings › General were saved but did nothing. They now control the matching emails.
+- Fixed: team invites, handoffs and call notes were always in English, and the exam reminder's link ignored the academy's default language.
+- The editor says when a text, subject or number of blocks is over the limit instead of cutting it, and keeps what's typed while a save is running.
+- "Talk to a person" promises a reply by email only when the email went out. Team invites say when their email didn't.
+- Invited learners get emails in the academy's default language until they first sign in, then in the language they signed in with.
+- Settings › General saves only what was changed there, so an older tab can't undo a switch changed under Emails.
+- Tables `email_templates` and `email_sends` (migration `0009`).
+
+### API keys, management API and MCP
+
+- Settings › API keys & MCP (Owners and Admins, `api.manage`): make a named key that is read-only or read and write, with an expiry; see who made it, when it was last used and when it expires; revoke it. The full key is shown once, and only its hash is stored.
+- A key acts as the person who made it, with their current role and course limits. Removing someone from the team revokes their keys for good.
+- A management API at `/api/v1`: courses, lessons, translations, exams, certificates, learners, invites, analytics, audiences, share links, pages, components, the appearance, general settings, and email switches and templates, with pagination, errors in words, and `openapi.json`.
+- An MCP server at `/api/mcp` with the same operations as tools, for Claude and other AI apps. Read-only keys get only the tools that read.
+- Pages with a key: create, edit, duplicate, publish, schedule, take offline and delete. Edits stay in the draft until they're published. Saved sections and code components, and email templates (edit, reset, send a test to yourself), follow the same roles as the admin.
+- The appearance with a key: colors, font, header, footer, menus, custom CSS, templates, and theme files in and out. Changes are live at once. Logos and code for `<head>` stay in the admin.
+- 120 requests a minute per key. Changes made with a key name it in Team activity.
+- Keys can't manage keys, the team, ownership or deploy settings, and never see stored secrets. The SQL database download leaves keys out.
+- Table `api_keys` and column `audit_log.api_key_id` (migration `0010`).
+
+### Fixes from the hands-on test
+
+- "Invited people only" now lets in only people invited under Learners, guests with a booked call, and the team. Before, anyone who signed in could watch. **After updating, everyone else is asked to get an invite if this setting is on.** People already invited or booked keep their access (column `users.invited_at`, migration `0011`).
+- When a video asks for sign-in or an invite, its transcript and chapter pictures are held back too.
+- The page builder saves an edit made just before you leave, and asks if it can't. The component editors ask before dropping unsaved changes.
+- The list of unfinished sections includes every section with nothing in it, and code components with an empty required field. A section with nothing in it no longer leaves a blank band on the live page.
+- Exam questions: saving keeps the text typed in every language tab, and "No lesson" clears the rewatch link, in the admin and the API.
+- Share links and scheduled pages refuse dates that don't exist, and share links refuse languages the academy doesn't offer.
+- What a guest asks their host to cover is shown under Learners, even when its email is switched off or fails.
+
 ### Fixes from the retest
 
 - A failed exam shows its result (score, questions missed, tries left) with "Try again" when there's no wait between tries. Before, it went straight back to the start form.
@@ -27,6 +65,17 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - Web addresses in course and video descriptions are links.
 - Hebrew names line up with the other languages on Languages and Review.
 - `/favicon.ico` serves the academy's favicon, or a default one, instead of a 404.
+
+### Fixes to Appearance and Pages
+
+- A renamed or deleted page is gone from its old address within about a minute, in every language. Before, a cached copy stayed public for up to a day.
+- A live page's new address waits for Publish. Then the old address redirects to the new one, and header and footer links to the page are updated. Deleting a page lists the menu links to it and can remove them.
+- Publishing says which languages still show the default language's text, and first asks about starter text, videos, images and embeds nobody picked, and buttons without a link. Sections with nothing picked no longer leave a gap on the live page.
+- The menu picker shows course titles, and adds them in each language.
+- On Hebrew pages, text that falls back to English keeps its punctuation in place. In the editors, boxes for Hebrew text are right-to-left.
+- Pages can't take a two-letter address (it could become a language's), share links can't take `/unsubscribe`, and a duplicated page skips addresses that share links use.
+- The Pages list shows the day and time a page goes live, in your time zone, and its legend explains every language chip.
+- The default footer's "Certificates" link opens My learning, where learners find their own, instead of the page that checks one. Footers already saved in Appearance keep their link: change it there.
 
 ## 1.2.1 (unreleased): fixes from the UI test pass
 

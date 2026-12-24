@@ -1,5 +1,4 @@
 import { WorkerMailer } from "worker-mailer";
-import { isLocale, type Locale, translate } from "../../locales";
 import type { Db } from "../db";
 import type { AppEnv } from "../env";
 import { getSetting, setSetting } from "./settings";
@@ -12,6 +11,8 @@ export interface OutgoingEmail {
 	text: string;
 	html: string;
 	replyTo?: string;
+	/** Only headers Email Sending allows, such as List-Unsubscribe. */
+	headers?: Record<string, string>;
 }
 
 export interface SendResult {
@@ -79,12 +80,14 @@ export async function sendEmail(
 					text: message.text,
 					html: message.html,
 					replyTo: message.replyTo || undefined,
+					headers: message.headers,
 				});
 			} else if (via === "smtp") {
 				await WorkerMailer.send(parseSmtpUrl(env.SMTP_URL!), {
 					from: env.EMAIL_FROM,
 					to: message.to,
 					reply: message.replyTo || undefined,
+					headers: message.headers,
 					subject: message.subject,
 					text: message.text,
 					html: message.html,
@@ -119,62 +122,6 @@ async function recordStatus(db: Db, via: EmailVia, errors: string[]) {
 	} catch (error) {
 		console.warn("Couldn't record email status", error);
 	}
-}
-
-const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-
-/** The code goes in the subject, spaced "482 913", so it shows in the notification. */
-export function codeEmail(opts: {
-	locale: string;
-	academy: string;
-	code: string;
-	test?: boolean;
-}): Pick<OutgoingEmail, "subject" | "text" | "html"> {
-	const locale: Locale = isLocale(opts.locale) ? opts.locale : "en";
-	const spaced = `${opts.code.slice(0, 3)} ${opts.code.slice(3)}`;
-	const vars = { academy: opts.academy, code: spaced };
-	const subject = translate(locale, opts.test ? "email.testSubject" : "email.subject", vars);
-	const intro = translate(locale, opts.test ? "email.testIntro" : "email.intro", vars);
-	const validity = translate(locale, "email.validity", vars);
-	const dir = locale === "he" ? "rtl" : "ltr";
-	const text = `${intro}\n\n${spaced}\n\n${validity}\n`;
-	const html = `<!doctype html><html lang="${locale}" dir="${dir}"><body style="margin:0;background:#FAFAFA;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#09090B">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:32px 16px"><tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:440px;background:#FFFFFF;border:1px solid #E4E4E7;border-radius:12px;padding:28px">
-<tr><td style="font-size:15px;font-weight:600;padding-bottom:20px">${escapeHtml(opts.academy)}</td></tr>
-<tr><td style="font-size:14px;line-height:1.55;color:#3F3F46;padding-bottom:12px">${escapeHtml(intro)}</td></tr>
-<tr><td style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:30px;font-weight:600;letter-spacing:4px;padding:8px 0 16px" dir="ltr">${spaced}</td></tr>
-<tr><td style="font-size:13px;line-height:1.55;color:#71717A">${escapeHtml(validity)}</td></tr>
-</table></td></tr></table></body></html>`;
-	return { subject, text, html };
-}
-
-/** A short notice: a few paragraphs and an optional button. */
-export function noticeEmail(opts: {
-	locale: string;
-	academy: string;
-	subject: string;
-	lines: string[];
-	button?: { label: string; url: string };
-}): Pick<OutgoingEmail, "subject" | "text" | "html"> {
-	const dir = opts.locale === "he" ? "rtl" : "ltr";
-	const text = `${opts.lines.join("\n\n")}${opts.button ? `\n\n${opts.button.label}: ${opts.button.url}` : ""}\n`;
-	const rows = opts.lines
-		.map(
-			(l) =>
-				`<tr><td style="font-size:14px;line-height:1.55;color:#3F3F46;padding-bottom:12px">${escapeHtml(l)}</td></tr>`,
-		)
-		.join("");
-	const button = opts.button
-		? `<tr><td style="padding-top:8px"><a href="${escapeHtml(opts.button.url)}" style="display:inline-block;background:#18181B;color:#FAFAFA;text-decoration:none;font-size:14px;font-weight:600;padding:10px 16px;border-radius:8px">${escapeHtml(opts.button.label)}</a></td></tr>`
-		: "";
-	const html = `<!doctype html><html lang="${opts.locale}" dir="${dir}"><body style="margin:0;background:#FAFAFA;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#09090B">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:32px 16px"><tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#FFFFFF;border:1px solid #E4E4E7;border-radius:12px;padding:28px">
-<tr><td style="font-size:15px;font-weight:600;padding-bottom:20px">${escapeHtml(opts.academy)}</td></tr>
-${rows}${button}
-</table></td></tr></table></body></html>`;
-	return { subject: opts.subject, text, html };
 }
 
 export function maskEmail(email: string): string {

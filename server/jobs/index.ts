@@ -4,17 +4,24 @@
  */
 import { eq } from "drizzle-orm";
 import { jobRuns } from "../../db/schema";
-import { FALLBACK_LOCALE, isLocale, type Locale, translate } from "../../locales";
 import { type Db, getDb } from "../db";
 import { type AppEnv, siteOrigin } from "../env";
 import { pruneCodes } from "../lib/codes";
-import { noticeEmail, sendEmail } from "../lib/email";
 import { pruneRateLimits } from "../lib/rate-limit";
 import { getSetting } from "../lib/settings";
 import { connectedAudiences, sendAudience } from "../services/audiences";
 import { syncLessonCaptions } from "../services/caption-sync";
-import { pick } from "../services/catalog";
+import { courseTitle, emailInactive, emailNewVideo, weeklySummary } from "../services/email-events";
+import {
+	deliver,
+	emailOn,
+	offeredLocale,
+	pageUrl,
+	queueEmails,
+	sweepEmails,
+} from "../services/emails";
 import { forwardEvents } from "../services/events-forward";
+import { getSiteInfo } from "../services/site";
 import {
 	checkStreamCopy,
 	deleteStreamCopy,
@@ -31,19 +38,30 @@ export const JOB_KINDS = [
 	"exam-reminders",
 	"caption-sync",
 	"stream-sync",
+	"email-inactivity",
+	"weekly-summary",
+	"email-sweep",
 ] as const;
 /**
  * Plus jobs queued by other jobs or by the admin: one audience's send, and copying a lesson's
- * video to Cloudflare Stream (copy, check until ready, delete).
+ * video to Cloudflare Stream (copy, check until ready, delete), one email, and a new video's emails.
  */
 export type JobKind =
-	(typeof JOB_KINDS)[number] | "audience-send" | "stream-copy" | "stream-check" | "stream-delete";
+	| (typeof JOB_KINDS)[number]
+	| "audience-send"
+	| "stream-copy"
+	| "stream-check"
+	| "stream-delete"
+	| "email-send"
+	| "email-new-video";
 
 export interface JobMessage {
 	kind: JobKind;
 	runId: string;
 	queuedAt: number;
-	/** For caption-sync: one lesson. Without it, every lesson that isn't synced yet. */
+	/** For email-send: the row in email_sends. */
+	emailId?: string;
+	/** For email-new-video, and caption-sync: one lesson. Without it, every lesson that isn't synced yet. */
 	lessonId?: string;
 	/** For audience-send. */
 	audienceId?: string;
@@ -152,10 +170,11 @@ const handlers: Record<
 	},
 	/** "You can take the exam again", once the wait is over, to learners who get course emails. */
 	async "exam-reminders"(env, db) {
+		if (!(await emailOn(db, "exam-retry"))) return "The exam reminder is off.";
 		const now = Date.now();
 		const due = await db.$client
 			.prepare(
-				`SELECT a.id, a.locale, u.email, u.locale AS user_locale, c.slug, c.id AS course_id, c.original_locale
+				`SELECT a.id, a.locale, u.id AS user_id, u.name, u.email, u.locale AS user_locale, c.slug, c.id AS course_id
 				 FROM exam_attempts a
 				 JOIN exams e ON e.id = a.exam_id AND e.enabled = 1
 				 JOIN users u ON u.id = a.user_id AND u.news_opt_in = 1
@@ -172,56 +191,56 @@ const handlers: Record<
 			.all<{
 				id: string;
 				locale: string;
+				user_id: string;
+				name: string | null;
 				email: string;
 				user_locale: string;
 				slug: string;
 				course_id: string;
-				original_locale: string;
 			}>();
 		const rows = due.results ?? [];
 		if (!rows.length) return "No exam reminders due.";
-		const academy = await getSetting(db, "academy");
-		let sent = 0;
+		const site = await getSiteInfo(db);
 		for (const r of rows) {
-			const locale: Locale = isLocale(r.user_locale)
-				? r.user_locale
-				: isLocale(r.locale)
-					? r.locale
-					: "en";
-			const titles = await db.$client
-				.prepare("SELECT locale, title FROM course_translations WHERE course_id = ?1")
-				.bind(r.course_id)
-				.all<{ locale: string; title: string }>();
-			const course = pick(titles.results ?? [], locale, r.original_locale)?.title ?? r.slug;
-			const vars = { course, academy: academy.name };
-			const prefix = locale === FALLBACK_LOCALE ? "" : `/${locale}`;
-			const message = noticeEmail({
-				locale,
-				academy: academy.name,
-				subject: translate(locale, "emailCert.retrySubject", vars),
-				lines: [translate(locale, "emailCert.retryIntro", vars)],
-				button: {
-					label: translate(locale, "emailCert.retryButton", vars),
-					url: `${siteOrigin(env)}${prefix}/courses/${r.slug}/exam`,
+			const locale = offeredLocale(site, r.user_locale, r.locale);
+			await queueEmails(env, db, [
+				{
+					kind: "exam-retry",
+					key: `exam-retry:${r.id}`,
+					to: r.email,
+					userId: r.user_id,
+					locale,
+					vars: {
+						name: r.name,
+						course: await courseTitle(db, r.course_id, locale),
+						link: pageUrl(siteOrigin(env), site, locale, `/courses/${r.slug}/exam`),
+					},
 				},
-			});
-			try {
-				const result = await sendEmail(
-					env,
-					db,
-					{ to: r.email, ...message },
-					`[exam-reminders] would email ${r.email}`,
-				);
-				if (result.via !== "log") sent++;
-			} catch (error) {
-				console.error("[exam-reminders]", error);
-			}
+			]);
 			await db.$client
 				.prepare("UPDATE exam_attempts SET reminded_at = ?1 WHERE id = ?2")
 				.bind(now, r.id)
 				.run();
 		}
-		return `Emailed ${sent} of ${rows.length} exam reminders (the rest went to the log).`;
+		return `Queued ${rows.length} exam reminders.`;
+	},
+	/** One email. A failure throws, so the queue retries only this one. */
+	async "email-send"(env, db, msg) {
+		const status = msg.emailId ? await deliver(env, db, msg.emailId) : null;
+		if (status === "queued") throw new Error("The email wasn't sent. Trying again.");
+		return status ?? "Already handled.";
+	},
+	async "email-new-video"(env, db, msg) {
+		return msg.lessonId ? emailNewVideo(env, db, msg.lessonId) : "No video.";
+	},
+	async "email-inactivity"(env, db) {
+		return emailInactive(env, db);
+	},
+	async "weekly-summary"(env, db) {
+		return weeklySummary(env, db);
+	},
+	async "email-sweep"(env, db) {
+		return sweepEmails(env, db);
 	},
 	/** Copies a lesson's MP4 from R2 to Stream (Stream fetches a signed link). */
 	async "stream-copy"(env, db, msg) {
@@ -310,10 +329,12 @@ export async function queue(batch: MessageBatch<unknown>, env: AppEnv): Promise<
 		const runId = body.runId ?? crypto.randomUUID();
 		body.attempts = message.attempts;
 		try {
-			await db
-				.insert(jobRuns)
-				.values({ id: runId, kind: body.kind!, status: "running" })
-				.onConflictDoUpdate({ target: jobRuns.id, set: { status: "running" } });
+			// email_sends already records each email, so thousands don't fill the job log.
+			if (body.kind !== "email-send")
+				await db
+					.insert(jobRuns)
+					.values({ id: runId, kind: body.kind!, status: "running" })
+					.onConflictDoUpdate({ target: jobRuns.id, set: { status: "running" } });
 			const detail = await handler(env, db, body);
 			await db
 				.update(jobRuns)
