@@ -71,6 +71,13 @@
       "when": 1798050077098,
       "tag": "0009_m6_emails",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1798081510869,
+      "tag": "0010_m7_api_keys",
+      "breakpoints": true
     }
   ]
 }

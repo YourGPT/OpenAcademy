@@ -1,4 +1,5 @@
-import { Eye, EyeOff, Globe, Link2 } from "lucide-react";
+import { Check, Copy, Eye, EyeOff, Globe, Link2 } from "lucide-react";
+import { useState } from "react";
 import { cn } from "@/lib/utils";
 
 export type PillTone = "ok" | "warn" | "info" | "off" | "error";
@@ -139,6 +140,38 @@ export const buttonClass = {
 		"inline-flex h-9 items-center gap-1.5 rounded-lg border bg-white px-3.5 text-sm font-medium text-foreground no-underline hover:bg-zinc-50 disabled:opacity-50",
 	ghost: "inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-zinc-600 hover:bg-zinc-100 disabled:opacity-50",
 };
+
+/** Copies text, and says so for a moment. */
+export function CopyButton({
+	text,
+	label = "Copy",
+	name,
+}: {
+	text: string;
+	label?: string /** What it copies, for screen readers. */;
+	name?: string;
+}) {
+	const [done, setDone] = useState(false);
+	return (
+		<button
+			type="button"
+			aria-label={name && !done ? `${label} ${name}` : undefined}
+			onClick={async () => {
+				await navigator.clipboard.writeText(text);
+				setDone(true);
+				setTimeout(() => setDone(false), 1500);
+			}}
+			className={cn(buttonClass.outline, "h-8 shrink-0 text-[13px]")}
+		>
+			{done ? (
+				<Check className="size-3.5 text-success" aria-hidden="true" />
+			) : (
+				<Copy className="size-3.5" aria-hidden="true" />
+			)}
+			{done ? "Copied" : label}
+		</button>
+	);
+}
 
 export function formatDuration(seconds: number | null | undefined): string {
 	if (!seconds) return "—";

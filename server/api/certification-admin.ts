@@ -4,7 +4,7 @@
  * (search, CSV export, revoke).
  */
 
-import { and, asc, count, desc, eq, inArray, isNotNull, like, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, like, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
 	certificates,
@@ -941,8 +941,20 @@ certificationAdmin.get(
 
 // --- Issued ------------------------------------------------------------------------------------------
 
-export async function issuedRows(db: Db, courseId: string | null, q: string) {
+interface IssuedOptions {
+	/** Only these courses (an editor's), or null for all. */
+	scope?: string[] | null;
+	limit?: number;
+	offset?: number;
+}
+
+function issuedWhere(courseId: string | null, q: string, scope?: string[] | null) {
 	const conditions = [];
+	// One bound value, however many courses.
+	if (scope)
+		conditions.push(
+			sql`${certificates.courseId} IN (SELECT value FROM json_each(${JSON.stringify(scope)}))`,
+		);
 	if (courseId) conditions.push(eq(certificates.courseId, courseId));
 	if (q) {
 		const like_ = `%${q.replace(/[%_]/g, "")}%`;
@@ -954,6 +966,29 @@ export async function issuedRows(db: Db, courseId: string | null, q: string) {
 			),
 		);
 	}
+	return conditions.length ? and(...conditions) : undefined;
+}
+
+export async function issuedCount(
+	db: Db,
+	courseId: string | null,
+	q: string,
+	scope?: string[] | null,
+): Promise<number> {
+	const [row] = await db
+		.select({ n: count() })
+		.from(certificates)
+		.innerJoin(users, eq(users.id, certificates.userId))
+		.where(issuedWhere(courseId, q, scope));
+	return row.n;
+}
+
+export async function issuedRows(
+	db: Db,
+	courseId: string | null,
+	q: string,
+	opts: IssuedOptions = {},
+) {
 	return db
 		.select({
 			id: certificates.id,
@@ -971,9 +1006,10 @@ export async function issuedRows(db: Db, courseId: string | null, q: string) {
 		})
 		.from(certificates)
 		.innerJoin(users, eq(users.id, certificates.userId))
-		.where(conditions.length ? and(...conditions) : undefined)
-		.orderBy(desc(certificates.issuedAt))
-		.limit(500)
+		.where(issuedWhere(courseId, q, opts.scope))
+		.orderBy(desc(certificates.issuedAt), desc(certificates.id))
+		.limit(opts.limit ?? 500)
+		.offset(opts.offset ?? 0)
 		.all();
 }
 

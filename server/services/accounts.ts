@@ -109,6 +109,23 @@ export async function setRole(db: Db, userId: string, role: Role | null, actorId
 	await audit(db, actorId ?? userId, "team.role", userId, { role });
 }
 
+export interface KeyUse {
+	id: string;
+	name: string;
+	via: "api" | "mcp";
+	/** Whether this request has already written to the audit log. */
+	logged: boolean;
+}
+
+/** Requests made with an API key: their database handle, so `audit` can name the key. */
+const keyUses = new WeakMap<Db, KeyUse>();
+
+export function markKeyUse(db: Db, use: Omit<KeyUse, "logged">): KeyUse {
+	const entry = { ...use, logged: false };
+	keyUses.set(db, entry);
+	return entry;
+}
+
 export async function audit(
 	db: Db,
 	actorId: string | null,
@@ -116,7 +133,13 @@ export async function audit(
 	target?: string | null,
 	data?: Record<string, unknown>,
 ) {
-	await db
-		.insert(auditLog)
-		.values({ actorId, action, target: target ?? null, data: data ?? null });
+	const key = keyUses.get(db);
+	if (key) key.logged = true;
+	await db.insert(auditLog).values({
+		actorId,
+		action,
+		target: target ?? null,
+		data: key ? { ...data, apiKey: key.name, via: key.via } : (data ?? null),
+		apiKeyId: key?.id ?? null,
+	});
 }

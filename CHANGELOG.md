@@ -30,6 +30,16 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - Fixed: team invites, handoffs and call notes were always in English, and the exam reminder's link ignored the academy's default language.
 - Tables `email_templates` and `email_sends` (migration `0009`).
 
+### API keys, management API and MCP
+
+- Settings › API keys & MCP (Owners and Admins, `api.manage`): make a named key that is read-only or read and write, with an expiry; see who made it, when it was last used and when it expires; revoke it. The full key is shown once, and only its hash is stored.
+- A key acts as the person who made it, with their current role and course limits. Removing someone from the team revokes their keys for good.
+- A management API at `/api/v1`: courses, lessons, translations, exams, certificates, learners, invites, analytics, audiences, share links, general settings and email switches, with pagination, errors in words, and `openapi.json`.
+- An MCP server at `/api/mcp` with the same operations as tools, for Claude and other AI apps. Read-only keys get only the tools that read.
+- 120 requests a minute per key. Changes made with a key name it in Team activity.
+- Keys can't manage keys, the team, ownership or deploy settings, and never see stored secrets. The SQL database download leaves keys out.
+- Table `api_keys` and column `audit_log.api_key_id` (migration `0010`).
+
 ### Fixes from the retest
 
 - A failed exam shows its result (score, questions missed, tries left) with "Try again" when there's no wait between tries. Before, it went straight back to the start form.

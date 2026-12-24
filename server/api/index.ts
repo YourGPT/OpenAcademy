@@ -3,6 +3,7 @@ import { getDb } from "../db";
 import { siteOrigin } from "../env";
 import { getSession } from "../lib/session";
 import { admin } from "./admin";
+import { apiKeysAdmin } from "./api-keys";
 import { auth } from "./auth";
 import { beforeCall } from "./before-call";
 import { certification } from "./certification";
@@ -15,6 +16,7 @@ import { learning } from "./learning";
 import { me } from "./me";
 import { setup } from "./setup";
 import { apiError, type HonoEnv } from "./types";
+import { mcp, v1 } from "./v1";
 
 export const api = new Hono<HonoEnv>();
 
@@ -26,6 +28,8 @@ api.use("*", async (c, next) => {
 	// Webhooks from booking tools come from their servers, with a token and a signature instead.
 	// So does an email app's own Unsubscribe button, with a signed link.
 	const path = new URL(c.req.url).pathname;
+	// The management API and MCP take an API key, and never the session cookie.
+	if (path.startsWith("/api/v1/") || path === "/api/mcp") return next();
 	const hook = path.startsWith("/api/hooks/") || path === "/api/email/unsubscribe";
 	if (!hook && c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.method !== "OPTIONS") {
 		const origin = c.req.header("origin");
@@ -52,6 +56,9 @@ api.route("/admin", certificationAdmin);
 api.route("/admin", growth);
 api.route("/admin", customize);
 api.route("/admin", emailsAdmin);
+api.route("/admin", apiKeysAdmin);
+api.route("/v1", v1);
+api.route("/mcp", mcp);
 api.route("/email", emails);
 api.route("/", beforeCall);
 

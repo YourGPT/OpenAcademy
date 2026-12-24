@@ -49,6 +49,8 @@ export interface LearnerQuery {
 	source?: string;
 	lang?: string;
 	page?: number;
+	/** Rows per page, LEARNERS_PAGE by default. */
+	perPage?: number;
 }
 
 export const LEARNERS_PAGE = 25;
@@ -64,7 +66,8 @@ export async function learnerList(db: Db, query: LearnerQuery) {
 		.filter((f) => !q || f.email.includes(q) || (f.name ?? "").toLowerCase().includes(q))
 		.sort((a, b) => (lastActive(b) ?? b.createdAt) - (lastActive(a) ?? a.createdAt));
 	const page = Math.max(1, Math.floor(query.page ?? 1));
-	const rows = filtered.slice((page - 1) * LEARNERS_PAGE, page * LEARNERS_PAGE).map((f) => {
+	const perPage = query.perPage ?? LEARNERS_PAGE;
+	const rows = filtered.slice((page - 1) * perPage, page * perPage).map((f) => {
 		const cur = currentCourse(f);
 		return {
 			id: f.id,
@@ -83,7 +86,7 @@ export async function learnerList(db: Db, query: LearnerQuery) {
 		total: facts.length,
 		matching: filtered.length,
 		page,
-		pages: Math.max(1, Math.ceil(filtered.length / LEARNERS_PAGE)),
+		pages: Math.max(1, Math.ceil(filtered.length / perPage)),
 		languages: [...new Set(facts.map((f) => f.watchLocale))].sort(),
 	};
 }

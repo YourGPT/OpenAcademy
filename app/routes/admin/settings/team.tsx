@@ -73,6 +73,7 @@ const GRID: [string, Cell[]][] = [
 	["Code components and custom code", [Y(), Y(), N, N, N]],
 	["Appearance, templates and general settings", [Y(), Y(), N, N, N]],
 	["Emails and their templates", [Y(), Y(), N, N, N]],
+	["API keys and MCP", [Y(), Y(), N, N, N]],
 	["Team members", [Y(), Y("Not the owner"), N, N, N]],
 	["Deploy settings and ownership", [Y(), N, N, N, N]],
 ];
@@ -714,7 +715,7 @@ export default function TeamSettings({ loaderData: d }: Route.ComponentProps) {
 						</DialogTitle>
 						<DialogDescription>
 							{confirm?.kind === "remove"
-								? "They lose access to the admin at once. Their learner account, progress and certificates stay."
+								? "They lose access to the admin at once, and their API keys are revoked. Their learner account, progress and certificates stay."
 								: confirm?.kind === "owner"
 									? "They get deploy settings and ownership. You become an Admin."
 									: "The link in their email stops working."}

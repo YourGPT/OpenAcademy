@@ -203,6 +203,44 @@ Give an audience a webhook URL (any tool that takes JSON, an n8n Webhook node, a
 
 Team notices go to the contact email in Settings › General. The default texts are in `locales/emails/`.
 
+## API and MCP
+
+Manage the academy from your own scripts, or from an AI app such as Claude. Owners and Admins make keys in **Settings › API keys & MCP**.
+
+- **A key** is read-only, or read and write, and expires after 30, 90 or 365 days, or never. It's shown once; the database keeps only its SHA-256 hash.
+- **It acts as the person who made it**, with the role and courses they have at that moment. It's revoked when they leave the team, and can be revoked on the page at any time.
+- **It can't** change API keys, team members, ownership or deploy settings, export the database, or read webhook addresses and other secrets.
+- **Limits:** 120 requests a minute per key, and 20 calls an hour to invite learners.
+- Changes made with a key are listed on the page and in Team activity, with the key's name.
+
+A read-only key still sees learners' names and emails. Keep keys out of code and chats.
+
+### HTTP API
+
+```bash
+curl https://academy.example.com/api/v1/courses -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+`/api/v1` covers courses, lessons, translations, exams, certificates, learners, invites, analytics, audiences (read only), share links, general settings and email switches. `/api/v1/openapi.json` describes every endpoint and needs no key.
+
+- Answers are `{ "ok": true, "data": … }`. Lists take `page` and `perPage` (100 at most) and add `pagination`.
+- Errors are `{ "ok": false, "error": "not_found", "message": "…" }` with a matching HTTP status. `invalid_input` adds `issues`, one per field. A 429 has a `Retry-After` header.
+- `PATCH` changes only the fields you send.
+
+Videos are uploaded in the admin, not through the API.
+
+### MCP
+
+The same operations are tools of an MCP server at `/api/mcp` (Streamable HTTP, with the key as a bearer token). With a read-only key, an AI app sees only the tools that read. Tools that delete, revoke or change settings are marked destructive, so apps can ask you first.
+
+```bash
+claude mcp add --transport http academy https://academy.example.com/api/mcp --header "Authorization: Bearer YOUR_API_KEY"
+```
+
+In the Claude app, add a custom connector with that address, and put `Authorization` with `Bearer YOUR_API_KEY` under request headers. Claude connects from the internet, so this needs a deployed academy.
+
+The server speaks MCP 2026-07-28, 2025-11-25 and 2025-06-18. To add an operation, add an entry to `server/api/v1/operations.ts`: it becomes an endpoint, a tool and part of `openapi.json`.
+
 ## Roles
 
 | Role    | Can                                                            |
