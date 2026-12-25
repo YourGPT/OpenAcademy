@@ -3,7 +3,7 @@ import { siteOrigin } from "@server/env";
 import { can, canManageRole, ROLE_LABELS } from "@server/lib/permissions";
 import { type KeyStatus, listKeys } from "@server/services/api-keys";
 import { teamActivity } from "@server/services/team";
-import { KeyRound, Loader2, Plus } from "lucide-react";
+import { KeyRound, Loader2, Pencil, Plus } from "lucide-react";
 import { useState } from "react";
 import { redirect, useRevalidator } from "react-router";
 import { toast } from "sonner";
@@ -73,7 +73,9 @@ const EXPIRY = [
 const ERRORS: Record<string, string> = {
 	name_required: "Give the key a name.",
 	too_many_keys: "There are 50 active keys already. Revoke one you don't use first.",
-	forbidden: "Only the Owner can revoke the Owner's keys.",
+	forbidden: "Only the Owner can change the Owner's keys.",
+	key_revoked: "This key is revoked, so it can't be renamed.",
+	not_found: "This key is gone. Reload the page.",
 };
 
 const errorText = (error: unknown) =>
@@ -95,7 +97,13 @@ export default function ApiSettings({ loaderData: d }: Route.ComponentProps) {
 	const [creating, setCreating] = useState(false);
 	const [made, setMade] = useState<{ name: string; token: string } | null>(null);
 	const [revoking, setRevoking] = useState<KeyItem | null>(null);
+	const [renaming, setRenaming] = useState<KeyItem | null>(null);
 	const [busy, setBusy] = useState(false);
+
+	/** Your own keys, and those of people whose role you can manage. The API checks it too. */
+	const canChange = (k: KeyItem) =>
+		k.status !== "revoked" &&
+		(k.creator.id === d.me.id || !k.creator.role || canManageRole(d.me.role, k.creator.role));
 
 	async function revoke(key: KeyItem) {
 		setBusy(true);
@@ -158,13 +166,13 @@ export default function ApiSettings({ loaderData: d }: Route.ComponentProps) {
 										(h) => (
 											<th
 												key={h}
-												className="px-4 py-2 text-start font-medium"
+												className="px-3 py-2 first:ps-4 last:pe-4 text-start font-medium"
 											>
 												{h}
 											</th>
 										),
 									)}
-									<th className="px-4 py-2">
+									<th className="sticky end-0 bg-zinc-50 px-3 py-2 first:ps-4 last:pe-4">
 										<span className="sr-only">Actions</span>
 									</th>
 								</tr>
@@ -172,10 +180,28 @@ export default function ApiSettings({ loaderData: d }: Route.ComponentProps) {
 							<tbody>
 								{d.keys.map((k) => (
 									<tr key={k.id} className="border-t">
-										<td className="px-4 py-3">
+										<td className="min-w-44 px-3 py-3 first:ps-4 last:pe-4">
 											<span className="flex flex-col gap-0.5">
 												<span className="flex flex-wrap items-center gap-2 text-sm font-medium">
-													{k.name}
+													<span className="flex min-w-0 items-start gap-1">
+														<span className="min-w-0 wrap-anywhere">
+															{k.name}
+														</span>
+														{canChange(k) ? (
+															<button
+																type="button"
+																title="Rename"
+																aria-label={`Rename ${k.name}`}
+																onClick={() => setRenaming(k)}
+																className="-my-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-zinc-100 hover:text-foreground"
+															>
+																<Pencil
+																	className="size-3.5"
+																	aria-hidden="true"
+																/>
+															</button>
+														) : null}
+													</span>
 													{k.status !== "active" ? (
 														<Pill tone={STATUS[k.status].tone}>
 															{STATUS[k.status].label}
@@ -187,12 +213,14 @@ export default function ApiSettings({ loaderData: d }: Route.ComponentProps) {
 												</code>
 											</span>
 										</td>
-										<td className="whitespace-nowrap px-4 py-3">
+										<td className="whitespace-nowrap px-3 py-3 first:ps-4 last:pe-4">
 											{ACCESS_LABEL[k.access]}
 										</td>
-										<td className="px-4 py-3">
+										<td className="min-w-40 px-3 py-3 first:ps-4 last:pe-4">
 											<span className="flex flex-col">
-												<span>{k.creator.name}</span>
+												<span className="wrap-anywhere">
+													{k.creator.name}
+												</span>
 												<span className="text-xs text-muted-foreground">
 													{k.creator.role
 														? ROLE_LABELS[k.creator.role]
@@ -201,25 +229,24 @@ export default function ApiSettings({ loaderData: d }: Route.ComponentProps) {
 												</span>
 											</span>
 										</td>
-										<td className="whitespace-nowrap px-4 py-3 text-zinc-600">
+										<td className="whitespace-nowrap px-3 py-3 first:ps-4 last:pe-4 text-zinc-600">
 											{day(k.lastUsedAt, "Never")}
 										</td>
-										<td className="whitespace-nowrap px-4 py-3 text-zinc-600">
+										<td className="whitespace-nowrap px-3 py-3 first:ps-4 last:pe-4 text-zinc-600">
 											{day(k.expiresAt, "Never")}
 										</td>
-										<td className="px-4 py-3 text-end">
-											{k.status !== "revoked" &&
-											(k.creator.id === d.me.id ||
-												!k.creator.role ||
-												canManageRole(d.me.role, k.creator.role)) ? (
-												<button
-													type="button"
-													aria-label={`Revoke ${k.name}`}
-													onClick={() => setRevoking(k)}
-													className="inline-flex h-8 items-center rounded-lg border bg-white px-3 text-[13px] font-medium text-red-700 hover:bg-red-50"
-												>
-													Revoke
-												</button>
+										<td className="sticky end-0 bg-white px-3 py-3 first:ps-4 last:pe-4">
+											{canChange(k) ? (
+												<span className="flex justify-end">
+													<button
+														type="button"
+														aria-label={`Revoke ${k.name}`}
+														onClick={() => setRevoking(k)}
+														className="inline-flex h-8 items-center rounded-lg border bg-white px-3 text-[13px] font-medium text-red-700 hover:bg-red-50"
+													>
+														Revoke
+													</button>
+												</span>
 											) : null}
 										</td>
 									</tr>
@@ -232,6 +259,13 @@ export default function ApiSettings({ loaderData: d }: Route.ComponentProps) {
 						Make one to connect a script or an AI app.
 					</EmptyState>
 				)}
+				{d.keys.length ? (
+					<p className="m-0 text-[13px] leading-normal text-muted-foreground">
+						A full key is shown only once, when it's made, because the academy doesn't
+						keep it. The start of each key is here so you can tell which one an app
+						uses. Lost a key? Revoke it and make a new one.
+					</p>
+				) : null}
 			</section>
 
 			<Connect mcpUrl={d.mcpUrl} apiUrl={d.apiUrl} />
@@ -254,8 +288,9 @@ export default function ApiSettings({ loaderData: d }: Route.ComponentProps) {
 						<DialogHeader>
 							<DialogTitle>Copy your key now</DialogTitle>
 							<DialogDescription>
-								This is the only time “{made.name}” is shown in full. Keep it like a
-								password: anyone who has it can use it.
+								This is the only time{" "}
+								<span className="wrap-anywhere">“{made.name}”</span> is shown in
+								full. Keep it like a password: anyone who has it can use it.
 							</DialogDescription>
 						</DialogHeader>
 						<Snippet name="the key" text={made.token} />
@@ -279,11 +314,27 @@ export default function ApiSettings({ loaderData: d }: Route.ComponentProps) {
 				) : null}
 			</Dialog>
 
+			<Dialog open={Boolean(renaming)} onOpenChange={(open) => !open && setRenaming(null)}>
+				{renaming ? (
+					<RenameForm
+						key={renaming.id}
+						item={renaming}
+						onCancel={() => setRenaming(null)}
+						onDone={async () => {
+							setRenaming(null);
+							await revalidator.revalidate();
+						}}
+					/>
+				) : null}
+			</Dialog>
+
 			<Dialog open={Boolean(revoking)} onOpenChange={(open) => !open && setRevoking(null)}>
 				{revoking ? (
 					<DialogContent>
 						<DialogHeader>
-							<DialogTitle>Revoke “{revoking.name}”?</DialogTitle>
+							<DialogTitle className="leading-snug wrap-anywhere">
+								Revoke “{revoking.name}”?
+							</DialogTitle>
 							<DialogDescription>
 								Scripts and AI apps that use it stop working at once. This can't be
 								undone.
@@ -313,6 +364,70 @@ export default function ApiSettings({ loaderData: d }: Route.ComponentProps) {
 				) : null}
 			</Dialog>
 		</>
+	);
+}
+
+function RenameForm({
+	item,
+	onCancel,
+	onDone,
+}: {
+	item: KeyItem;
+	onCancel: () => void;
+	onDone: () => void;
+}) {
+	const [name, setName] = useState(item.name);
+	const [busy, setBusy] = useState(false);
+
+	async function save(e: React.FormEvent) {
+		e.preventDefault();
+		setBusy(true);
+		try {
+			await api(`/admin/api-keys/${item.id}`, { method: "PATCH", body: { name } });
+			toast.success("The key is renamed.");
+			onDone();
+		} catch (error) {
+			toast.error(errorText(error));
+			setBusy(false);
+		}
+	}
+
+	return (
+		<DialogContent>
+			<form onSubmit={save} className="flex min-w-0 flex-col gap-4">
+				<DialogHeader>
+					<DialogTitle>Rename key</DialogTitle>
+					<DialogDescription>
+						Only the name changes. Scripts and AI apps that use the key keep working.
+					</DialogDescription>
+				</DialogHeader>
+				<Field label="Name" htmlFor="rename-key">
+					<input
+						id="rename-key"
+						className={inputClass}
+						value={name}
+						maxLength={60}
+						required
+						onChange={(e) => setName(e.target.value)}
+					/>
+				</Field>
+				<DialogFooter>
+					<button type="button" onClick={onCancel} className={buttonClass.outline}>
+						Cancel
+					</button>
+					<button
+						type="submit"
+						disabled={busy || !name.trim()}
+						className={buttonClass.primary}
+					>
+						{busy ? (
+							<Loader2 className="size-4 animate-spin" aria-hidden="true" />
+						) : null}
+						Save
+					</button>
+				</DialogFooter>
+			</form>
+		</DialogContent>
 	);
 }
 

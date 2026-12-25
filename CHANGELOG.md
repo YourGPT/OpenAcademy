@@ -77,6 +77,13 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - The Pages list shows the day and time a page goes live, in your time zone, and its legend explains every language chip.
 - The default footer's "Certificates" link opens My learning, where learners find their own, instead of the page that checks one. Footers already saved in Appearance keep their link: change it there.
 
+### Fixes from GitHub issues
+
+- The admin's tabs open faster. Each one now reads the database in one go, where Overview made 16 trips in a row and Certification up to 32 with 13 courses, and more courses no longer add trips. The Overview also skips the storage checks it never showed. README: how to run the Worker near its database ([#12](https://github.com/YourGPT/OpenAcademy/issues/12)).
+- Opening an admin tab marks it at once and shows placeholders until it's ready, in Settings too ([#14](https://github.com/YourGPT/OpenAcademy/issues/14)).
+- Sign-in codes: a request that's refused no longer uses up the hourly limit, and codes that no email sender could deliver are counted apart (20 an hour), so an admin who's still setting up email isn't locked out. The sign-in and setup pages say when to try again, and say so when the email wasn't sent instead of "Check your email" ([#9](https://github.com/YourGPT/OpenAcademy/issues/9)).
+- API keys can be renamed. A long name wraps, so Revoke is always in reach, on phones too, and stays inside the dialogs. The list says why a full key can't be shown again ([#11](https://github.com/YourGPT/OpenAcademy/issues/11)).
+
 ## 1.2.1 (unreleased): fixes from the UI test pass
 
 - Switching language from the account menu after signing in on the home page went to `/es/_` and an error page. Data requests for `/` and other paths ending in a slash (`/_.data`) are now read correctly, and the switch uses the address bar.

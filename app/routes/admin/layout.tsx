@@ -1,6 +1,7 @@
 import { getAppContext } from "@server/context";
 import { can } from "@server/lib/permissions";
 import { data, Outlet, redirect } from "react-router";
+import { PageOrSkeleton } from "@/components/admin/loading";
 import { AdminShell } from "@/components/admin/shell";
 import { pagePath } from "@/lib/paths";
 import type { Route } from "./+types/layout";
@@ -31,7 +32,9 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
 			academyName={loaderData.academyName}
 			logoUrl={loaderData.logoUrl}
 		>
-			<Outlet />
+			<PageOrSkeleton frame="admin">
+				<Outlet />
+			</PageOrSkeleton>
 		</AdminShell>
 	);
 }

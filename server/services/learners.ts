@@ -3,7 +3,7 @@
  * `learnerFacts` reads everyone in a few queries; the Learners page and audience rules use it.
  */
 import type { MeetingInfo } from "../../db/schema";
-import type { Db } from "../db";
+import { type Db, readTogether } from "../db";
 
 export type Source = "website" | "call" | "invite" | "link";
 
@@ -59,81 +59,92 @@ export async function learnerFacts(
 	const filter = opts.userIds?.length
 		? ` AND id IN (${opts.userIds.map(() => "?").join(",")})`
 		: "";
-	const userRows = await db.$client
-		.prepare(
+	// Read together, so a list of learners costs one trip to the database.
+	const [users, totals, ...rest] = await readTogether<
+		[
+			{
+				id: string;
+				email: string;
+				name: string | null;
+				locale: string;
+				source: Source;
+				source_link_id: string | null;
+				news_opt_in: number;
+				created_at: number;
+				last_sign_in_at: number | null;
+				last_active_at: number | null;
+			}[],
+			{ course_id: string; n: number }[],
+			{
+				user_id: string;
+				course_id: string;
+				done: number;
+				watched: number;
+				last_at: number;
+				last_done: number | null;
+			}[],
+			{ user_id: string; locale: string; at: number }[],
+			{ user_id: string; course_id: string }[],
+			{
+				user_id: string;
+				course_id: string;
+				id: string;
+				revoked_at: number | null;
+				expires_at: number | null;
+			}[],
+			{ user_id: string; n: number }[],
+			{
+				user_id: string;
+				id: string;
+				slug: string;
+				meeting_at: number | null;
+				meeting: string | null;
+				opened_at: number | null;
+				cancelled_at: number | null;
+				created_at: number;
+			}[],
+		]
+	>(
+		db,
+		[
 			`SELECT id, email, name, locale, source, source_link_id, news_opt_in, created_at, last_sign_in_at, last_active_at
 			 FROM users WHERE role IS NULL${filter}`,
-		)
-		.bind(...(opts.userIds ?? []))
-		.all<{
-			id: string;
-			email: string;
-			name: string | null;
-			locale: string;
-			source: Source;
-			source_link_id: string | null;
-			news_opt_in: number;
-			created_at: number;
-			last_sign_in_at: number | null;
-			last_active_at: number | null;
-		}>();
-	const users = userRows.results ?? [];
-	if (!users.length) return [];
-	const ids = new Set(users.map((u) => u.id));
-	const all = async <T>(q: string) =>
-		((await db.$client.prepare(q).all<T>()).results ?? []).filter((r) =>
-			ids.has((r as { user_id: string }).user_id),
-		);
-
-	const [totals, perCourse, locales, passes, certs, questions, bookings] = await Promise.all([
-		db.$client
-			.prepare(
-				"SELECT course_id, COUNT(*) AS n FROM lessons WHERE status = 'published' GROUP BY course_id",
-			)
-			.all<{ course_id: string; n: number }>(),
-		all<{
-			user_id: string;
-			course_id: string;
-			done: number;
-			watched: number;
-			last_at: number;
-			last_done: number | null;
-		}>(
+			...(opts.userIds ?? []),
+		],
+		[
+			"SELECT course_id, COUNT(*) AS n FROM lessons WHERE status = 'published' GROUP BY course_id",
+		],
+		[
 			`SELECT p.user_id AS user_id, l.course_id AS course_id,
 			 SUM(CASE WHEN p.completed_at IS NOT NULL AND l.status = 'published' THEN 1 ELSE 0 END) AS done,
 			 SUM(p.watched_sec) AS watched, MAX(p.updated_at) AS last_at, MAX(p.completed_at) AS last_done
 			 FROM progress p JOIN lessons l ON l.id = p.lesson_id GROUP BY p.user_id, l.course_id`,
-		),
-		all<{ user_id: string; locale: string; at: number }>(
+		],
+		[
 			"SELECT user_id, locale, MAX(updated_at) AS at FROM progress WHERE locale IS NOT NULL GROUP BY user_id, locale",
-		),
-		all<{ user_id: string; course_id: string }>(
+		],
+		[
 			"SELECT DISTINCT a.user_id AS user_id, e.course_id AS course_id FROM exam_attempts a JOIN exams e ON e.id = a.exam_id WHERE a.passed = 1",
-		),
-		all<{
-			user_id: string;
-			course_id: string;
-			id: string;
-			revoked_at: number | null;
-			expires_at: number | null;
-		}>("SELECT user_id, course_id, id, revoked_at, expires_at FROM certificates"),
-		all<{ user_id: string; n: number }>(
+		],
+		["SELECT user_id, course_id, id, revoked_at, expires_at FROM certificates"],
+		[
 			"SELECT user_id, COUNT(*) AS n FROM tutor_questions WHERE user_id IS NOT NULL GROUP BY user_id",
-		),
-		all<{
-			user_id: string;
-			id: string;
-			slug: string;
-			meeting_at: number | null;
-			meeting: string | null;
-			opened_at: number | null;
-			cancelled_at: number | null;
-			created_at: number;
-		}>(
+		],
+		[
 			"SELECT user_id, id, slug, meeting_at, meeting, opened_at, cancelled_at, created_at FROM share_links WHERE kind = 'personal' AND user_id IS NOT NULL ORDER BY created_at",
-		),
-	]);
-	const total = new Map((totals.results ?? []).map((t) => [t.course_id, t.n]));
+		],
+	);
+	if (!users.length) return [];
+	const ids = new Set(users.map((u) => u.id));
+	const theirs = <T extends { user_id: string }>(rows: T[]) =>
+		rows.filter((r) => ids.has(r.user_id));
+	const perCourse = theirs(rest[0]);
+	const locales = theirs(rest[1]);
+	const passes = theirs(rest[2]);
+	const certs = theirs(rest[3]);
+	const questions = theirs(rest[4]);
+	const bookings = theirs(rest[5]);
+	const total = new Map(totals.map((t) => [t.course_id, t.n]));
 	const now = Date.now();
 	const facts = new Map<string, LearnerFacts>();
 	for (const u of users) {

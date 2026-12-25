@@ -35,6 +35,16 @@ An open-source video academy with an AI tutor beside every lesson. It runs entir
 
 If the code doesn't arrive, open **Workers & Pages › yourgpt-academy › Logs** in the Cloudflare dashboard. While no email sender works, the code is written there.
 
+### If the admin feels slow
+
+The database is in one region, and every page waits for it at least once. If you're far from it, turn on Cloudflare's [Smart Placement](https://developers.cloudflare.com/workers/configuration/placement/), which runs the Worker near the database when that's faster. Add this to `wrangler.jsonc` and deploy:
+
+```jsonc
+"placement": { "mode": "smart" }
+```
+
+Cloudflare measures real traffic first, so it can take about 15 minutes to have an effect, and it only picks places your Worker has already had visitors from.
+
 ### Turn on uploads
 
 Admins upload videos from their browser straight to R2, through links that work for 15 minutes. The Deploy button can't create the R2 API token this needs, so add it yourself:
@@ -51,7 +61,9 @@ Codes are sent through the first of these that works:
 
 1. **Cloudflare Email Sending**, through the `EMAIL` binding. `EMAIL_FROM` must be on a domain you've onboarded.
 2. **`SMTP_URL`**, a secret such as `smtps://user:password@smtp.example.com:465` (TLS) or `smtp://user:password@smtp.example.com:587` (STARTTLS).
-3. **The Worker's logs**, when neither can send.
+3. **The Worker's logs**, when neither can send. The sign-in and setup pages then say that no email went out.
+
+Each address can get 6 codes an hour, and up to 20 more when no sender works. A request that's refused doesn't count, and the page says when to try again.
 
 **Settings › System › Send a test code to me** shows which one worked. What the academy sends, and when, is under [Emails](#emails).
 

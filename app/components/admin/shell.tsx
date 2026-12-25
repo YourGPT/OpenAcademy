@@ -14,7 +14,8 @@ import {
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { ADMIN_SECTIONS, type AdminSection } from "./nav";
+import { ADMIN_SECTIONS, type AdminSection, isSection } from "./nav";
+import { usePendingPath } from "./pending";
 
 export function visibleSections(sections: AdminSection[], role: Role | null): AdminSection[] {
 	return sections.filter((s) => s.permissions.some((p) => can(role, p)));
@@ -34,6 +35,8 @@ function SidebarNav({
 	onNavigate?: () => void;
 }) {
 	const navigate = useNavigate();
+	// The clicked item is marked at once, not when its page is ready.
+	const pending = usePendingPath();
 	const items = visibleSections(ADMIN_SECTIONS, user.role);
 	const groups = ["Platform", "Workspace"] as const;
 
@@ -89,7 +92,7 @@ function SidebarNav({
 									className={({ isActive }) =>
 										cn(
 											"flex h-8 items-center gap-2 rounded-md px-2 text-sm no-underline",
-											isActive
+											(pending ? isSection(item, pending) : isActive)
 												? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
 												: "text-sidebar-foreground hover:bg-zinc-100",
 										)

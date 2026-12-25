@@ -12,12 +12,12 @@ import {
 import type { Db } from "../db";
 
 export async function translationTable(db: Db) {
-	const courseRows = await db.select().from(courses).orderBy(asc(courses.position)).all();
-	const lessonRows = await db.select().from(lessons).orderBy(asc(lessons.position)).all();
 	// Every lesson and chapter is in the table, so these read whole tables: an ID list would pass
 	// D1's 100-value limit once the academy has 100 chapters.
-	const [ct, lt, chapterRows, media, cht] = await Promise.all([
-		db.select().from(courseTranslations).all(),
+	const [courseRows, lessonRows, ct, lt, chapterRows, media, cht] = await db.batch([
+		db.select().from(courses).orderBy(asc(courses.position)),
+		db.select().from(lessons).orderBy(asc(lessons.position)),
+		db.select().from(courseTranslations),
 		db
 			.select({
 				lessonId: lessonTranslations.lessonId,
@@ -25,18 +25,16 @@ export async function translationTable(db: Db) {
 				title: lessonTranslations.title,
 				description: lessonTranslations.description,
 			})
-			.from(lessonTranslations)
-			.all(),
-		db.select().from(chapters).orderBy(asc(chapters.position)).all(),
+			.from(lessonTranslations),
+		db.select().from(chapters).orderBy(asc(chapters.position)),
 		db
 			.select({
 				lessonId: lessonMedia.lessonId,
 				kind: lessonMedia.kind,
 				locale: lessonMedia.locale,
 			})
-			.from(lessonMedia)
-			.all(),
-		db.select().from(chapterTranslations).all(),
+			.from(lessonMedia),
+		db.select().from(chapterTranslations),
 	]);
 	const byLocale = <T extends { locale: string }>(rows: T[]) =>
 		Object.fromEntries(rows.map((r) => [r.locale, r]));

@@ -35,11 +35,12 @@ export async function loader({ context, request }: Route.LoaderArgs) {
 		lang: p.get("lang") ?? "",
 		page: Number(p.get("page") ?? 1) || 1,
 	};
-	const list = await learnerList(db, query);
+	const courseList = listCourses(db, "en");
+	const list = await learnerList(db, query, courseList);
 	const selectedId = p.get("id") ?? list.rows[0]?.id ?? null;
 	const [selected, courses] = await Promise.all([
-		selectedId ? learnerDetail(env, db, selectedId) : null,
-		listCourses(db, "en"),
+		selectedId ? learnerDetail(env, db, selectedId, courseList) : null,
+		courseList,
 	]);
 	return {
 		...list,

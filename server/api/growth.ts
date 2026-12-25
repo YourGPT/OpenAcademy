@@ -3,7 +3,7 @@
  * send now, CSV, the events webhook), Share links and the "Before your call" page settings.
  */
 
-import { and, desc, eq, isNotNull } from "drizzle-orm";
+import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { audienceSends, audiences, courses, pages, shareLinks } from "../../db/schema";
 import { LOCALES } from "../../locales";
@@ -56,9 +56,16 @@ export interface LearnerQuery {
 
 export const LEARNERS_PAGE = 25;
 
+type CourseList = ReturnType<typeof listCourses>;
+
 /** The Learners table: filtered, newest activity first, one page. */
-export async function learnerList(db: Db, query: LearnerQuery) {
-	const [facts, list] = await Promise.all([learnerFacts(db), listCourses(db, "en")]);
+export async function learnerList(
+	db: Db,
+	query: LearnerQuery,
+	/** For a page that shows the courses too, so they're read once. */
+	courses: CourseList = listCourses(db, "en"),
+) {
+	const [facts, list] = await Promise.all([learnerFacts(db), courses]);
 	const titles = new Map(list.map((c) => [c.id, c.title]));
 	const q = (query.q ?? "").trim().toLowerCase();
 	const filtered = facts
@@ -93,11 +100,15 @@ export async function learnerList(db: Db, query: LearnerQuery) {
 }
 
 /** One learner's side panel. */
-export async function learnerDetail(env: AppEnv, db: Db, userId: string) {
-	const [f] = await learnerFacts(db, { userIds: [userId] });
-	if (!f) return null;
-	const [list, site, calls] = await Promise.all([
-		listCourses(db, "en"),
+export async function learnerDetail(
+	env: AppEnv,
+	db: Db,
+	userId: string,
+	courses: CourseList = listCourses(db, "en"),
+) {
+	const [[f], list, site, calls, questions] = await Promise.all([
+		learnerFacts(db, { userIds: [userId] }),
+		courses,
 		getSiteInfo(db),
 		db
 			.select({ meetingAt: shareLinks.meetingAt, focus: shareLinks.focus })
@@ -105,23 +116,24 @@ export async function learnerDetail(env: AppEnv, db: Db, userId: string) {
 			.where(and(eq(shareLinks.userId, userId), isNotNull(shareLinks.focus)))
 			.orderBy(desc(shareLinks.createdAt))
 			.all(),
-	]);
-	const titles = new Map(list.map((c) => [c.id, c]));
-	const questions = await db.$client
-		.prepare(
-			`SELECT q.question, q.at_sec, l.slug AS lesson_slug, l.position, l.course_id, ch.position AS chapter
+		db.$client
+			.prepare(
+				`SELECT q.question, q.at_sec, l.slug AS lesson_slug, l.position, l.course_id, ch.position AS chapter
 			 FROM tutor_questions q LEFT JOIN lessons l ON l.id = q.lesson_id LEFT JOIN chapters ch ON ch.id = q.chapter_id
-			 WHERE q.user_id = ?1 ORDER BY q.created_at DESC LIMIT 8`,
-		)
-		.bind(userId)
-		.all<{
-			question: string;
-			at_sec: number | null;
-			lesson_slug: string | null;
-			position: number | null;
-			course_id: string | null;
-			chapter: number | null;
-		}>();
+				 WHERE q.user_id = ?1 ORDER BY q.created_at DESC LIMIT 8`,
+			)
+			.bind(userId)
+			.all<{
+				question: string;
+				at_sec: number | null;
+				lesson_slug: string | null;
+				position: number | null;
+				course_id: string | null;
+				chapter: number | null;
+			}>(),
+	]);
+	if (!f) return null;
+	const titles = new Map(list.map((c) => [c.id, c]));
 	return {
 		id: f.id,
 		name: f.name,
@@ -318,18 +330,26 @@ growth.post("/learners/invite", requirePermission("learners.view"), async (c) =>
 // --- Audiences -----------------------------------------------------------------------------------
 
 export async function audienceList(db: Db) {
-	const facts = await learnerFacts(db);
-	const rows = await db.select().from(audiences).orderBy(audiences.createdAt).all();
+	const [facts, [rows, lastSends], counts, eventsWebhook] = await Promise.all([
+		learnerFacts(db),
+		db.batch([
+			db.select().from(audiences).orderBy(audiences.createdAt),
+			// The latest send of each audience.
+			db
+				.select()
+				.from(audienceSends)
+				.where(
+					sql`${audienceSends.id} IN (SELECT (SELECT s.id FROM audience_sends s
+						WHERE s.audience_id = a.id ORDER BY s.created_at DESC LIMIT 1) FROM audiences a)`,
+				),
+		]),
+		eventCounts(db, Date.now() - 30 * 86_400_000),
+		getSetting(db, "events.webhook"),
+	]);
 	const out = [];
 	for (const a of rows) {
 		const { people, emailable } = await members(db, a, facts);
-		const last = await db
-			.select()
-			.from(audienceSends)
-			.where(eq(audienceSends.audienceId, a.id))
-			.orderBy(desc(audienceSends.createdAt))
-			.limit(1)
-			.get();
+		const last = lastSends.find((s) => s.audienceId === a.id);
 		out.push({
 			id: a.id,
 			name: a.name,
@@ -357,7 +377,6 @@ export async function audienceList(db: Db) {
 				: null,
 		});
 	}
-	const counts = await eventCounts(db, Date.now() - 30 * 86_400_000);
 	return {
 		audiences: out,
 		learners: facts.length,
@@ -367,7 +386,7 @@ export async function audienceList(db: Db) {
 			when,
 			count: counts[type] ?? 0,
 		})),
-		eventsWebhook: await getSetting(db, "events.webhook"),
+		eventsWebhook,
 	};
 }
 
@@ -548,14 +567,20 @@ growth.put("/events-webhook", requirePermission("audiences.manage"), async (c) =
 
 // --- Share links ------------------------------------------------------------------------------------
 
-export async function shareLinkList(env: AppEnv, db: Db) {
-	const rows = await db
-		.select()
-		.from(shareLinks)
-		.where(eq(shareLinks.kind, "link"))
-		.orderBy(shareLinks.createdAt)
-		.all();
-	const list = await listCourses(db, "en");
+export async function shareLinkList(
+	env: AppEnv,
+	db: Db,
+	courses: CourseList = listCourses(db, "en"),
+) {
+	const [rows, list] = await Promise.all([
+		db
+			.select()
+			.from(shareLinks)
+			.where(eq(shareLinks.kind, "link"))
+			.orderBy(shareLinks.createdAt)
+			.all(),
+		courses,
+	]);
 	const titles = new Map(list.map((x) => [x.id, x.title]));
 	return rows.map((l) => ({
 		id: l.id,

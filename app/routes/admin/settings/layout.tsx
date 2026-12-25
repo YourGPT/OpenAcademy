@@ -1,6 +1,8 @@
 import { getAppContext } from "@server/context";
 import { data, NavLink, Outlet, useLoaderData, useMatches } from "react-router";
-import { SETTINGS_SECTIONS } from "@/components/admin/nav";
+import { PageOrSkeleton } from "@/components/admin/loading";
+import { isSection, SETTINGS_SECTIONS } from "@/components/admin/nav";
+import { inSettings, usePendingPath } from "@/components/admin/pending";
 import { AdminHeader, visibleSections } from "@/components/admin/shell";
 import { cn } from "@/lib/utils";
 import type { Route } from "./+types/layout";
@@ -18,7 +20,10 @@ export default function SettingsLayout() {
 	const { sections } = useLoaderData<typeof loader>();
 	const matches = useMatches();
 	const leaf = matches[matches.length - 1];
-	const slug = leaf?.pathname.replace(/^\/admin\/settings\/?/, "").split("/")[0] ?? "";
+	const next = usePendingPath();
+	const pending = next && inSettings(next) ? next : null;
+	const slug =
+		(pending ?? leaf?.pathname)?.replace(/^\/admin\/settings\/?/, "").split("/")[0] ?? "";
 	const current = SETTINGS_SECTIONS.find((s) => s.slug === slug);
 	const items = SETTINGS_SECTIONS.filter((s) => sections.includes(s.slug));
 	return (
@@ -56,7 +61,7 @@ export default function SettingsLayout() {
 								className={({ isActive }) =>
 									cn(
 										"flex h-[34px] items-center gap-2 rounded-lg px-2.5 text-sm no-underline",
-										isActive
+										(pending ? isSection(item, pending) : isActive)
 											? "bg-zinc-100 font-medium text-foreground"
 											: "text-zinc-600 hover:bg-zinc-50",
 									)
@@ -68,7 +73,9 @@ export default function SettingsLayout() {
 						))}
 					</nav>
 					<div className="flex min-w-0 max-w-[900px] flex-[999_1_560px] flex-col gap-7">
-						<Outlet />
+						<PageOrSkeleton frame="settings">
+							<Outlet />
+						</PageOrSkeleton>
 					</div>
 				</div>
 			</main>

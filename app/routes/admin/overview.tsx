@@ -1,8 +1,9 @@
 import { type Locale, localeName } from "@locales/index";
 import { getAppContext } from "@server/context";
+import { readTogether } from "@server/db";
 import { can } from "@server/lib/permissions";
 import { overview } from "@server/services/analytics";
-import { getHealth, getServices } from "@server/services/status";
+import { getSetupGaps } from "@server/services/status";
 import { ArrowRight, ArrowUpRight, CircleAlert, TriangleAlert } from "lucide-react";
 import { data, Link, useSearchParams } from "react-router";
 import { buttonClass } from "@/components/admin/bits";
@@ -23,45 +24,59 @@ export async function loader({ context, request }: Route.LoaderArgs) {
 	if (!can(session?.user.role, "reports.view")) throw data(null, { status: 403 });
 	const asked = Number(new URL(request.url).searchParams.get("days"));
 	const days = [7, 30, 90].includes(asked) ? asked : 30;
-	const [stats, services, health] = await Promise.all([
+	const [stats, gaps, [review, noCaptions, extra, failing]] = await Promise.all([
 		overview(db, days),
-		getServices(env, db),
-		getHealth(env, db),
+		getSetupGaps(env, db),
+		readTogether<
+			[
+				{
+					slug: string;
+					upload_id: string | null;
+					course_id: string;
+					title: string | null;
+				}[],
+				{ slug: string; course_id: string }[],
+				{ locale: string; n: number }[],
+				{ name: string; last_status: string }[],
+			]
+		>(
+			db,
+			[
+				`SELECT l.slug, l.upload_id, l.course_id, (SELECT t.title FROM lesson_translations t WHERE t.lesson_id = l.id AND t.locale = l.original_locale) AS title
+				 FROM lessons l WHERE l.status = 'review' ORDER BY l.created_at DESC LIMIT 3`,
+			],
+			[
+				`SELECT l.slug, l.course_id FROM lessons l WHERE l.status = 'published'
+				 AND NOT EXISTS (SELECT 1 FROM lesson_media m WHERE m.lesson_id = l.id AND m.kind = 'captions' AND m.locale = l.original_locale) LIMIT 3`,
+			],
+			[
+				"SELECT locale, COUNT(DISTINCT lesson_id) AS n FROM lesson_media WHERE locale IS NOT NULL GROUP BY locale",
+			],
+			[
+				"SELECT name, last_status FROM audiences WHERE enabled = 1 AND last_status LIKE 'failed%' LIMIT 3",
+			],
+		),
 	]);
 
 	// What needs the admin: setup gaps first, then content.
 	const attention: Attention[] = [];
 	const canSystem = can(session?.user.role, "system.manage");
-	for (const id of ["email", "r2keys"]) {
-		const s = services.find((x) => x.id === id);
-		if (s && s.tone !== "ok") {
-			attention.push({
-				text: `${s.name}: ${s.detail ?? s.status}`,
-				action: canSystem ? "Settings" : "",
-				to: "/admin/settings/system",
-				tone: s.tone === "error" ? "error" : "warn",
-			});
-		}
-	}
-	const widget = health.find((h) => h.label === "Chatbot widget");
-	if (widget && widget.tone !== "ok") {
+	for (const s of gaps.services) {
 		attention.push({
-			text: `Course tutor: ${widget.value}`,
+			text: `${s.name}: ${s.detail ?? s.status}`,
+			action: canSystem ? "Settings" : "",
+			to: "/admin/settings/system",
+			tone: s.tone === "error" ? "error" : "warn",
+		});
+	}
+	if (gaps.widget) {
+		attention.push({
+			text: `Course tutor: ${gaps.widget.value}`,
 			action: "Course tutor",
 			to: "/admin/tutor",
 			tone: "warn",
 		});
 	}
-	const q = async <T,>(sql: string) => (await db.$client.prepare(sql).all<T>()).results ?? [];
-	const review = await q<{
-		slug: string;
-		upload_id: string | null;
-		course_id: string;
-		title: string | null;
-	}>(
-		`SELECT l.slug, l.upload_id, l.course_id, (SELECT t.title FROM lesson_translations t WHERE t.lesson_id = l.id AND t.locale = l.original_locale) AS title
-		 FROM lessons l WHERE l.status = 'review' ORDER BY l.created_at DESC LIMIT 3`,
-	);
 	for (const r of review) {
 		attention.push({
 			text: `${r.title ?? r.slug} is waiting for review.`,
@@ -70,10 +85,6 @@ export async function loader({ context, request }: Route.LoaderArgs) {
 			tone: "warn",
 		});
 	}
-	const noCaptions = await q<{ slug: string; course_id: string }>(
-		`SELECT l.slug, l.course_id FROM lessons l WHERE l.status = 'published'
-		 AND NOT EXISTS (SELECT 1 FROM lesson_media m WHERE m.lesson_id = l.id AND m.kind = 'captions' AND m.locale = l.original_locale) LIMIT 3`,
-	);
 	for (const r of noCaptions) {
 		attention.push({
 			text: `${r.slug} has no captions in its original language, so the tutor and search can't read it.`,
@@ -82,9 +93,6 @@ export async function loader({ context, request }: Route.LoaderArgs) {
 			tone: "warn",
 		});
 	}
-	const extra = await q<{ locale: string; n: number }>(
-		"SELECT locale, COUNT(DISTINCT lesson_id) AS n FROM lesson_media WHERE locale IS NOT NULL GROUP BY locale",
-	);
 	for (const l of extra) {
 		if (!(site.locales as string[]).includes(l.locale)) {
 			let name = l.locale;
@@ -99,9 +107,6 @@ export async function loader({ context, request }: Route.LoaderArgs) {
 			});
 		}
 	}
-	const failing = await q<{ name: string; last_status: string }>(
-		"SELECT name, last_status FROM audiences WHERE enabled = 1 AND last_status LIKE 'failed%' LIMIT 3",
-	);
 	for (const a of failing) {
 		attention.push({
 			text: `The audience “${a.name}” couldn't be sent: ${a.last_status.replace(/^failed: /, "")}`,

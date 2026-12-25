@@ -1,6 +1,15 @@
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { call, json, lastCode, sessionCookie, signIn } from "./helpers";
+import type { AppEnv } from "../server/env";
+import { call, json, lastCode, ORIGIN, sessionCookie, signIn } from "./helpers";
+import worker from "./worker";
+
+/** As if the last code was sent two minutes ago. */
+const afterCooldown = (email: string) =>
+	env.DB.prepare("UPDATE login_codes SET created_at = created_at - 120000 WHERE email = ?")
+		.bind(email)
+		.run();
 
 describe("email-code sign-in API", () => {
 	it("signs a new learner up and in", async () => {
@@ -58,15 +67,78 @@ describe("email-code sign-in API", () => {
 		const email = "flood@academy.test";
 		for (let i = 0; i < 6; i++) {
 			await call("/auth/code", { body: { email } });
-			await env.DB.prepare(
-				"UPDATE login_codes SET created_at = created_at - 120000 WHERE email = ?",
-			)
-				.bind(email)
-				.run();
+			await afterCooldown(email);
 		}
 		const blocked = await call("/auth/code", { body: { email } });
 		expect(blocked.status).toBe(429);
-		expect(await json(blocked)).toMatchObject({ error: "rate_limited" });
+		const body = await json(blocked);
+		expect(body).toMatchObject({ error: "rate_limited" });
+		// Says when to come back.
+		expect(body.retryAfter).toBeGreaterThan(3500);
+		expect(body.retryAfter).toBeLessThanOrEqual(3600);
+	});
+
+	it("counts only the codes it makes, not clicks it refuses", async () => {
+		const email = "clicker@academy.test";
+		const headers = { "cf-connecting-ip": "203.0.113.7" };
+		const ask = () => call("/auth/code", { body: { email }, headers });
+		expect(await json(await ask())).toMatchObject({ ok: true, sent: true });
+		// More than either hourly limit.
+		for (let i = 0; i < 25; i++) {
+			expect(await json(await ask())).toMatchObject({ error: "cooldown", sent: true });
+		}
+		await afterCooldown(email);
+		expect((await ask()).status).toBe(200);
+	});
+
+	it("says when no email went out, and doesn't lock out an admin who's fixing email", async () => {
+		const email = "no-sender@academy.test";
+		const broken = {
+			...env,
+			SMTP_URL: undefined,
+			EMAIL: {
+				send: async () => {
+					throw new Error("domain not onboarded");
+				},
+			} as unknown as SendEmail,
+		};
+		const ask = async (from: AppEnv, ip: string) => {
+			const ctx = createExecutionContext();
+			const res = await worker.fetch(
+				new Request(`${ORIGIN}/api/auth/code`, {
+					method: "POST",
+					headers: {
+						"content-type": "application/json",
+						origin: ORIGIN,
+						"cf-connecting-ip": ip,
+					},
+					body: JSON.stringify({ email }),
+				}),
+				from,
+				ctx,
+			);
+			await waitOnExecutionContext(ctx);
+			return json(res);
+		};
+		// More than the six emails an hour, and the next click within the minute says it too.
+		for (let i = 0; i < 8; i++) {
+			expect(await ask(broken, "203.0.113.8")).toMatchObject({ ok: true, sent: false });
+			if (!i)
+				expect(await ask(broken, "203.0.113.8")).toMatchObject({
+					error: "cooldown",
+					sent: false,
+				});
+			await afterCooldown(email);
+		}
+		// Email works now: the failed ones didn't use up the limit.
+		expect(await ask(env, "203.0.113.8")).toMatchObject({ ok: true, sent: true });
+		await afterCooldown(email);
+		// Codes still can't be made without end, from any number of addresses.
+		for (let i = 8; i < 20; i++) {
+			expect(await ask(broken, "203.0.113.9")).toMatchObject({ ok: true });
+			await afterCooldown(email);
+		}
+		expect(await ask(broken, "203.0.113.10")).toMatchObject({ error: "rate_limited" });
 	});
 
 	it("refuses changes from another site", async () => {
