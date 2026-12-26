@@ -31,6 +31,7 @@ export default [
 			route("appearance", "routes/admin/settings/appearance.tsx"),
 			route("pages", "routes/admin/settings/pages.tsx"),
 			route("components", "routes/admin/settings/components.tsx"),
+			route("assets", "routes/admin/settings/assets.tsx"),
 			route("emails", "routes/admin/settings/emails.tsx"),
 			route("api", "routes/admin/settings/api.tsx"),
 			route("team", "routes/admin/settings/team.tsx"),

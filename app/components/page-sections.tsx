@@ -258,7 +258,7 @@ function SectionBody({
 					<div className="min-w-0 flex-[999_1_380px]">{text}</div>
 					<img
 						src={image}
-						alt=""
+						alt={str(v["image.alt"])}
 						className="min-w-0 max-w-full flex-[1_1_320px] rounded-xl border object-cover"
 					/>
 				</div>
@@ -297,7 +297,7 @@ function SectionBody({
 				<figure className="m-0 flex w-full flex-col gap-2">
 					<img
 						src={image}
-						alt={str(v.alt)}
+						alt={str(v.alt) || str(v["image.alt"])}
 						className="w-full rounded-xl border object-cover"
 					/>
 					{str(v.caption) ? (

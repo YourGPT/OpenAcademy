@@ -179,20 +179,6 @@ customize.delete("/branding/:kind", requirePermission("settings.edit"), async (c
 	return c.json({ ok: true });
 });
 
-/** Images for page sections and components. */
-customize.post("/images", requirePermission("pages.edit"), async (c) => {
-	const got = await readImage(c, 4 * 1024 * 1024);
-	if ("error" in got) return apiError(c, 400, got.error!);
-	const key = `pages/${crypto.randomUUID()}.${got.ext}`;
-	await c.env.FILES.put(key, await got.file.arrayBuffer(), {
-		httpMetadata: {
-			contentType: got.file.type,
-			cacheControl: "public, max-age=31536000, immutable",
-		},
-	});
-	return c.json({ ok: true, url: `/files/${key}` });
-});
-
 /** Owner only: let code components run scripts (still sandboxed). */
 customize.put("/system/component-scripts", requirePermission("components.scripts"), async (c) => {
 	const body = await readJson<{ enabled: boolean }>(c);

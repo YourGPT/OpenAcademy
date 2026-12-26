@@ -4,6 +4,7 @@ import {
 	Component,
 	FileText,
 	House,
+	Images,
 	KeyRound,
 	Languages,
 	Link2,
@@ -149,6 +150,15 @@ export const SETTINGS_SECTIONS: AdminSection[] = [
 		permissions: ["components.edit"],
 		group: "Workspace",
 		about: "Sandboxed HTML and CSS components for your pages.",
+	},
+	{
+		slug: "assets",
+		to: "/admin/settings/assets",
+		label: "Assets",
+		icon: Images,
+		permissions: ["assets.edit"],
+		group: "Workspace",
+		about: "Images, PDFs and fonts, and where each one is used.",
 	},
 	{
 		slug: "emails",

@@ -2,8 +2,11 @@
  * The published theme. Pages read it from KV (it can take up to a minute to reach every region
  * after a change); the admin's editor and preview read the database directly.
  */
+import { and, eq, inArray } from "drizzle-orm";
+import { assets } from "../../db/schema";
 import type { Db } from "../db";
 import type { AppEnv } from "../env";
+import { assetKeysIn, assetUrl } from "../lib/asset-model";
 import { getSettings, setSetting, type Template } from "../lib/settings";
 import {
 	BASE_TEMPLATES,
@@ -51,7 +54,11 @@ export function describeThemeChange(before: Theme, after: Theme): string {
 			before.radius !== after.radius)
 	)
 		areas.push("the colors");
-	if (before.template === after.template && before.font !== after.font) areas.push("the fonts");
+	if (
+		before.template === after.template &&
+		(before.font !== after.font || changed(before.fonts, after.fonts))
+	)
+		areas.push("the fonts");
 	if (changed(before.header, after.header)) areas.push("the header");
 	if (changed(before.footer, after.footer)) areas.push("the footer");
 	if (changed(before.menu, after.menu)) areas.push("the menu");
@@ -64,6 +71,26 @@ export function describeThemeChange(before: Theme, after: Theme): string {
 	return parts.length ? parts.join(" and ") : "published the appearance";
 }
 
+/** The theme with its fonts as the library has them now, and without the ones it doesn't have. */
+export async function withLibraryFonts(db: Db, theme: Theme): Promise<Theme> {
+	const keyOf = (font: Theme["fonts"]["body"]) => assetKeysIn(font?.url ?? "")[0];
+	const keys = [keyOf(theme.fonts.heading), keyOf(theme.fonts.body)].filter(Boolean);
+	if (!keys.length) return theme;
+	const rows = await db
+		.select()
+		.from(assets)
+		.where(and(eq(assets.kind, "font"), inArray(assets.key, keys)))
+		.all();
+	const fresh = (font: Theme["fonts"]["body"]) => {
+		const row = rows.find((r) => r.key === keyOf(font));
+		return row ? { url: assetUrl(row), name: row.name, variable: row.variable } : null;
+	};
+	return {
+		...theme,
+		fonts: { heading: fresh(theme.fonts.heading), body: fresh(theme.fonts.body) },
+	};
+}
+
 export async function publishTheme(
 	env: AppEnv,
 	db: Db,
@@ -71,7 +98,7 @@ export async function publishTheme(
 	actorId: string,
 ): Promise<Theme> {
 	const before = await readTheme(db);
-	const theme = normalizeTheme(raw, before.template);
+	const theme = await withLibraryFonts(db, normalizeTheme(raw, before.template));
 	await setSetting(db, "appearance.theme", theme, actorId);
 	const base = templateInfo(theme.template).base;
 	if ((BASE_TEMPLATES as readonly string[]).includes(theme.template))

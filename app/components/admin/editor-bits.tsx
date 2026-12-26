@@ -300,41 +300,36 @@ export function SortableList<T extends { id: string }>({
 	);
 }
 
-/** Uploads an image (to /api/admin/images, or a branding slot) and shows it. */
+/** An image that can be uploaded, replaced and removed. For the asset library, use AssetImageInput. */
 export function ImageInput({
 	value,
 	onChange,
-	endpoint = "/api/admin/images",
+	upload,
 	label = "Upload an image",
 	accept = "image/png,image/jpeg,image/webp,image/svg+xml,image/gif",
 	square = false,
+	children,
 }: {
 	value: string;
 	onChange: (url: string) => void;
-	endpoint?: string;
+	/** Uploads the file and gives its address. */
+	upload: (file: File) => Promise<string>;
+	/** More ways to pick an image. */
+	children?: React.ReactNode;
 	label?: string;
 	accept?: string;
 	square?: boolean;
 }) {
 	const ref = useRef<HTMLInputElement>(null);
 	const [busy, setBusy] = useState(false);
-	async function upload(file: File) {
+	async function send(file: File) {
 		setBusy(true);
 		try {
-			const form = new FormData();
-			form.set("file", file);
-			const res = await fetch(endpoint, {
-				method: "POST",
-				body: form,
-				credentials: "same-origin",
-			});
-			const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
-			if (!res.ok || !data.url) throw new ApiError(data.error ?? "upload_failed", res.status);
-			onChange(data.url);
+			onChange(await upload(file));
 		} catch (error) {
 			const code = error instanceof ApiError ? error.code : "upload_failed";
 			toast.error(
-				code === "too_large"
+				code === "too_large" || code === "file_too_large"
 					? "That image is too large."
 					: code === "unsupported_type"
 						? "Use a PNG, JPEG, WebP, GIF or SVG image."
@@ -367,6 +362,7 @@ export function ImageInput({
 				{busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
 				{value ? "Replace" : label}
 			</button>
+			{children}
 			{value ? (
 				<button
 					type="button"
@@ -384,7 +380,7 @@ export function ImageInput({
 				className="hidden"
 				onChange={(e) => {
 					const file = e.target.files?.[0];
-					if (file) void upload(file);
+					if (file) void send(file);
 					e.target.value = "";
 				}}
 			/>

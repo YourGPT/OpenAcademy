@@ -481,7 +481,8 @@ export function validUrlField(kind: EmailKind, value: string): boolean {
 /** Images from the academy's own files, or from an https address. SVG doesn't show in email. */
 export function validImage(value: string): boolean {
 	if (/\.svg(\?|$)/i.test(value)) return false;
-	if (/^\/files\/(pages|branding)\/[\w.-]+$/.test(value)) return true;
+	if (/^\/files\/(pages|branding|assets\/[0-9a-f-]{36})\/[\w.-]+(\?v=\w+)?$/.test(value))
+		return true;
 	return value.startsWith("https://") && safeUrl(value) !== null;
 }
 

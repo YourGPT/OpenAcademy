@@ -1,4 +1,5 @@
 import { type Locale, localeName } from "@locales/index";
+import { EMAIL_IMAGE_TYPES } from "@server/lib/asset-model";
 import {
 	BLOCKS,
 	type BlockField,
@@ -43,13 +44,13 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
+import { AssetImageInput } from "@/components/admin/assets";
 import { buttonClass, Pill } from "@/components/admin/bits";
 import {
 	DEVICE_WIDTH,
 	type Device,
 	DevicePicker,
 	Field,
-	ImageInput,
 	inputClass,
 	LanguageTabs,
 	MissingLanguageNote,
@@ -776,10 +777,10 @@ function BlockSettings({
 					if (f.kind === "image")
 						return (
 							<Field key={f.key} label={f.label} hint={f.help}>
-								<ImageInput
+								<AssetImageInput
 									value={value}
 									onChange={(x) => setField(f, x)}
-									accept="image/png,image/jpeg,image/gif"
+									types={EMAIL_IMAGE_TYPES}
 								/>
 							</Field>
 						);

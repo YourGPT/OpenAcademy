@@ -3,10 +3,12 @@
  * per language in page_contents, cached in KV. The admin reads the database directly.
  */
 import { and, asc, eq, inArray } from "drizzle-orm";
-import { courses, languages, pageContents, pages, users } from "../../db/schema";
+import { assets, courses, languages, pageContents, pages, users } from "../../db/schema";
 import { isLocale, LOCALES } from "../../locales";
 import type { Db } from "../db";
 import type { AppEnv } from "../env";
+import { assetKeysIn } from "../lib/asset-model";
+import { inChunks } from "../lib/chunks";
 import {
 	builtinDoc,
 	cleanPageDoc,
@@ -18,7 +20,13 @@ import {
 	sectionType,
 	starterDoc,
 } from "../lib/page-model";
-import { componentIds, fieldsOf, type RenderSection, resolvePage } from "../lib/page-resolve";
+import {
+	type AltLookup,
+	componentIds,
+	fieldsOf,
+	type RenderSection,
+	resolvePage,
+} from "../lib/page-resolve";
 import { getSetting, setSetting } from "../lib/settings";
 import { audit } from "./accounts";
 import { componentLookup } from "./components";
@@ -251,13 +259,26 @@ export interface PublishedPage {
 	publishAt: number | null;
 }
 
+/** What the images in `content` show, as the asset library says. */
+async function imageAlts(db: Db, content: unknown): Promise<AltLookup> {
+	const rows = await inChunks(assetKeysIn(JSON.stringify(content)), (keys) =>
+		db
+			.select({ key: assets.key, alt: assets.alt })
+			.from(assets)
+			.where(inArray(assets.key, keys))
+			.all(),
+	);
+	return Object.fromEntries(rows.map((r) => [r.key, r.alt]));
+}
+
 /** Writes the published page, resolved per language, and refreshes the cache. */
 export async function writeContents(env: AppEnv, db: Db, page: PageRow, doc: PageDoc) {
 	const { locales, def } = await enabledLocales(db);
 	const lookup = await componentLookup(db, componentIds(doc));
+	const alts = await imageAlts(db, [doc, lookup]);
 	await db.delete(pageContents).where(eq(pageContents.pageId, page.id));
 	for (const locale of locales) {
-		const resolved = resolvePage(doc, locale, def, lookup);
+		const resolved = resolvePage(doc, locale, def, lookup, { alts });
 		await db.insert(pageContents).values({
 			pageId: page.id,
 			locale,
@@ -352,6 +373,15 @@ export async function refreshPagesUsing(env: AppEnv, db: Db, componentId: string
 		}
 	}
 	return n;
+}
+
+/** Resolves these published pages again, after something they show has changed. */
+export async function refreshPages(env: AppEnv, db: Db, ids: string[]): Promise<void> {
+	const rows = await inChunks(ids, (chunk) =>
+		db.select().from(pages).where(inArray(pages.id, chunk)).all(),
+	);
+	for (const row of rows)
+		if (row.published) await writeContents(env, db, row, docOf(row.published));
 }
 
 /** After languages change, every published page is resolved again. */
