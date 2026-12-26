@@ -4,6 +4,7 @@
  */
 import {
 	ASSET_LIMITS,
+	ASSET_TYPES,
 	type AssetInfo,
 	type AssetKind,
 	type AssetUse,
@@ -26,22 +27,34 @@ import {
 import { ApiError, api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-const WHAT: Record<AssetKind, string> = {
-	image: "a PNG, JPEG, WebP, GIF, SVG or ICO image",
-	document: "a PDF",
-	font: "a WOFF2, WOFF, TTF or OTF font",
-};
+const NOUN: Record<AssetKind, string> = { image: " image", document: "", font: " font" };
+
+/** "PNG, JPEG or GIF" */
+const oneOf = (list: string[]) =>
+	new Intl.ListFormat("en-GB", { type: "disjunction" }).format(list);
+
+/** "a PNG, JPEG or GIF image": the files of a kind that a field takes. */
+const what = (kind: AssetKind, types?: readonly string[]) =>
+	`a ${oneOf(
+		Object.entries(ASSET_TYPES)
+			.filter(([type, t]) => t.kind === kind && (!types || types.includes(type)))
+			.map(([, t]) => t.name),
+	)}${NOUN[kind]}`;
 
 /** Why a file wasn't taken, in words. */
-export function assetProblem(error: unknown, kinds: readonly AssetKind[]): string {
+export function assetProblem(
+	error: unknown,
+	kinds: readonly AssetKind[],
+	types?: readonly string[],
+): string {
 	const { code, data } = error instanceof ApiError ? error : new ApiError("", 0);
 	switch (code) {
 		case "file_too_large":
 			return `That file is too large: ${formatBytes(Number(data.maxBytes))} at most.`;
 		case "unsupported_type":
-			return `Use ${new Intl.ListFormat("en", { type: "disjunction" }).format(kinds.map((k) => WHAT[k]))}.`;
+			return `Use ${oneOf(kinds.map((k) => what(k, types)))}.`;
 		case "wrong_kind":
-			return `Use ${WHAT[kinds[0]]}, like the file it replaces.`;
+			return `Use ${what(kinds[0])}, like the file it replaces.`;
 		case "not_for_email":
 			return "An email uses this image. Email apps need a PNG, JPEG or GIF.";
 		case "not_allowed_there":
@@ -53,11 +66,16 @@ export function assetProblem(error: unknown, kinds: readonly AssetKind[]): strin
 	}
 }
 
-/** Adds a file to the library. `kinds`: what the field it's for can hold. */
-export async function uploadAsset(file: File, kinds: readonly AssetKind[]): Promise<AssetWithUses> {
+/** Adds a file to the library. `kinds` and `types`: what the field it's for can hold. */
+export async function uploadAsset(
+	file: File,
+	kinds: readonly AssetKind[],
+	types?: readonly string[],
+): Promise<AssetWithUses> {
 	const body = new FormData();
 	body.set("file", file);
 	body.set("kinds", kinds.join(","));
+	if (types) body.set("types", types.join(","));
 	return (await api<{ asset: AssetWithUses }>("/admin/assets", { method: "POST", body })).asset;
 }
 
@@ -152,6 +170,14 @@ function AssetPicker({
 	const [assets, setAssets] = useState<AssetInfo[] | null>(null);
 	const [failed, setFailed] = useState(false);
 	const [search, setSearch] = useState("");
+	/** Closed before an upload ended: the file stays in the library, and the field as it is. */
+	const closed = useRef(false);
+	useEffect(() => {
+		closed.current = false;
+		return () => {
+			closed.current = true;
+		};
+	}, []);
 	useEffect(() => {
 		api<{ assets: AssetInfo[] }>("/admin/assets").then(
 			(res) => setAssets(res.assets),
@@ -176,7 +202,7 @@ function AssetPicker({
 					<DialogDescription>
 						From the asset library, or upload a new one:{" "}
 						{kinds
-							.map((k) => `${WHAT[k]} up to ${formatBytes(ASSET_LIMITS[k])}`)
+							.map((k) => `${what(k, types)} up to ${formatBytes(ASSET_LIMITS[k])}`)
 							.join(", or ")}
 						.
 					</DialogDescription>
@@ -188,9 +214,10 @@ function AssetPicker({
 						accept={types?.join(",")}
 						onFiles={async ([file]) => {
 							try {
-								pick(await uploadAsset(file, kinds));
+								const asset = await uploadAsset(file, kinds, types);
+								if (!closed.current) pick(asset);
 							} catch (error) {
-								toast.error(assetProblem(error, kinds));
+								toast.error(assetProblem(error, kinds, types));
 							}
 						}}
 					/>
@@ -291,7 +318,8 @@ export function AssetImageInput({
 			onChange={onChange}
 			label="Upload"
 			accept={types?.join(",") ?? acceptFor(["image"])}
-			upload={async (file) => (await uploadAsset(file, ["image"])).url}
+			upload={async (file) => (await uploadAsset(file, ["image"], types)).url}
+			problem={(error) => assetProblem(error, ["image"], types)}
 		>
 			<PickAssetButton
 				label="Library"

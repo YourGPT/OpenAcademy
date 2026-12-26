@@ -203,10 +203,11 @@ export function EmailEditor(p: EmailEditorProps) {
 		},
 		[showPanel],
 	);
-	const update = (id: string, patch: Partial<EmailBlock>) =>
+	/** Changes the block as it is by then: an upload can end after more was typed. */
+	const update = (id: string, patch: (b: EmailBlock) => Partial<EmailBlock>) =>
 		setDoc((d) => ({
 			...d,
-			blocks: d.blocks.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+			blocks: d.blocks.map((b) => (b.id === id ? { ...b, ...patch(b) } : b)),
 		}));
 	const insert = (block: EmailBlock) => {
 		setDoc((d) => {
@@ -722,22 +723,22 @@ function BlockSettings({
 	vars: EmailVar[];
 	/** The email doesn't work without this block. */
 	required: boolean;
-	onChange: (patch: Partial<EmailBlock>) => void;
+	onChange: (patch: (b: EmailBlock) => Partial<EmailBlock>) => void;
 	onDuplicate: () => void;
 	onRemove: () => void;
 	onClose: () => void;
 }) {
 	const def = blockDef(block.type)!;
 	const setField = (f: BlockField, value: string) =>
-		onChange(
+		onChange((b) =>
 			f.perLanguage
 				? {
 						text: {
-							...block.text,
-							[lang]: withText(block.text[lang] ?? {}, f.key, value),
+							...b.text,
+							[lang]: withText(b.text[lang] ?? {}, f.key, value),
 						},
 					}
-				: { data: { ...block.data, [f.key]: value } },
+				: { data: { ...b.data, [f.key]: value } },
 		);
 	return (
 		<div className="flex flex-col">
@@ -748,12 +749,12 @@ function BlockSettings({
 						language={localeName(lang)}
 						defaultLanguage={localeName(defaultLocale)}
 						onCopy={() =>
-							onChange({
+							onChange((b) => ({
 								text: {
-									...block.text,
-									[lang]: { ...block.text[defaultLocale], ...block.text[lang] },
+									...b.text,
+									[lang]: { ...b.text[defaultLocale], ...b.text[lang] },
 								},
-							})
+							}))
 						}
 					/>
 				) : null}
@@ -818,7 +819,7 @@ function BlockSettings({
 								{ value: "start", label: "Start" },
 								{ value: "center", label: "Center" },
 							]}
-							onChange={(align) => onChange({ align })}
+							onChange={(align) => onChange(() => ({ align }))}
 						/>
 					</div>
 				)}

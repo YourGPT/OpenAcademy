@@ -300,11 +300,21 @@ export function SortableList<T extends { id: string }>({
 	);
 }
 
+function imageProblem(error: unknown): string {
+	const code = error instanceof ApiError ? error.code : "upload_failed";
+	return code === "too_large" || code === "file_too_large"
+		? "That image is too large."
+		: code === "unsupported_type"
+			? "Use a PNG, JPEG, WebP, GIF or SVG image."
+			: "Couldn't upload the image.";
+}
+
 /** An image that can be uploaded, replaced and removed. For the asset library, use AssetImageInput. */
 export function ImageInput({
 	value,
 	onChange,
 	upload,
+	problem = imageProblem,
 	label = "Upload an image",
 	accept = "image/png,image/jpeg,image/webp,image/svg+xml,image/gif",
 	square = false,
@@ -314,6 +324,8 @@ export function ImageInput({
 	onChange: (url: string) => void;
 	/** Uploads the file and gives its address. */
 	upload: (file: File) => Promise<string>;
+	/** Why it couldn't, in words. */
+	problem?: (error: unknown) => string;
 	/** More ways to pick an image. */
 	children?: React.ReactNode;
 	label?: string;
@@ -327,14 +339,7 @@ export function ImageInput({
 		try {
 			onChange(await upload(file));
 		} catch (error) {
-			const code = error instanceof ApiError ? error.code : "upload_failed";
-			toast.error(
-				code === "too_large" || code === "file_too_large"
-					? "That image is too large."
-					: code === "unsupported_type"
-						? "Use a PNG, JPEG, WebP, GIF or SVG image."
-						: "Couldn't upload the image.",
-			);
+			toast.error(problem(error));
 		} finally {
 			setBusy(false);
 		}

@@ -8,6 +8,7 @@ import { loader as assetsPage } from "../app/routes/admin/settings/assets";
 import {
 	assets,
 	auditLog,
+	components,
 	courses,
 	courseTranslations,
 	emailTemplates,
@@ -18,9 +19,17 @@ import {
 } from "../db/schema";
 import { appContext } from "../server/context";
 import { getDb } from "../server/db";
-import { detectType, isVariableFont } from "../server/lib/asset-model";
+import {
+	addressesOf,
+	assetUrl,
+	detectType,
+	EMAIL_IMAGE_TYPES,
+	isVariableFont,
+	updateAddresses,
+} from "../server/lib/asset-model";
 import { validImage } from "../server/lib/email-model";
 import { frameVars, normalizeTheme, themeCss } from "../server/lib/theme";
+import { deleteAsset, replaceAsset } from "../server/services/assets";
 import { publishedPage } from "../server/services/pages";
 import { getSiteInfo } from "../server/services/site";
 import { readTheme } from "../server/services/theme";
@@ -52,11 +61,12 @@ async function send(
 	path: string,
 	file: Uint8Array | string,
 	name: string,
-	opts: { cookie?: string; method?: string; kinds?: string; type?: string } = {},
+	opts: { cookie?: string; method?: string; kinds?: string; types?: string; type?: string } = {},
 ) {
 	const form = new FormData();
 	form.set("file", new File([file as BlobPart], name, { type: opts.type ?? "" }));
 	if (opts.kinds) form.set("kinds", opts.kinds);
+	if (opts.types) form.set("types", opts.types);
 	const res = await exports.default.fetch(
 		new Request(`${ORIGIN}/api/admin${path}`, {
 			method: opts.method ?? "POST",
@@ -90,6 +100,10 @@ async function publish(slug: string, sections: unknown[]) {
 	expect(res.status).toBe(200);
 	return id;
 }
+/** An email's template with only these blocks. */
+const emailWith = (blocks: unknown[]) =>
+	({ subject: { en: "Hello" }, preheader: {}, blocks }) as never;
+const WEBP = encode("RIFF0000WEBPVP8 ");
 const live = async (slug: string, locale = "en") =>
 	(await publishedPage(env as never, db, slug, locale))!.sections;
 
@@ -185,7 +199,7 @@ describe("replacing a file as an Editor", () => {
 		const { url } = await find(image.id);
 		await db.insert(emailTemplates).values({
 			kind: "code",
-			doc: { blocks: [{ id: "a", type: "image", src: url }] } as never,
+			doc: emailWith([{ id: "a", type: "image", data: { src: url } }]),
 		});
 		const inEmail = await as(editor, image.id, PNG);
 		expect([inEmail.status, inEmail.body.error]).toEqual([403, "not_allowed_there"]);
@@ -361,7 +375,7 @@ describe("where files are used", () => {
 		});
 		await db.insert(emailTemplates).values({
 			kind: "code",
-			doc: { blocks: [{ id: "a", type: "image", src: url }] } as never,
+			doc: emailWith([{ id: "a", type: "image", data: { src: url } }]),
 		});
 		await db.insert(courses).values({ id: "c-assets", slug: "c-assets", originalLocale: "en" });
 		await db.insert(courseTranslations).values([
@@ -382,8 +396,7 @@ describe("where files are used", () => {
 		expect((await open(url)).status).toBe(200);
 
 		// An email can't show a WebP or SVG.
-		const webp = encode("RIFF0000WEBPVP8 ");
-		expect((await replace(id, webp)).body.error).toBe("not_for_email");
+		expect((await replace(id, WEBP)).body.error).toBe("not_for_email");
 		expect((await replace(id, PDF)).body.error).toBe("wrong_kind");
 
 		await db.delete(emailTemplates).where(eq(emailTemplates.kind, "code"));
@@ -453,6 +466,159 @@ describe("images from before the library", () => {
 		expect((await live("old"))[0].values.image).toBe(next);
 		const again = (await replace(old[0].id, PNG)).body.asset.url;
 		expect((await live("old"))[0].values.image).toBe(again);
+	});
+});
+
+describe("a replaced file's address", () => {
+	const rowOf = async (id: string) =>
+		(await db.select().from(assets).where(eq(assets.id, id)).get())!;
+	const actor = () => ({ id: ownerId, role: "owner", courseAccess: null }) as const;
+	/** The database, but the nth time queries are sent together, it's down. */
+	const failingAt = (n: number) => {
+		let sent = 0;
+		return getDb(
+			new Proxy(env.DB, {
+				get(d1, key) {
+					if (key === "batch")
+						return (all: D1PreparedStatement[]) =>
+							++sent === n ? Promise.reject(new Error("D1 is down")) : d1.batch(all);
+					const value = d1[key as keyof D1Database];
+					return typeof value === "function" ? value.bind(d1) : value;
+				},
+			}),
+		);
+	};
+
+	it("tells one file's addresses from others, and leaves those without a version", () => {
+		const id = crypto.randomUUID();
+		const own = `/files/assets/${id}/a.png`;
+		const other = `/files/assets/${crypto.randomUUID()}/a.png?v=1`;
+		const before = "/files/pages/old.png";
+		const text = JSON.stringify([`<img src="${own}?v=1">`, own, `${own}?v=2`, other, before]);
+		expect(addressesOf(`assets/${id}`, text)).toEqual([`${own}?v=1`, `${own}?v=2`]);
+		expect(addressesOf("pages/old.png", text)).toEqual([before]);
+		const now = new Map([
+			[`assets/${id}`, `/files/assets/${id}/a.gif?v=3`],
+			["pages/old.png", `${before}?v=3`],
+		]);
+		expect(JSON.parse(updateAddresses(text, now))).toEqual([
+			`<img src="/files/assets/${id}/a.gif?v=3">`,
+			own,
+			`/files/assets/${id}/a.gif?v=3`,
+			other,
+			`${before}?v=3`,
+		]);
+	});
+
+	it("comes back in no page, component or email that still had the old one", async () => {
+		const { id, url: old } = await upload(PNG, "stale.png");
+		const image = { type: "image", data: { image: old } };
+		const pageId = await publish("stale", [image]);
+		const made = await request(writeKey, "/v1/components", {
+			body: { name: "Stale", kind: "code", html: "<p>Hi</p>", fields: [] },
+		});
+		const { url } = (await replace(id, GIF)).body.asset;
+		expect(url).not.toBe(old);
+
+		// What an editor that was open all along sends.
+		const row = async () => (await db.select().from(pages).where(eq(pages.id, pageId)).get())!;
+		const { draft } = await row();
+		const saved = await call(`/admin/pages/${pageId}`, {
+			cookie: owner,
+			method: "PUT",
+			body: { doc: JSON.parse(JSON.stringify(draft).replaceAll(url, old)), name: "Stale" },
+		});
+		expect(saved.status).toBe(200);
+		expect((await row()).draft).toEqual(draft);
+		await call(`/admin/pages/${pageId}/publish`, { cookie: owner, body: {} });
+		expect((await live("stale"))[0].values.image).toBe(url);
+
+		const code = await call(`/admin/components/${made.body.data.id}`, {
+			cookie: owner,
+			method: "PUT",
+			body: { html: `<img src="${old}">`, css: `p{background:url(${old})}` },
+		});
+		expect(code.status).toBe(200);
+		const section = await request(writeKey, "/v1/components", {
+			body: { name: "Stale section", kind: "section", section: image },
+		});
+		expect(section.status, section.text).toBe(200);
+		const email = await call("/admin/emails/welcome/template", {
+			cookie: owner,
+			method: "PUT",
+			body: { doc: emailWith([{ id: "a", type: "image", data: { src: old }, text: {} }]) },
+		});
+		expect((await json(email)).doc.blocks[0].data.src).toBe(url);
+
+		// So the next replacement finds them all.
+		const next = (await replace(id, PNG)).body.asset.url;
+		const places = JSON.stringify([
+			await db.select().from(pages).all(),
+			await db.select().from(components).all(),
+			await db.select().from(emailTemplates).all(),
+		]);
+		expect(addressesOf(`assets/${id}`, places)).toEqual([next]);
+		expect(places.split(next)).toHaveLength(7);
+		await db.delete(emailTemplates).where(eq(emailTemplates.kind, "welcome"));
+	});
+
+	it("reaches every place after an attempt that failed", async () => {
+		const { id, url } = await upload(PNG, "retried.png");
+		await publish("retried", [{ type: "image", data: { image: url } }]);
+		await expect(
+			replaceAsset(env as never, failingAt(2), await rowOf(id), GIF, actor()),
+		).rejects.toThrow();
+		expect(assetUrl(await rowOf(id))).toBe(url);
+		const next = (await replace(id, GIF)).body.asset.url;
+		expect((await live("retried"))[0].values.image).toBe(next);
+
+		// As an attempt left it that changed the file's version and nothing else.
+		await db.update(assets).set({ version: "lost" }).where(eq(assets.id, id));
+		const last = (await replace(id, PNG)).body.asset.url;
+		expect((await live("retried"))[0].values.image).toBe(last);
+	});
+
+	it("is the same everywhere after two people replace it at once", async () => {
+		const { id, url } = await upload(PNG, "twice.png");
+		const pageId = await publish("twice", [{ type: "image", data: { image: url } }]);
+		const row = await rowOf(id);
+		await Promise.all(
+			[GIF, PNG, GIF].map((bytes) => replaceAsset(env as never, db, row, bytes, actor())),
+		);
+		const page = await db.select().from(pages).where(eq(pages.id, pageId)).get();
+		expect(addressesOf(row.key, JSON.stringify(page))).toEqual([assetUrl(await rowOf(id))]);
+	});
+
+	it("can go to any file an email only links to", async () => {
+		const pdf = await upload(PDF, "Prices.pdf");
+		const image = await upload(PNG, "linked.png");
+		await db.insert(emailTemplates).values({
+			kind: "code",
+			doc: emailWith([
+				{ id: "a", type: "button", data: { url: pdf.url }, text: {} },
+				{ id: "b", type: "text", data: {}, text: { en: { text: `[See](${image.url})` } } },
+			]),
+		});
+		const next = [await replace(pdf.id, PDF), await replace(image.id, WEBP)];
+		expect(next.map((r) => r.status)).toEqual([200, 200]);
+		const { doc } = (await db
+			.select()
+			.from(emailTemplates)
+			.where(eq(emailTemplates.kind, "code"))
+			.get())!;
+		for (const r of next) expect(JSON.stringify(doc)).toContain(r.body.asset.url);
+		await db.delete(emailTemplates).where(eq(emailTemplates.kind, "code"));
+	});
+
+	it("still opens nothing, and can be deleted again, after a delete that failed", async () => {
+		const { id, url } = await upload(PDF, "Private.pdf");
+		const FILES = { delete: () => Promise.reject(new Error("R2 is down")) };
+		const broken = { ...env, FILES } as never;
+		await expect(deleteAsset(broken, db, await rowOf(id), ownerId)).rejects.toThrow();
+		expect(await find(id)).toBeDefined();
+		const again = await call(`/admin/assets/${id}`, { cookie: owner, method: "DELETE" });
+		expect(again.status).toBe(200);
+		expect((await open(url)).status).toBe(404);
 	});
 });
 
@@ -536,6 +702,25 @@ describe("the academy's own fonts", () => {
 			variable: false,
 		});
 		expect(await env.KV.get("theme:v2")).toBeNull();
+	});
+
+	it("has a font's new name, also when an editor still has the old one", async () => {
+		const font = await upload(STATIC, "Brand.woff2");
+		const old = { url: font.url, name: "Brand", variable: false };
+		await putTheme({ fonts: { heading: old, body: null } });
+		const renamed = await call(`/admin/assets/${font.id}`, {
+			cookie: owner,
+			method: "PATCH",
+			body: { name: "Brand Serif" },
+		});
+		expect(renamed.status).toBe(200);
+		expect((await readTheme(db)).fonts.heading?.name).toBe("Brand Serif");
+
+		const { theme } = await json(await putTheme({ fonts: { heading: old, body: null } }));
+		expect(theme.fonts.heading.name).toBe("Brand Serif");
+		// The editor compares the two to know if there are unsaved changes.
+		expect(JSON.stringify(theme)).toBe(JSON.stringify(await readTheme(db)));
+		await putTheme({ fonts: { heading: null, body: null } });
 	});
 
 	it("takes only fonts from the library, and nothing that could leave the CSS", async () => {
@@ -730,8 +915,16 @@ it("opens the Assets page with one trip to the database, however much is in it",
 	expect(stats).toEqual({ waits: 1, connections: 1 });
 });
 
-it("lets emails use library images, but not SVG", () => {
+it("lets emails use only library images that show in email apps", async () => {
+	const types = EMAIL_IMAGE_TYPES.join(",");
+	const webp = await send("/assets", WEBP, "logo.png", { kinds: "image", types });
+	expect([webp.status, webp.body.error]).toEqual([422, "unsupported_type"]);
+	expect((await send("/assets", PNG, "logo.png", { kinds: "image", types })).status).toBe(200);
+
 	const id = crypto.randomUUID();
+	for (const ext of ["webp", "ico"])
+		expect(validImage(`/files/assets/${id}/logo.${ext}?v=1a2b3c4d`)).toBe(false);
+	expect(validImage(`/files/pages/${id}.webp`)).toBe(false);
 	expect(validImage(`/files/assets/${id}/logo.png?v=1a2b3c4d`)).toBe(true);
 	expect(validImage(`/files/pages/${id}.png?v=1a2b3c4d`)).toBe(true);
 	expect(validImage(`/files/assets/${id}/logo.svg?v=1a2b3c4d`)).toBe(false);

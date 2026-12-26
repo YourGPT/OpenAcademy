@@ -2,7 +2,7 @@
  * Settings › Assets, and the pickers in the editors: images, PDFs and fonts. Mounted at /api/admin.
  */
 import { Hono } from "hono";
-import { ASSET_KINDS, type AssetKind, MAX_ASSET_BYTES, nameFromFile } from "../lib/asset-model";
+import { ASSET_KINDS, ASSET_TYPES, MAX_ASSET_BYTES, nameFromFile } from "../lib/asset-model";
 import {
 	AssetError,
 	createAsset,
@@ -26,11 +26,17 @@ async function sentFile(c: ApiContext) {
 	const form = await c.req.formData().catch(() => null);
 	const file = form?.get("file");
 	if (!file || typeof file === "string" || !file.size) throw new AssetError("file_required");
-	const kinds = String(form?.get("kinds") ?? "").split(",");
+	/** What the field it's for takes, or undefined for anything. */
+	const limit = <T extends string>(name: string, all: readonly T[]) => {
+		const sent = String(form?.get(name) ?? "").split(",");
+		const known = all.filter((x) => sent.includes(x));
+		return known.length ? known : undefined;
+	};
 	return {
 		name: nameFromFile(file.name),
 		bytes: new Uint8Array(await file.arrayBuffer()),
-		kinds: ASSET_KINDS.filter((k) => kinds.includes(k)),
+		kinds: limit("kinds", ASSET_KINDS),
+		types: limit("types", Object.keys(ASSET_TYPES)),
 	};
 }
 
@@ -57,12 +63,13 @@ assetsAdmin.get("/assets", mayEdit, (c) =>
 	answer(c, async () => ({ assets: await listAssets(c.env, c.get("db")) })),
 );
 
-/** A new file, as form data. `kinds` limits what it may be, such as "image" for an image field. */
+/**
+ * A new file, as form data. `kinds` limits what it may be, such as "image" for an image field, and
+ * `types` limits it more, such as "image/png,image/jpeg" for one in an email.
+ */
 assetsAdmin.post("/assets", mayEdit, (c) =>
 	answer(c, async () => {
-		const { kinds, ...file } = await sentFile(c);
-		const limited: { kinds?: AssetKind[] } = kinds.length ? { kinds } : {};
-		const row = await createAsset(c.env, c.get("db"), { ...file, ...limited }, actorOf(c));
+		const row = await createAsset(c.env, c.get("db"), await sentFile(c), actorOf(c));
 		return { asset: { ...toAsset(row), uses: [] } };
 	}),
 );

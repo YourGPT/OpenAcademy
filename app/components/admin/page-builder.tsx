@@ -294,24 +294,24 @@ export function PageBuilder({
 		else void flush().then((ok) => (ok ? blocker.proceed() : setStuck(true)));
 	}, [blocker.state]);
 
-	const update = (id: string, patch: Partial<SectionDoc>) =>
+	const change = (id: string, patch: (s: SectionDoc) => Partial<SectionDoc>) =>
 		setDoc((d) => ({
 			...d,
-			sections: d.sections.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+			sections: d.sections.map((s) => (s.id === id ? { ...s, ...patch(s) } : s)),
 		}));
-	const setValue = (s: SectionDoc, field: FieldDef, value: unknown) => {
-		if (field.perLanguage) {
+	const update = (id: string, patch: Partial<SectionDoc>) => change(id, () => patch);
+	/** Changes the section as it is by then: an upload can end after more was typed. */
+	const setValue = (id: string, field: FieldDef, value: unknown) =>
+		change(id, (s) => {
+			if (!field.perLanguage) return { data: { ...s.data, [field.key]: value } };
 			const text = { ...(s.text[lang] ?? {}) };
 			if (value === "" || value == null || (Array.isArray(value) && !value.length))
 				delete text[field.key];
 			else text[field.key] = value;
 			const all = { ...s.text, [lang]: text };
 			if (!Object.keys(text).length) delete all[lang];
-			update(s.id, { text: all });
-		} else {
-			update(s.id, { data: { ...s.data, [field.key]: value } });
-		}
-	};
+			return { text: all };
+		});
 
 	function addSection(type: string, componentId?: string) {
 		const s = newSection(type);
@@ -748,7 +748,7 @@ export function PageBuilder({
 							componentMode={target.mode === "component"}
 							componentName={target.mode === "component" ? name : undefined}
 							setComponentName={target.mode === "component" ? setName : undefined}
-							onValue={(f, v) => setValue(current, f, v)}
+							onValue={(f, v) => setValue(current.id, f, v)}
 							onUpdate={(patch) => update(current.id, patch)}
 							onClose={() => {
 								setSelected(null);

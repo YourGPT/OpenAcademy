@@ -29,6 +29,7 @@ import {
 } from "../lib/page-resolve";
 import { getSetting, setSetting } from "../lib/settings";
 import { audit } from "./accounts";
+import { withCurrentAddresses } from "./asset-addresses";
 import { componentLookup } from "./components";
 import { relinkTheme } from "./theme";
 
@@ -211,17 +212,18 @@ export async function saveDraft(
 	const live = page.status === "published";
 	const slug = opts.slug ?? (live ? existing.slug : undefined) ?? page.slug;
 	if (live && slug !== page.slug) doc.slug = slug;
+	const draft = await withCurrentAddresses(db, doc);
 	await db
 		.update(pages)
 		.set({
 			...(live ? {} : { slug }),
-			draft: doc,
+			draft,
 			updatedBy: opts.actorId,
 			...(opts.name ? { name: opts.name } : {}),
 		})
 		.where(eq(pages.id, page.id));
 	if (!live && slug !== page.slug) await dropRedirect(db, slug);
-	return doc;
+	return draft;
 }
 
 const kvKey = (slug: string, locale: string) => `page:${slug}:${locale}`;
@@ -276,17 +278,18 @@ export async function writeContents(env: AppEnv, db: Db, page: PageRow, doc: Pag
 	const { locales, def } = await enabledLocales(db);
 	const lookup = await componentLookup(db, componentIds(doc));
 	const alts = await imageAlts(db, [doc, lookup]);
-	await db.delete(pageContents).where(eq(pageContents.pageId, page.id));
-	for (const locale of locales) {
+	const contents = locales.map((locale) => {
 		const resolved = resolvePage(doc, locale, def, lookup, { alts });
-		await db.insert(pageContents).values({
+		return db.insert(pageContents).values({
 			pageId: page.id,
 			locale,
 			title: resolved.title || page.name,
 			description: resolved.description || null,
 			sections: resolved.sections,
 		});
-	}
+	});
+	// At once: two changes at the same moment would both add the page's rows.
+	await db.batch([db.delete(pageContents).where(eq(pageContents.pageId, page.id)), ...contents]);
 	await clearCached(env, page.slug);
 }
 
@@ -297,7 +300,7 @@ export async function publishPage(
 	page: PageRow,
 	opts: { publishAt: Date | null; actorId: string },
 ): Promise<{ slug: string; menuLinks: number }> {
-	const { slug = page.slug, ...doc } = docOf(page.draft);
+	const { slug = page.slug, ...doc } = await withCurrentAddresses(db, docOf(page.draft));
 	const moved = slug !== page.slug;
 	await db
 		.update(pages)

@@ -13,18 +13,18 @@ import type { Text } from "./theme";
 export const ASSET_KINDS = ["image", "document", "font"] as const;
 export type AssetKind = (typeof ASSET_KINDS)[number];
 
-export const ASSET_TYPES: Record<string, { kind: AssetKind; ext: string }> = {
-	"image/png": { kind: "image", ext: "png" },
-	"image/jpeg": { kind: "image", ext: "jpg" },
-	"image/webp": { kind: "image", ext: "webp" },
-	"image/gif": { kind: "image", ext: "gif" },
-	"image/svg+xml": { kind: "image", ext: "svg" },
-	"image/x-icon": { kind: "image", ext: "ico" },
-	"application/pdf": { kind: "document", ext: "pdf" },
-	"font/woff2": { kind: "font", ext: "woff2" },
-	"font/woff": { kind: "font", ext: "woff" },
-	"font/ttf": { kind: "font", ext: "ttf" },
-	"font/otf": { kind: "font", ext: "otf" },
+export const ASSET_TYPES: Record<string, { kind: AssetKind; ext: string; name: string }> = {
+	"image/png": { kind: "image", ext: "png", name: "PNG" },
+	"image/jpeg": { kind: "image", ext: "jpg", name: "JPEG" },
+	"image/webp": { kind: "image", ext: "webp", name: "WebP" },
+	"image/gif": { kind: "image", ext: "gif", name: "GIF" },
+	"image/svg+xml": { kind: "image", ext: "svg", name: "SVG" },
+	"image/x-icon": { kind: "image", ext: "ico", name: "ICO" },
+	"application/pdf": { kind: "document", ext: "pdf", name: "PDF" },
+	"font/woff2": { kind: "font", ext: "woff2", name: "WOFF2" },
+	"font/woff": { kind: "font", ext: "woff", name: "WOFF" },
+	"font/ttf": { kind: "font", ext: "ttf", name: "TTF" },
+	"font/otf": { kind: "font", ext: "otf", name: "OTF" },
 };
 
 const MB = 1024 * 1024;
@@ -87,6 +87,29 @@ const FILE_ADDRESS = /\/files\/(assets\/[0-9a-f-]{36}|pages\/[\w-]+\.\w+)/g;
 export const assetKeysIn = (text: string): string[] => [
 	...new Set([...text.matchAll(FILE_ADDRESS)].map((m) => m[1])),
 ];
+
+/** A whole address: a file's key (one group for each kind of key) and its version. */
+const WHOLE_ADDRESS =
+	/\/files\/(?:(assets\/[0-9a-f-]{36})\/[\w.-]+|(pages\/[\w-]+\.\w+))(\?v=\w+)?/g;
+
+/**
+ * The addresses of one file in a text that have to change when it's replaced. One without a version
+ * always opens the file as it is and can stay, except an image's from before the library: browsers
+ * were told to keep that for a year.
+ */
+export const addressesOf = (key: string, text: string): string[] => [
+	...new Set(
+		[...text.matchAll(WHOLE_ADDRESS)]
+			.filter(([, asset, page, version]) => (asset ?? page) === key && (version || page))
+			.map(([address]) => address),
+	),
+];
+
+/** Those addresses in a text as they are now. `current`: each file's address, by its key. */
+export const updateAddresses = (text: string, current: Map<string, string>): string =>
+	text.replace(WHOLE_ADDRESS, (address, asset, page, version) =>
+		version || page ? (current.get(asset ?? page) ?? address) : address,
+	);
 
 /** "Price list 2026.pdf" → "price-list-2026.pdf", the readable end of the address. */
 export function fileNameFor(name: string, type: string): string {

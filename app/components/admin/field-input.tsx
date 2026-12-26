@@ -280,7 +280,8 @@ function HtmlInput({
 	placeholder?: string;
 	onChange: (v: string) => void;
 }) {
-	const cursor = useRef<[number, number] | null>(null);
+	/** Where the cursor was, and in which text: another language's has its own. */
+	const cursor = useRef({ text: "", from: 0, to: 0 });
 	return (
 		<div className="flex flex-col gap-1.5">
 			<textarea
@@ -292,7 +293,8 @@ function HtmlInput({
 				spellCheck={false}
 				onChange={(e) => onChange(e.target.value)}
 				onBlur={(e) => {
-					cursor.current = [e.target.selectionStart, e.target.selectionEnd];
+					const { value: text, selectionStart: from, selectionEnd: to } = e.target;
+					cursor.current = { text, from, to };
 				}}
 			/>
 			<PickAssetButton
@@ -301,8 +303,14 @@ function HtmlInput({
 				kinds={["image", "document", "font"]}
 				className="self-start"
 				onPick={({ url }) => {
-					const [from, to] = cursor.current ?? [value.length, value.length];
-					onChange(value.slice(0, from) + url + value.slice(to));
+					const end = value.length;
+					const { from, to } =
+						cursor.current.text === value ? cursor.current : { from: end, to: end };
+					const text = value.slice(0, from) + url + value.slice(to);
+					// The next one goes after this one.
+					const after = from + url.length;
+					cursor.current = { text, from: after, to: after };
+					onChange(text);
 				}}
 			/>
 		</div>

@@ -26,6 +26,7 @@ import {
 	type AssetKind,
 	type AssetUse,
 	type AssetWithUses,
+	addressesOf,
 	assetKeysIn,
 	assetUrl,
 	detectType,
@@ -312,9 +313,14 @@ function usesByKey([p, c, e, s, courses, videos]: PlaceRows): Map<string, AssetU
 	return out;
 }
 
-async function usesOf(db: Db, key: string): Promise<AssetUse[]> {
-	return usesByKey(await db.batch(placeQueries(db, `/files/${key}`))).get(key) ?? [];
-}
+const placesOf = (db: Db, key: string): Promise<PlaceRows> =>
+	db.batch(placeQueries(db, `/files/${key}`));
+
+/** Whether an email shows this file as an image. A link in an email can open any file. */
+const shownInEmail = ([, , emails]: PlaceRows, key: string) =>
+	emails.some(({ doc }) =>
+		doc?.blocks.some(({ data }) => assetKeysIn(data?.src ?? "").includes(key)),
+	);
 
 // --- Reading ---------------------------------------------------------------------------------------
 
@@ -365,9 +371,20 @@ export async function listFonts(db: Db): Promise<AssetInfo[]> {
 
 // --- Changing --------------------------------------------------------------------------------------
 
-function checkFile(bytes: Uint8Array, kinds?: readonly AssetKind[]) {
+/** What a field can hold. */
+interface Limits {
+	kinds?: readonly AssetKind[];
+	/** Only these file types, such as the ones email apps show. */
+	types?: readonly string[];
+}
+
+function checkFile(bytes: Uint8Array, { kinds, types }: Limits = {}) {
 	const type = detectType(bytes);
-	if (!type || (kinds && !kinds.includes(ASSET_TYPES[type].kind)))
+	if (
+		!type ||
+		(kinds && !kinds.includes(ASSET_TYPES[type].kind)) ||
+		(types && !types.includes(type))
+	)
 		throw new AssetError("unsupported_type");
 	const { kind } = ASSET_TYPES[type];
 	if (bytes.byteLength > ASSET_LIMITS[kind])
@@ -386,10 +403,10 @@ const store = (env: AppEnv, key: string, bytes: Uint8Array, contentType: string,
 export async function createAsset(
 	env: AppEnv,
 	db: Db,
-	file: { bytes: Uint8Array; name: string; alt?: unknown; kinds?: readonly AssetKind[] },
+	file: { bytes: Uint8Array; name: string; alt?: unknown } & Limits,
 	actorId: string,
 ): Promise<AssetRow> {
-	const checked = checkFile(file.bytes, file.kinds);
+	const checked = checkFile(file.bytes, file);
 	const id = crypto.randomUUID();
 	const key = `assets/${id}`;
 	const version = newVersion();
@@ -429,6 +446,15 @@ async function pagesShowing(db: Db, key: string): Promise<string[]> {
 	return rows.map((r) => r.id);
 }
 
+/** The theme keeps its fonts' addresses, names and weights: gives it the library's again. */
+async function refreshThemeFonts(env: AppEnv, db: Db) {
+	const theme = await readTheme(db);
+	const next = await withLibraryFonts(db, theme);
+	if (JSON.stringify(next.fonts) === JSON.stringify(theme.fonts)) return;
+	await setSetting(db, "appearance.theme", next);
+	await clearThemeCache(env);
+}
+
 export async function updateAsset(
 	env: AppEnv,
 	db: Db,
@@ -446,6 +472,7 @@ export async function updateAsset(
 		.get())!;
 	if (JSON.stringify(alt) !== JSON.stringify(row.alt))
 		await refreshPages(env, db, await pagesShowing(db, row.key));
+	if (row.kind === "font" && name !== row.name) await refreshThemeFonts(env, db);
 	await audit(db, actorId, "asset.update", row.id, {
 		text:
 			name === row.name
@@ -455,12 +482,22 @@ export async function updateAsset(
 	return next;
 }
 
-/** Puts the new address in place of the old one, everywhere at once. */
-async function changeAddress(db: Db, from: string, to: string) {
+/** The changes that put a file's new address in place of the others these places have. */
+function addressChanges(db: Db, places: PlaceRows, { id, key }: AssetRow, to: string) {
+	const found = addressesOf(key, JSON.stringify(places));
+	if (found.every((address) => address === to)) return [];
+	// By way of a mark, the longest first: one address can be the start of another.
+	const mark = `{asset ${id}}`;
+	found.sort((a, b) => b.length - a.length);
+	return [...found.flatMap((from) => swapText(db, from, mark)), ...swapText(db, mark, to)];
+}
+
+/** Puts one text in place of another in everything that can hold a file's address. */
+function swapText(db: Db, from: string, to: string) {
 	const swap = (column: SQLiteColumn): SQL => sql`replace(${column}, ${from}, ${to})`;
 	// It's the same page as before, so it keeps the time of its last edit.
 	const same = (column: SQLiteColumn): SQL => sql`${column}`;
-	await db.batch([
+	return [
 		db
 			.update(pages)
 			.set({
@@ -508,7 +545,17 @@ async function changeAddress(db: Db, from: string, to: string) {
 			.update(lessonTranslations)
 			.set({ description: swap(lessonTranslations.description) })
 			.where(has(lessonTranslations.description, from)),
+	];
+}
+
+/** Someone else can replace the file at the same moment. Its places get the address it ended with. */
+async function catchUp(db: Db, row: AssetRow) {
+	const [[now], ...places] = await db.batch([
+		db.select().from(assets).where(eq(assets.id, row.id)),
+		...placeQueries(db, `/files/${row.key}`),
 	]);
+	const [first, ...rest] = now ? addressChanges(db, places, row, assetUrl(now)) : [];
+	if (first) await db.batch([first, ...rest]);
 }
 
 /**
@@ -524,35 +571,30 @@ export async function replaceAsset(
 ): Promise<AssetRow> {
 	const checked = checkFile(bytes);
 	if (checked.kind !== row.kind) throw new AssetError("wrong_kind");
-	const uses = await usesOf(db, row.key);
+	const places = await placesOf(db, row.key);
+	const uses = usesByKey(places).get(row.key) ?? [];
 	const refused = uses.filter(
 		(u) => !can(actor.role, u.needs) || (u.courseId && !canReachCourse(actor, u.courseId)),
 	);
 	if (refused.length) throw new AssetError("not_allowed_there", { uses: refused });
-	if (uses.some((u) => u.kind === "email") && !EMAIL_IMAGE_TYPES.includes(checked.type))
+	if (shownInEmail(places, row.key) && !EMAIL_IMAGE_TYPES.includes(checked.type))
 		throw new AssetError("not_for_email");
 	const version = newVersion();
 	await store(env, row.key, bytes, checked.type, version);
-	const next = (await db
-		.update(assets)
-		.set({
-			...checked,
-			version,
-			fileName: row.fileName.replace(/\.\w+$/, `.${ASSET_TYPES[checked.type].ext}`),
-		})
-		.where(eq(assets.id, row.id))
-		.returning()
-		.get())!;
+	const file = {
+		...checked,
+		version,
+		fileName: row.fileName.replace(/\.\w+$/, `.${ASSET_TYPES[checked.type].ext}`),
+	};
+	// The file and its places change together, so none is left behind if this fails.
+	const [[next]] = await db.batch([
+		db.update(assets).set(file).where(eq(assets.id, row.id)).returning(),
+		...addressChanges(db, places, row, assetUrl({ key: row.key, ...file })),
+	]);
 	if (uses.length) {
-		await changeAddress(db, assetUrl(row), assetUrl(next));
+		await catchUp(db, row);
 		if (uses.some((u) => u.kind === "appearance")) {
-			// The theme also says whether its fonts have every weight.
-			if (next.kind === "font")
-				await setSetting(
-					db,
-					"appearance.theme",
-					await withLibraryFonts(db, await readTheme(db)),
-				);
+			if (next.kind === "font") await refreshThemeFonts(env, db);
 			await clearThemeCache(env);
 		}
 		await refreshPages(env, db, await pagesShowing(db, row.key));
@@ -568,9 +610,10 @@ export async function deleteAsset(
 	row: AssetRow,
 	actorId: string,
 ): Promise<void> {
-	const uses = await usesOf(db, row.key);
+	const uses = usesByKey(await placesOf(db, row.key)).get(row.key) ?? [];
 	if (uses.length) throw new AssetError("in_use", { uses });
-	await db.delete(assets).where(eq(assets.id, row.id));
+	// The file first: if that fails, it's still in the library and can be deleted again.
 	await env.FILES.delete(row.key);
+	await db.delete(assets).where(eq(assets.id, row.id));
 	await audit(db, actorId, "asset.delete", row.id, { text: `deleted the file “${row.name}”` });
 }

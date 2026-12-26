@@ -18,6 +18,7 @@ import {
 	templateInfo,
 } from "../lib/theme";
 import { audit } from "./accounts";
+import { withCurrentAddresses } from "./asset-addresses";
 
 const KV_KEY = "theme:v2";
 
@@ -98,7 +99,8 @@ export async function publishTheme(
 	actorId: string,
 ): Promise<Theme> {
 	const before = await readTheme(db);
-	const theme = await withLibraryFonts(db, normalizeTheme(raw, before.template));
+	const sent = await withCurrentAddresses(db, normalizeTheme(raw, before.template));
+	const theme = await withLibraryFonts(db, sent);
 	await setSetting(db, "appearance.theme", theme, actorId);
 	const base = templateInfo(theme.template).base;
 	if ((BASE_TEMPLATES as readonly string[]).includes(theme.template))

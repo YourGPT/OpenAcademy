@@ -166,7 +166,7 @@ test("replaces a file everywhere, and keeps one in use from being deleted", asyn
 	expect(await (await page.request.get(after!)).text()).toContain("#DC2626");
 });
 
-test("shows the academy's own font on the learner site", async ({ page }) => {
+test("shows the academy's own font on the learner site", async ({ page, baseURL }) => {
 	const publish = async () => {
 		await page.getByRole("button", { name: "Publish changes" }).click();
 		await expect(page.getByText(/Published\. Learners see it/)).toBeVisible();
@@ -177,7 +177,27 @@ test("shows the academy's own font on the learner site", async ({ page }) => {
 	await upload.first().setInputFiles(file("Fernway Serif.woff2", "", FONT));
 	const heading = page.getByLabel("Your own font for headings");
 	await expect(heading.locator("option:checked")).toHaveText("Fernway Serif (one weight)");
+	// Still there after another panel was open.
+	await page.getByRole("button", { name: "Colors" }).click();
+	await expect(heading).toHaveCount(0);
+	await page.getByRole("button", { name: "Fonts" }).click();
+	await expect(heading.locator("option:checked")).toHaveText("Fernway Serif (one weight)");
 	await publish();
+
+	// Renamed while this editor is open: publishing takes over the new name.
+	const { assets } = (await (await page.request.get("/api/admin/assets")).json()) as {
+		assets: { id: string; name: string }[];
+	};
+	const renamed = await page.request.patch(
+		`/api/admin/assets/${assets.find((f) => f.name === "Fernway Serif")!.id}`,
+		{ headers: { origin: baseURL! }, data: { name: "Fernway Display" } },
+	);
+	expect(renamed.ok()).toBe(true);
+	await page.getByLabel("Your own font for text").selectOption({ index: 1 });
+	await expect(page.getByText("Unsaved changes")).toBeVisible();
+	await publish();
+	await expect(page.getByText("Unsaved changes")).toHaveCount(0);
+	await expect(heading.locator("option:checked")).toHaveText("Fernway Display (one weight)");
 
 	await open(page, "/prices");
 	const title = page.getByRole("heading", { level: 1, name: "Our prices" });
@@ -195,14 +215,108 @@ test("shows the academy's own font on the learner site", async ({ page }) => {
 	await open(page, "/admin/appearance");
 	await page.getByRole("button", { name: "Fonts" }).click();
 	await heading.selectOption({ label: "None" });
+	await page.getByLabel("Your own font for text").selectOption({ label: "None" });
 	await publish();
 	await open(page, "/admin/settings/assets");
-	await card(page, "Fernway Serif").click();
-	const dialog = page.getByRole("dialog", { name: "Fernway Serif" });
+	await card(page, "Fernway Display").click();
+	const dialog = page.getByRole("dialog", { name: "Fernway Display" });
 	await dialog.getByRole("button", { name: "Delete file" }).click();
 	await dialog.getByRole("button", { name: "Delete", exact: true }).click();
 	await expect(page.getByText("File deleted.")).toBeVisible();
 	await reload(page);
 	await expect(card(page, "Price list")).toBeVisible();
-	await expect(card(page, "Fernway Serif")).toHaveCount(0);
+	await expect(card(page, "Fernway Display")).toHaveCount(0);
+});
+
+test("keeps what was typed during an upload, and inserts files one after another", async ({
+	page,
+	baseURL,
+}) => {
+	test.setTimeout(90_000);
+	/** Holds uploads back until the function it gives is called. */
+	const holdUploads = async () => {
+		let release = () => {};
+		const held = new Promise<void>((done) => {
+			release = done;
+		});
+		await page.route("**/api/admin/assets", async (route) => {
+			if (route.request().method() === "POST") await held;
+			await route.continue();
+		});
+		return async () => {
+			const answer = page.waitForResponse(
+				(r) => r.url().endsWith("/api/admin/assets") && r.request().method() === "POST",
+			);
+			release();
+			expect((await answer).ok()).toBe(true);
+			await page.unroute("**/api/admin/assets");
+		};
+	};
+	const made = await page.request.post("/api/admin/pages", {
+		headers: { origin: baseURL! },
+		data: { name: "Uploads", slug: "uploads", starter: "blank" },
+	});
+	const { id } = (await made.json()) as { id: string };
+	await open(page, `/admin/pages/${id}`);
+
+	// The image and the button's link are saved together.
+	await page.getByRole("button", { name: /^Hero/ }).click();
+	let finish = await holdUploads();
+	await page
+		.locator('input[type="file"]')
+		.first()
+		.setInputFiles(file("Late.svg", "image/svg+xml", svg("#2563EB")));
+	await page.getByLabel("Button link").first().fill("/courses");
+	await finish();
+	await expect(page.getByRole("button", { name: "Remove the image" })).toBeVisible();
+	await expect(page.getByLabel("Button link").first()).toHaveValue("/courses");
+
+	await page.getByRole("button", { name: "Add section" }).click();
+	await page.getByRole("button", { name: /^Custom HTML/ }).click();
+	const html = page.getByLabel("HTML and CSS · English");
+	const insert = page.getByRole("button", { name: "Insert a file's address" });
+	const picker = page.getByRole("dialog", { name: "Insert a file's address" });
+	await html.fill("PLACEHOLDER end");
+	await html.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 11));
+	await insert.click();
+	await picker.getByRole("button", { name: "Price list" }).click();
+	await insert.click();
+	await picker.getByRole("button", { name: "Late" }).click();
+	await expect(html).toHaveValue(
+		/^\/files\/assets\/[0-9a-f-]{36}\/price-list\.pdf\?v=\w{8}\/files\/assets\/[0-9a-f-]{36}\/late\.svg\?v=\w{8} end$/,
+	);
+
+	// Closing the picker drops its upload.
+	finish = await holdUploads();
+	await insert.click();
+	await picker
+		.getByLabel("Upload", { exact: true })
+		.setInputFiles(file("Later.pdf", "application/pdf", "%PDF-1.4\n%%EOF"));
+	await page.keyboard.press("Escape");
+	await expect(picker).toHaveCount(0);
+	await html.fill("Typed since");
+	await finish();
+	await saved(page);
+	await expect(html).toHaveValue("Typed since");
+	await insert.click();
+	await expect(picker.getByRole("button", { name: "Later" })).toBeVisible();
+	await page.keyboard.press("Escape");
+});
+
+test("takes only images that show in email apps for an email", async ({ page }) => {
+	await open(page, "/admin/emails/welcome");
+	await page.getByRole("button", { name: "Add block" }).click();
+	await page.getByRole("button", { name: /^Image/ }).click();
+	const webp = file("logo.png", "image/png", "RIFF0000WEBPVP8 ");
+	await page.locator('input[type="file"]').first().setInputFiles(webp);
+	await expect(page.getByText("Use a PNG, JPEG or GIF image.")).toBeVisible();
+	await page.getByRole("button", { name: "Library" }).click();
+	const picker = page.getByRole("dialog", { name: "Pick an image" });
+	await expect(picker.getByText(/a PNG, JPEG or GIF image up to/)).toBeVisible();
+	const answer = page.waitForResponse(
+		(r) => r.url().endsWith("/api/admin/assets") && r.request().method() === "POST",
+	);
+	await picker.getByLabel("Upload", { exact: true }).setInputFiles(webp);
+	expect((await answer).status()).toBe(422);
+	await expect(picker).toBeVisible();
 });

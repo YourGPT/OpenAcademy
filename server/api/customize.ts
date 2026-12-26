@@ -21,6 +21,7 @@ import { cleanFields } from "../lib/repo-components";
 import { getSetting, setSetting } from "../lib/settings";
 import { applyTemplate, readThemeFile, TEMPLATES, themeFile } from "../lib/theme";
 import { audit } from "../services/accounts";
+import { withCurrentAddresses } from "../services/asset-addresses";
 import { cleanName, componentUsage, createComponent, getComponent } from "../services/components";
 import {
 	cleanPageSlug,
@@ -426,8 +427,10 @@ customize.put("/components/:id", requirePermission("pages.edit"), async (c) => {
 			.update(components)
 			.set({
 				name,
-				html: typeof body.html === "string" ? body.html.slice(0, 100_000) : row.html,
-				css: typeof body.css === "string" ? body.css.slice(0, 100_000) : row.css,
+				...(await withCurrentAddresses(db, {
+					html: typeof body.html === "string" ? body.html.slice(0, 100_000) : row.html,
+					css: typeof body.css === "string" ? body.css.slice(0, 100_000) : row.css,
+				})),
 				fields: body.fields === undefined ? row.fields : cleanFields(body.fields),
 				updatedBy: actor.id,
 			})
@@ -444,7 +447,7 @@ customize.put("/components/:id", requirePermission("pages.edit"), async (c) => {
 		if (!section) return apiError(c, 400, "invalid_section");
 		await db
 			.update(components)
-			.set({ name, section, updatedBy: actor.id })
+			.set({ name, section: await withCurrentAddresses(db, section), updatedBy: actor.id })
 			.where(eq(components.id, row.id));
 	}
 	const updated = await refreshPagesUsing(c.env, db, row.id);

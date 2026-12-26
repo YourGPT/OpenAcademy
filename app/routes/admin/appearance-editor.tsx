@@ -141,22 +141,19 @@ type Fonts = Theme["fonts"];
 
 /** The academy's own fonts, from the asset library, for headings and for text. */
 function OwnFonts({
-	library,
+	options,
 	fonts,
-	onChange,
+	onPick,
+	onAdd,
 }: {
-	library: AssetInfo[];
+	options: AssetInfo[];
 	fonts: Fonts;
-	onChange: (fonts: Fonts) => void;
+	onPick: (slot: keyof Fonts, font: Fonts[keyof Fonts]) => void;
+	/** After an upload. */
+	onAdd: (font: AssetInfo) => void;
 }) {
-	const [added, setAdded] = useState<AssetInfo[]>([]);
-	// The library has them too, once the page has loaded again.
-	const options = [...added.filter((a) => !library.some((f) => f.id === a.id)), ...library];
 	const pick = (slot: keyof Fonts, font?: AssetInfo) =>
-		onChange({
-			...fonts,
-			[slot]: font ? { url: font.url, name: font.name, variable: font.variable } : null,
-		});
+		onPick(slot, font ? { url: font.url, name: font.name, variable: font.variable } : null);
 	return (
 		<div className="flex flex-col gap-3 border-t pt-3.5">
 			{(
@@ -191,7 +188,7 @@ function OwnFonts({
 							onFiles={async ([file]) => {
 								try {
 									const font = await uploadAsset(file, ["font"]);
-									setAdded((all) => [font, ...all]);
+									onAdd(font);
 									pick(slot, font);
 								} catch (error) {
 									toast.error(assetProblem(error, ["font"]));
@@ -262,6 +259,9 @@ export default function AppearanceEditor({ loaderData: d }: Route.ComponentProps
 		logoDark: d.logoDarkUrl,
 		favicon: d.faviconUrl,
 	});
+	/** Fonts uploaded here. The library has them too, once the page has loaded again. */
+	const [added, setAdded] = useState<AssetInfo[]>([]);
+	const fonts = [...added.filter((a) => !d.fonts.some((f) => f.id === a.id)), ...d.fonts];
 	const frame = useRef<HTMLIFrameElement>(null);
 	const dirty = JSON.stringify({ theme, name, home }) !== JSON.stringify(saved);
 	const blocker = useBlocker(
@@ -305,7 +305,7 @@ export default function AppearanceEditor({ loaderData: d }: Route.ComponentProps
 	async function publish() {
 		setPublishing(true);
 		try {
-			await api("/admin/appearance", {
+			const res = await api<{ theme: Theme }>("/admin/appearance", {
 				method: "PUT",
 				body: {
 					theme,
@@ -314,6 +314,8 @@ export default function AppearanceEditor({ loaderData: d }: Route.ComponentProps
 				},
 			});
 			toast.success("Published. Learners see it within a minute.");
+			// As it was saved, such as with a font's new name. What changed meanwhile stays.
+			setTheme((now) => (now === theme ? res.theme : now));
 			await revalidator.revalidate();
 		} catch {
 			toast.error("Couldn't publish the changes.");
@@ -625,9 +627,12 @@ export default function AppearanceEditor({ loaderData: d }: Route.ComponentProps
 							))}
 						</div>
 						<OwnFonts
-							library={d.fonts}
+							options={fonts}
 							fonts={theme.fonts}
-							onChange={(fonts) => set("fonts", fonts)}
+							onPick={(slot, font) =>
+								setTheme((t) => ({ ...t, fonts: { ...t.fonts, [slot]: font } }))
+							}
+							onAdd={(font) => setAdded((all) => [font, ...all])}
 						/>
 					</Panel>
 					<Panel
