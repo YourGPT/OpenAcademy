@@ -1,4 +1,5 @@
 // Reads wrangler.jsonc (JSON with comments and trailing commas) without a dependency.
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -56,4 +57,27 @@ export function readPackageVersion() {
 /** How many migrations ship with this version, for the System screen's health check. */
 export function countMigrations() {
 	return readdirSync(`${root}db/migrations`).filter((f) => f.endsWith(".sql")).length;
+}
+
+/** "owner/name" from a GitHub remote address. Drops any sign-in details in it. */
+export function parseGitHubRepo(address) {
+	const match =
+		/^(?:https?:\/\/(?:[^/@\s]+@)?|ssh:\/\/git@|git@)github\.com[/:]([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(
+			address.trim(),
+		);
+	return match?.[1] ?? "";
+}
+
+/** The GitHub repo this is built from, for the link to its update workflow. "" if unknown. */
+export function readGitHubRepo() {
+	try {
+		const address = execFileSync("git", ["remote", "get-url", "origin"], {
+			cwd: root,
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+		});
+		return parseGitHubRepo(address);
+	} catch {
+		return "";
+	}
 }

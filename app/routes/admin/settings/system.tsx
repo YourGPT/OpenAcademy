@@ -4,7 +4,7 @@ import { can } from "@server/lib/permissions";
 import type { R2Check } from "@server/lib/r2";
 import { getSetting, getSettings } from "@server/lib/settings";
 import { getEnvRows, getHealth, getServices, type Tone } from "@server/services/status";
-import { checkForUpdate } from "@server/services/updates";
+import { checkForUpdate, updateWorkflowUrl } from "@server/services/updates";
 import { streamSummary } from "@server/services/video-delivery";
 import {
 	ArrowUpRight,
@@ -48,6 +48,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 	return {
 		version: APP_VERSION,
 		update,
+		updateWorkflow: updateWorkflowUrl(),
 		env: getEnvRows(env),
 		services,
 		health,
@@ -244,22 +245,62 @@ export default function SystemSettings({ loaderData: d }: Route.ComponentProps) 
 							Version {d.update.latest} is out. You're on {d.update.current}.
 						</span>
 						<span className="text-[13px] leading-normal text-blue-800">
-							Sync your copy of the repo on GitHub. Cloudflare rebuilds and deploys
-							it, and database changes run on their own. Your settings, videos and
-							learners stay.
+							Your settings, videos and learners stay.
+						</span>
+						<ol className="m-0 mt-1.5 flex list-decimal flex-col gap-1 ps-5 text-[13px] leading-normal text-blue-800">
+							<li>
+								{d.updateWorkflow
+									? "Open the update workflow in your GitHub repo"
+									: "On GitHub, open your copy of the repo, then Actions › Update academy"}
+								, and choose Run workflow.
+							</li>
+							<li>Read the pull request it opens, then merge it.</li>
+							<li>
+								Cloudflare builds and deploys it. Database changes run on their own.
+							</li>
+						</ol>
+						<span className="mt-1.5 text-[13px] leading-normal text-blue-800">
+							First time?{" "}
+							<a
+								href="https://github.com/YourGPT/OpenAcademy#updating"
+								target="_blank"
+								rel="noreferrer"
+								className="font-medium text-info-ink underline"
+							>
+								Allow it to open pull requests
+							</a>{" "}
+							once.
 						</span>
 					</span>
-					{d.update.url ? (
-						<a
-							href={d.update.url}
-							target="_blank"
-							rel="noreferrer"
-							className="flex h-8 items-center gap-1.5 rounded-lg bg-info px-3 text-[13px] font-medium text-white no-underline"
-						>
-							What's new
-							<ArrowUpRight className="size-3.5" aria-hidden="true" />
-						</a>
-					) : null}
+					<span className="flex flex-wrap gap-2">
+						{d.update.url ? (
+							<a
+								href={d.update.url}
+								target="_blank"
+								rel="noreferrer"
+								className={cn(
+									"flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium no-underline",
+									d.updateWorkflow
+										? "border border-info-line bg-white text-info-ink"
+										: "bg-info text-white",
+								)}
+							>
+								What's new
+								<ArrowUpRight className="size-3.5" aria-hidden="true" />
+							</a>
+						) : null}
+						{d.updateWorkflow ? (
+							<a
+								href={d.updateWorkflow}
+								target="_blank"
+								rel="noreferrer"
+								className="flex h-8 items-center gap-1.5 rounded-lg bg-info px-3 text-[13px] font-medium text-white no-underline"
+							>
+								Open the update workflow
+								<ArrowUpRight className="size-3.5" aria-hidden="true" />
+							</a>
+						) : null}
+					</span>
 				</section>
 			) : null}
 

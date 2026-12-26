@@ -84,7 +84,48 @@ Each address can get 6 codes an hour, and up to 20 more when no sender works. A 
 
 ## Updating
 
-Sync your copy of the repo with this one on GitHub. Workers Builds rebuilds and redeploys it, and `npm run deploy` applies any new database migrations first. Your settings, videos and learners stay. **Settings › System** says when a newer release is out.
+**Settings › System** says when a newer release is out. You update from your own copy of the repo on GitHub, and your settings, videos and learners stay.
+
+**Once, before your first update:** in your repo on GitHub, open **Settings › Actions › General**. Under **Workflow permissions**, turn on **Allow GitHub Actions to create and approve pull requests**, and save. In an organization, an owner may have to allow it there first. If your copy is a fork, also open the **Actions** tab and turn workflows on.
+
+**Each update:**
+
+1. In your repo, open **Actions › Update academy** and choose **Run workflow**. It opens a pull request with everything that changed between your version and the latest release, or says you're up to date.
+2. Read the pull request. It lists new settings, database changes and anything to do by hand. The tests run after you choose **Approve workflows to run**.
+3. Merge it. Cloudflare builds and deploys it, and `npm run deploy` applies new database migrations first.
+
+What the update does with your copy:
+
+- **`wrangler.jsonc`**: your IDs, names and values stay, and new settings are added. A default that the code depends on, such as `compatibility_date`, is updated only if you never changed it.
+- **Your own code changes** stay. Where you and the release changed the same lines, the pull request is marked as having conflicts, and the file shows both versions. Builds and deploys stop until you fix them and delete `UPDATE-CONFLICTS.md`, so your live academy isn't affected.
+- **Files in `.github/workflows`** are never changed, because GitHub doesn't let an Action do that. The pull request lists the ones to copy yourself.
+
+**Dashboard variables:** each deploy replaces the variables set in the Cloudflare dashboard with the ones under `vars` in `wrangler.jsonc`. If you changed one there, such as `SITE_URL` or `R2_ACCOUNT_ID`, put the same value in `wrangler.jsonc` before you merge. Secrets aren't affected.
+
+If your repo isn't on GitHub, run `node scripts/update-academy.mjs` in a clone of it. It makes a local branch with the same update, for you to push and merge.
+
+### Going back
+
+Migrations run before the new version goes live, and going back to older code doesn't undo them. Before you merge an update that changes the database, save a restore point. `YOUR_DATABASE` is the `database_name` in your `wrangler.jsonc`:
+
+```bash
+npx wrangler d1 time-travel info YOUR_DATABASE
+```
+
+It prints a bookmark. If something goes wrong after the update:
+
+1. In the Cloudflare dashboard, open your Worker's **Deployments** and roll back to the version before. Revert the pull request on GitHub too, or the next build deploys it again. Often this is enough.
+2. If the older version doesn't work with the changed database, restore the database as well:
+
+    ```bash
+    npx wrangler d1 time-travel restore YOUR_DATABASE --bookmark=BOOKMARK
+    ```
+
+**Restoring replaces the whole database.** Everything saved after that point is lost: new learners, progress, exam results, certificates and settings. Files in R2 aren't restored. The command prints another bookmark that undoes the restore. [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) goes back 30 days on Workers Paid.
+
+### Publishing a release
+
+For maintainers. The update compares two release tags, so each release needs a tag that matches `version` in `package.json`, such as `v1.4.0`. Change `version` only in the commit you release: a copy made in between would otherwise call itself up to date. The update works out which commit of `main` such a copy came from.
 
 ## Adding a video
 
@@ -287,7 +328,7 @@ Open http://localhost:5173 and go through the setup wizard. The first `npm run d
 | Command                         | What it does                                                                                                        |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `npm run dev`                   | Applies migrations to the local database and starts the dev server                                                  |
-| `npm test`                      | API, sign-in, job and certificate-drawing tests in the Workers runtime (Vitest)                                     |
+| `npm test`                      | API, sign-in, job and certificate-drawing tests in the Workers runtime (Vitest), and the update script's tests      |
 | `npm run test:e2e`              | Browser tests (Playwright) on a fresh local database. Set `PLAYWRIGHT_CHANNEL=chrome` to use your installed Chrome. |
 | `npm run lint`                  | Biome                                                                                                               |
 | `npm run typecheck`             | Generates Worker and route types, then runs TypeScript                                                              |
