@@ -1,4 +1,4 @@
-import { captionSyncs, lessons, tutorQuestions } from "@db/schema";
+import { captionSyncs, lessons, lessonTranslations, tutorQuestions } from "@db/schema";
 import { type Locale, localeDir, localeName } from "@locales/index";
 import { getAppContext } from "@server/context";
 import { courseScope } from "@server/lib/course-access";
@@ -34,10 +34,18 @@ export async function loader({ context }: Route.LoaderArgs) {
 	// Editors limited to some courses see only those videos and questions, and can't change
 	// the academy-wide chatbot.
 	const scope = courseScope(session?.user);
-	const [settings, table, syncs, questions] = await Promise.all([
+	const [settings, table, syncs, suggested, questions] = await Promise.all([
 		getSettings(db, ["tutor", "academy"]),
 		translationTable(db),
 		db.select().from(captionSyncs).all(),
+		db
+			.select({
+				lessonId: lessonTranslations.lessonId,
+				locale: lessonTranslations.locale,
+				questions: lessonTranslations.questions,
+			})
+			.from(lessonTranslations)
+			.all(),
 		db
 			.select({
 				question: tutorQuestions.question,
@@ -64,19 +72,13 @@ export async function loader({ context }: Route.LoaderArgs) {
 				captions: l.captions,
 			})),
 	);
-	const questionsByLesson = Object.fromEntries(
-		await Promise.all(
-			published.map(async (l) => {
-				const rows = await db.query.lessonTranslations.findMany({
-					where: (t, { eq: e }) => e(t.lessonId, l.id),
-				});
-				return [
-					l.id,
-					Object.fromEntries(rows.map((r) => [r.locale, r.questions ?? []])),
-				] as const;
-			}),
-		),
+	const questionsByLesson: Record<string, Record<string, string[]>> = Object.fromEntries(
+		published.map((l) => [l.id, {}]),
 	);
+	for (const r of suggested) {
+		const own = questionsByLesson[r.lessonId];
+		if (own) own[r.locale] = r.questions ?? [];
+	}
 	return {
 		tutor: settings.tutor,
 		contactEmail: settings.academy.contactEmail,

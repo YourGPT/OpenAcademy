@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSignIn } from "@/components/sign-in/sign-in-provider";
 import { ApiError, api } from "@/lib/api";
 import { useRootData, useT } from "@/lib/i18n";
+import { waitText } from "@/lib/wait";
 
 declare global {
 	interface Window {
@@ -154,7 +155,9 @@ export function TutorPanel({
 		} catch (error) {
 			setNotice(
 				error instanceof ApiError && error.code === "rate_limited"
-					? t("signIn.errors.rateLimited")
+					? t("signIn.errors.rateLimited", {
+							when: waitText(Number(error.data.retryAfter ?? 3600), context.locale),
+						})
 					: t("tutor.humanFailed"),
 			);
 		}

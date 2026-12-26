@@ -112,6 +112,43 @@ describe("API keys", () => {
 		expect((await request(token, "/v1/academy")).status).toBe(200);
 	});
 
+	it("can be renamed, by the people who can revoke it", async () => {
+		const { id, token } = await newKey(owner, "read", "Old name");
+		const rename = (name: unknown, cookie = owner, key = id) =>
+			call(`/admin/api-keys/${key}`, { method: "PATCH", cookie, body: { name } });
+		expect((await rename(` ${"n".repeat(80)} `)).status).toBe(200);
+		const row = (await db.select().from(apiKeys).where(eq(apiKeys.id, id)).get())!;
+		expect(row.name).toBe("n".repeat(60));
+		// The key itself still works, and Team activity says what happened.
+		expect((await request(token, "/v1/academy")).status).toBe(200);
+		const log = await db.select().from(auditLog).where(eq(auditLog.target, id)).all();
+		expect(log.map((l) => l.action).sort()).toEqual(["api_key.create", "api_key.rename"]);
+
+		expect(await json(await rename("  "))).toMatchObject({ error: "name_required" });
+		expect((await rename("x", owner, "missing")).status).toBe(404);
+		const admin = await member("admin", "keys-admin-rename@academy.test");
+		expect((await rename("Mine now", admin.cookie)).status).toBe(403);
+		const editor = await member("editor", "keys-editor-rename@academy.test");
+		expect((await rename("Mine now", editor.cookie)).status).toBe(403);
+		// A key can't rename keys, its own included.
+		expect(
+			(
+				await request(token, `/admin/api-keys/${id}`, {
+					method: "PATCH",
+					body: { name: "x" },
+				})
+			).status,
+		).toBeGreaterThanOrEqual(400);
+
+		await call(`/admin/api-keys/${id}`, { method: "DELETE", cookie: owner });
+		const late = await rename("Too late");
+		expect(late.status).toBe(409);
+		expect(await json(late)).toMatchObject({ error: "key_revoked" });
+		expect((await db.select().from(apiKeys).where(eq(apiKeys.id, id)).get())!.name).toBe(
+			"n".repeat(60),
+		);
+	});
+
 	it("is revoked for good when its creator is removed from the team", async () => {
 		const admin = await member("admin", "keys-leaver@academy.test");
 		const { token } = await newKey(admin.cookie, "write");

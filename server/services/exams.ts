@@ -50,36 +50,56 @@ export async function ensureExam(db: Db, courseId: string): Promise<Exam> {
 }
 
 export async function loadBank(db: Db, examId: string): Promise<BankQuestion[]> {
-	const rows = await db
-		.select()
-		.from(examQuestions)
-		.where(eq(examQuestions.examId, examId))
-		.orderBy(asc(examQuestions.position), asc(examQuestions.createdAt))
-		.all();
-	if (!rows.length) return [];
 	// Joined on the exam: a bank can hold more questions than D1 takes IDs in one query.
-	const tr = (
-		await db
+	const [rows, translations] = await db.batch([
+		db
+			.select()
+			.from(examQuestions)
+			.where(eq(examQuestions.examId, examId))
+			.orderBy(asc(examQuestions.position), asc(examQuestions.createdAt)),
+		db
 			.select({ t: examQuestionTranslations })
 			.from(examQuestionTranslations)
 			.innerJoin(examQuestions, eq(examQuestions.id, examQuestionTranslations.questionId))
-			.where(eq(examQuestions.examId, examId))
-			.all()
-	).map((r) => r.t);
+			.where(eq(examQuestions.examId, examId)),
+	]);
+	return toBank(
+		rows,
+		translations.map((r) => r.t),
+	);
+}
+
+/** Several exams' questions as one bank for each exam, by its ID. */
+export function toBanks(
+	rows: (typeof examQuestions.$inferSelect)[],
+	translations: (typeof examQuestionTranslations.$inferSelect)[],
+): Map<string, BankQuestion[]> {
+	const bank = toBank(rows, translations);
+	const banks = new Map<string, BankQuestion[]>();
+	for (const [i, row] of rows.entries()) {
+		const own = banks.get(row.examId);
+		if (own) own.push(bank[i]);
+		else banks.set(row.examId, [bank[i]]);
+	}
+	return banks;
+}
+
+function toBank(
+	rows: (typeof examQuestions.$inferSelect)[],
+	translations: (typeof examQuestionTranslations.$inferSelect)[],
+): BankQuestion[] {
+	const byQuestion = new Map<string, BankQuestion["translations"]>(
+		rows.map((r) => [r.id, new Map()]),
+	);
+	for (const { questionId, locale, prompt, options, explanation } of translations)
+		byQuestion.get(questionId)?.set(locale, { prompt, options, explanation });
 	return rows.map((r) => ({
 		id: r.id,
 		position: r.position,
 		correctOption: r.correctOption,
 		lessonId: r.lessonId,
 		chapterId: r.chapterId,
-		translations: new Map(
-			tr
-				.filter((t) => t.questionId === r.id)
-				.map((t) => [
-					t.locale,
-					{ prompt: t.prompt, options: t.options, explanation: t.explanation },
-				]),
-		),
+		translations: byQuestion.get(r.id)!,
 	}));
 }
 

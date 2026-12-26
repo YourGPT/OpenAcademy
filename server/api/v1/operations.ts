@@ -14,7 +14,6 @@ import {
 	courses,
 	courseTranslations,
 	examQuestionTranslations,
-	exams,
 	lessons,
 	lessonTranslations,
 } from "../../../db/schema";
@@ -33,6 +32,7 @@ import {
 	examRow,
 	issuedCount,
 	issuedRows,
+	loadExams,
 	questionWithCourse,
 } from "../certification-admin";
 import { learnerDetail, learnerList, shareLinkList } from "../growth";
@@ -507,22 +507,15 @@ const ACADEMY_OPERATIONS: Operation[] = [
 		permission: "admin.access",
 		input: { ...PAGES },
 		async run({ db, user }, input) {
-			const [all, rules] = await Promise.all([
-				listCourses(db, "en"),
-				db.select().from(exams).all(),
-			]);
+			const [all, data] = await Promise.all([listCourses(db, "en"), loadExams(db)]);
 			const page = pageOf(
 				inScope(user, all, (c) => c.id),
 				input,
 			);
-			const data = (page.data as typeof all).map((c) =>
-				examRow(
-					db,
-					c,
-					rules.find((e) => e.courseId === c.id),
-				),
-			);
-			return { data: await Promise.all(data), pagination: page.pagination };
+			return {
+				data: (page.data as typeof all).map((c) => examRow(c, data)),
+				pagination: page.pagination,
+			};
 		},
 	},
 	{

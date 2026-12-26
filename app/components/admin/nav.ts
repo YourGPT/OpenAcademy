@@ -31,6 +31,10 @@ export interface AdminSection {
 	about?: string;
 }
 
+/** Whether a menu item is for this path: its own page or, except for a menu's first, one below it. */
+export const isSection = (section: AdminSection, path: string) =>
+	path === section.to || (section.slug !== "" && path.startsWith(`${section.to}/`));
+
 export const ADMIN_SECTIONS: AdminSection[] = [
 	{
 		slug: "",

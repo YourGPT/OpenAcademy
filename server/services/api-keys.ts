@@ -23,14 +23,17 @@ const TOUCH_EVERY_MS = 60_000;
 const active = (now: Date) =>
 	and(isNull(apiKeys.revokedAt), or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, now)));
 
+const cleanName = (name: unknown) =>
+	String(name ?? "")
+		.trim()
+		.slice(0, 60);
+
 export async function createKey(
 	db: Db,
 	actorId: string,
 	input: { name?: unknown; access?: unknown; expiresInDays?: unknown },
 ): Promise<{ ok: true; id: string; token: string } | { ok: false; error: string }> {
-	const name = String(input.name ?? "")
-		.trim()
-		.slice(0, 60);
+	const name = cleanName(input.name);
 	if (!name) return { ok: false, error: "name_required" };
 	if (input.access !== "read" && input.access !== "write")
 		return { ok: false, error: "invalid_access" };
@@ -90,12 +93,12 @@ export async function listKeys(db: Db) {
 	}));
 }
 
-/** Revokes a key at once. Admins can't revoke the Owner's, as in Team members. */
-export async function revokeKey(
+/** A key `actor` may change: their own, or one whose creator they can manage, as in Team members. */
+async function manageableKey(
 	db: Db,
 	actor: { id: string; role: Role | null },
 	keyId: string,
-): Promise<"not_found" | "forbidden" | null> {
+): Promise<ApiKeyRow | "not_found" | "forbidden"> {
 	const row = await db
 		.select({ k: apiKeys, role: users.role })
 		.from(apiKeys)
@@ -105,10 +108,41 @@ export async function revokeKey(
 	if (!row) return "not_found";
 	if (row.k.createdBy !== actor.id && row.role && !canManageRole(actor.role, row.role))
 		return "forbidden";
-	if (row.k.revokedAt) return null;
+	return row.k;
+}
+
+/** Changes the name people see in the list. The key itself stays the same. */
+export async function renameKey(
+	db: Db,
+	actor: { id: string; role: Role | null },
+	keyId: string,
+	input: unknown,
+): Promise<"not_found" | "forbidden" | "name_required" | "key_revoked" | null> {
+	const name = cleanName(input);
+	if (!name) return "name_required";
+	const key = await manageableKey(db, actor, keyId);
+	if (typeof key === "string") return key;
+	if (key.revokedAt) return "key_revoked";
+	if (key.name === name) return null;
+	await db.update(apiKeys).set({ name }).where(eq(apiKeys.id, keyId));
+	await audit(db, actor.id, "api_key.rename", keyId, {
+		text: `renamed the API key “${key.name}” to “${name}”`,
+	});
+	return null;
+}
+
+/** Revokes a key at once. */
+export async function revokeKey(
+	db: Db,
+	actor: { id: string; role: Role | null },
+	keyId: string,
+): Promise<"not_found" | "forbidden" | null> {
+	const key = await manageableKey(db, actor, keyId);
+	if (typeof key === "string") return key;
+	if (key.revokedAt) return null;
 	await db.update(apiKeys).set({ revokedAt: new Date() }).where(eq(apiKeys.id, keyId));
 	await audit(db, actor.id, "api_key.revoke", keyId, {
-		text: `revoked the API key “${row.k.name}”`,
+		text: `revoked the API key “${key.name}”`,
 	});
 	return null;
 }
