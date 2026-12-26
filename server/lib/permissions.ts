@@ -48,6 +48,8 @@ export const PERMISSIONS = {
 	/** CSV exports. Viewers may export. */
 	"exports.download": ["owner", "admin", "viewer"],
 	"pages.edit": CONTENT,
+	/** The asset library: upload, change and delete files. */
+	"assets.edit": CONTENT,
 	"components.edit": MANAGERS,
 	/** Let code components run scripts. */
 	"components.scripts": ["owner"],

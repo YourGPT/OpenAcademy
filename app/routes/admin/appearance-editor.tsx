@@ -1,6 +1,7 @@
 import { courses as coursesTable, courseTranslations } from "@db/schema";
 import { type Locale, localeDir, localeName } from "@locales/index";
 import { getAppContext } from "@server/context";
+import type { AssetInfo } from "@server/lib/asset-model";
 import { type PageDoc, sectionType } from "@server/lib/page-model";
 import { can } from "@server/lib/permissions";
 import { getSetting } from "@server/lib/settings";
@@ -17,6 +18,7 @@ import {
 	type Text,
 	type Theme,
 } from "@server/lib/theme";
+import { listFonts } from "@server/services/assets";
 import { docOf, ensureBuiltinPage, listPages } from "@server/services/pages";
 import { readTheme } from "@server/services/theme";
 import { asc, eq } from "drizzle-orm";
@@ -40,6 +42,7 @@ import {
 import { useCallback, useMemo, useRef, useState } from "react";
 import { data, Link, useBlocker, useNavigate, useRevalidator } from "react-router";
 import { toast } from "sonner";
+import { assetProblem, UploadButton, uploadAsset } from "@/components/admin/assets";
 import {
 	DEVICE_WIDTH,
 	type Device,
@@ -71,7 +74,7 @@ import type { Route } from "./+types/appearance-editor";
 export async function loader({ request, context }: Route.LoaderArgs) {
 	const { db, session, site } = getAppContext(context);
 	if (!can(session?.user.role ?? null, "settings.edit")) throw data(null, { status: 403 });
-	const [theme, academy, logoDark, favicon, home, pages, courseRows] = await Promise.all([
+	const [theme, academy, logoDark, favicon, home, pages, courseRows, fonts] = await Promise.all([
 		readTheme(db),
 		getSetting(db, "academy"),
 		getSetting(db, "branding.logoDarkKey"),
@@ -89,6 +92,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 			.innerJoin(courseTranslations, eq(courseTranslations.courseId, coursesTable.id))
 			.orderBy(asc(coursesTable.position), asc(coursesTable.createdAt))
 			.all(),
+		listFonts(db),
 	]);
 	const courseTitles = new Map<string, { original: string; titles: Text }>();
 	for (const { slug, original, locale, title } of courseRows) {
@@ -99,6 +103,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 	const template = new URL(request.url).searchParams.get("template");
 	return {
 		theme,
+		fonts,
 		startTemplate: template && TEMPLATES.some((t) => t.id === template) ? template : null,
 		name: academy.name,
 		logoUrl: site.logoUrl,
@@ -124,6 +129,82 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 
 export function meta() {
 	return [{ title: "Appearance · Admin" }, { name: "robots", content: "noindex" }];
+}
+
+const uploadBranding = (slot: "logo" | "logoDark" | "favicon") => async (file: File) => {
+	const body = new FormData();
+	body.set("file", file);
+	return (await api<{ url: string }>(`/admin/branding/${slot}`, { method: "POST", body })).url;
+};
+
+type Fonts = Theme["fonts"];
+
+/** The academy's own fonts, from the asset library, for headings and for text. */
+function OwnFonts({
+	options,
+	fonts,
+	onPick,
+	onAdd,
+}: {
+	options: AssetInfo[];
+	fonts: Fonts;
+	onPick: (slot: keyof Fonts, font: Fonts[keyof Fonts]) => void;
+	/** After an upload. */
+	onAdd: (font: AssetInfo) => void;
+}) {
+	const pick = (slot: keyof Fonts, font?: AssetInfo) =>
+		onPick(slot, font ? { url: font.url, name: font.name, variable: font.variable } : null);
+	return (
+		<div className="flex flex-col gap-3 border-t pt-3.5">
+			{(
+				[
+					["heading", "Your own font for headings"],
+					["body", "Your own font for text"],
+				] as const
+			).map(([slot, label]) => (
+				<Field key={slot} label={label} htmlFor={`font-${slot}`}>
+					<div className="flex items-center gap-2">
+						<select
+							id={`font-${slot}`}
+							className={inputClass}
+							value={fonts[slot]?.url ?? ""}
+							onChange={(e) =>
+								pick(
+									slot,
+									options.find((f) => f.url === e.target.value),
+								)
+							}
+						>
+							<option value="">None</option>
+							{options.map((f) => (
+								<option key={f.id} value={f.url}>
+									{f.name}
+									{f.variable ? "" : " (one weight)"}
+								</option>
+							))}
+						</select>
+						<UploadButton
+							kinds={["font"]}
+							onFiles={async ([file]) => {
+								try {
+									const font = await uploadAsset(file, ["font"]);
+									onAdd(font);
+									pick(slot, font);
+								} catch (error) {
+									toast.error(assetProblem(error, ["font"]));
+								}
+							}}
+						/>
+					</div>
+				</Field>
+			))}
+			<p className="m-0 text-xs text-muted-foreground">
+				WOFF2 loads fastest. A variable font has every weight in one file. Scripts your font
+				doesn't have, such as Hindi or Hebrew, fall back to Noto. Google Fonts work through
+				Custom code.
+			</p>
+		</div>
+	);
 }
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -178,6 +259,9 @@ export default function AppearanceEditor({ loaderData: d }: Route.ComponentProps
 		logoDark: d.logoDarkUrl,
 		favicon: d.faviconUrl,
 	});
+	/** Fonts uploaded here. The library has them too, once the page has loaded again. */
+	const [added, setAdded] = useState<AssetInfo[]>([]);
+	const fonts = [...added.filter((a) => !d.fonts.some((f) => f.id === a.id)), ...d.fonts];
 	const frame = useRef<HTMLIFrameElement>(null);
 	const dirty = JSON.stringify({ theme, name, home }) !== JSON.stringify(saved);
 	const blocker = useBlocker(
@@ -221,7 +305,7 @@ export default function AppearanceEditor({ loaderData: d }: Route.ComponentProps
 	async function publish() {
 		setPublishing(true);
 		try {
-			await api("/admin/appearance", {
+			const res = await api<{ theme: Theme }>("/admin/appearance", {
 				method: "PUT",
 				body: {
 					theme,
@@ -230,6 +314,8 @@ export default function AppearanceEditor({ loaderData: d }: Route.ComponentProps
 				},
 			});
 			toast.success("Published. Learners see it within a minute.");
+			// As it was saved, such as with a font's new name. What changed meanwhile stays.
+			setTheme((now) => (now === theme ? res.theme : now));
 			await revalidator.revalidate();
 		} catch {
 			toast.error("Couldn't publish the changes.");
@@ -378,7 +464,7 @@ export default function AppearanceEditor({ loaderData: d }: Route.ComponentProps
 							<ImageInput
 								value={logos.logo}
 								square
-								endpoint="/api/admin/branding/logo"
+								upload={uploadBranding("logo")}
 								label="Upload"
 								onChange={async (url) => {
 									if (!url)
@@ -397,7 +483,7 @@ export default function AppearanceEditor({ loaderData: d }: Route.ComponentProps
 							<ImageInput
 								value={logos.logoDark}
 								square
-								endpoint="/api/admin/branding/logoDark"
+								upload={uploadBranding("logoDark")}
 								label="Upload"
 								onChange={async (url) => {
 									if (!url)
@@ -413,7 +499,7 @@ export default function AppearanceEditor({ loaderData: d }: Route.ComponentProps
 								value={logos.favicon}
 								square
 								accept="image/png,image/svg+xml,image/x-icon,image/vnd.microsoft.icon"
-								endpoint="/api/admin/branding/favicon"
+								upload={uploadBranding("favicon")}
 								label="Upload"
 								onChange={async (url) => {
 									if (!url)
@@ -540,10 +626,14 @@ export default function AppearanceEditor({ loaderData: d }: Route.ComponentProps
 								</button>
 							))}
 						</div>
-						<p className="m-0 text-xs text-muted-foreground">
-							Any Google Font, or one of your own, works through Custom code. Hindi
-							and Hebrew fall back to Noto.
-						</p>
+						<OwnFonts
+							options={fonts}
+							fonts={theme.fonts}
+							onPick={(slot, font) =>
+								setTheme((t) => ({ ...t, fonts: { ...t.fonts, [slot]: font } }))
+							}
+							onAdd={(font) => setAdded((all) => [font, ...all])}
+						/>
 					</Panel>
 					<Panel
 						title="Header"

@@ -37,6 +37,7 @@ import {
 } from "../certification-admin";
 import { learnerDetail, learnerList, shareLinkList } from "../growth";
 import { APPEARANCE_OPERATIONS } from "./appearance";
+import { ASSET_OPERATIONS } from "./assets";
 import { COMPONENT_OPERATIONS } from "./components";
 import { EMAIL_OPERATIONS } from "./emails";
 import {
@@ -1002,6 +1003,7 @@ export const OPERATIONS: Operation[] = [
 	...EMAIL_OPERATIONS,
 	...PAGE_OPERATIONS,
 	...COMPONENT_OPERATIONS,
+	...ASSET_OPERATIONS,
 	...APPEARANCE_OPERATIONS,
 ];
 

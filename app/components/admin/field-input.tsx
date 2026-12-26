@@ -1,6 +1,8 @@
 import type { FieldDef } from "@server/lib/page-model";
 import { Plus, Trash2 } from "lucide-react";
-import { ImageInput, inputClass, textareaClass } from "@/components/admin/editor-bits";
+import { useRef } from "react";
+import { AssetImageInput, PickAssetButton, PickFileForLink } from "@/components/admin/assets";
+import { inputClass, textareaClass } from "@/components/admin/editor-bits";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 
@@ -33,19 +35,23 @@ export function FieldInput({
 	const str = typeof value === "string" ? value : "";
 	const fb = typeof fallback === "string" ? fallback : "";
 	switch (field.type) {
-		case "longtext":
 		case "html":
+			return (
+				<HtmlInput
+					id={id}
+					value={str}
+					placeholder={fb || field.placeholder}
+					onChange={onChange}
+				/>
+			);
+		case "longtext":
 			return (
 				<textarea
 					id={id}
-					dir={field.type === "html" ? "ltr" : dir}
-					className={cn(
-						textareaClass,
-						field.type === "html" && "min-h-48 font-mono text-xs",
-					)}
+					dir={dir}
+					className={textareaClass}
 					value={str}
 					placeholder={fb || field.placeholder}
-					spellCheck={field.type !== "html"}
 					onChange={(e) => onChange(e.target.value)}
 				/>
 			);
@@ -88,7 +94,7 @@ export function FieldInput({
 		case "bool":
 			return <Switch id={id} checked={value === true} onCheckedChange={(v) => onChange(v)} />;
 		case "image":
-			return <ImageInput value={str} onChange={onChange} />;
+			return <AssetImageInput value={str} onChange={onChange} />;
 		case "course":
 			return (
 				<select
@@ -237,8 +243,8 @@ export function FieldInput({
 					]}
 				/>
 			);
-		default:
-			return (
+		default: {
+			const input = (
 				<input
 					id={id}
 					dir={field.type === "link" || field.type === "url" ? "ltr" : dir}
@@ -251,7 +257,64 @@ export function FieldInput({
 					onChange={(e) => onChange(e.target.value)}
 				/>
 			);
+			if (field.type !== "link") return input;
+			return (
+				<div className="flex flex-col gap-1.5">
+					{input}
+					<PickFileForLink onPick={onChange} />
+				</div>
+			);
+		}
 	}
+}
+
+/** HTML, with a button that puts a file's address where the cursor is. */
+function HtmlInput({
+	id,
+	value,
+	placeholder,
+	onChange,
+}: {
+	id: string;
+	value: string;
+	placeholder?: string;
+	onChange: (v: string) => void;
+}) {
+	/** Where the cursor was, and in which text: another language's has its own. */
+	const cursor = useRef({ text: "", from: 0, to: 0 });
+	return (
+		<div className="flex flex-col gap-1.5">
+			<textarea
+				id={id}
+				dir="ltr"
+				className={cn(textareaClass, "min-h-48 font-mono text-xs")}
+				value={value}
+				placeholder={placeholder}
+				spellCheck={false}
+				onChange={(e) => onChange(e.target.value)}
+				onBlur={(e) => {
+					const { value: text, selectionStart: from, selectionEnd: to } = e.target;
+					cursor.current = { text, from, to };
+				}}
+			/>
+			<PickAssetButton
+				label="Insert a file's address"
+				title="Insert a file's address"
+				kinds={["image", "document", "font"]}
+				className="self-start"
+				onPick={({ url }) => {
+					const end = value.length;
+					const { from, to } =
+						cursor.current.text === value ? cursor.current : { from: end, to: end };
+					const text = value.slice(0, from) + url + value.slice(to);
+					// The next one goes after this one.
+					const after = from + url.length;
+					cursor.current = { text, from: after, to: after };
+					onChange(text);
+				}}
+			/>
+		</div>
+	);
 }
 
 function Rows({
@@ -308,6 +371,9 @@ function Rows({
 							/>
 						),
 					)}
+					{cols.some((c) => c.key === "link") ? (
+						<PickFileForLink onPick={(url) => update(i, "link", url)} />
+					) : null}
 					<button
 						type="button"
 						onClick={() => onChange(rows.filter((_, j) => j !== i))}

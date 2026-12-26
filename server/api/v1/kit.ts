@@ -65,6 +65,8 @@ export interface Operation {
 	sendsEmail?: boolean;
 	/** Calls an hour per key, for the ones that send a lot. */
 	hourlyLimit?: number;
+	/** Bytes the request may have, for the ones that take a file. */
+	maxBody?: number;
 	run(ctx: OperationContext, input: Record<string, any>): Promise<Result>;
 }
 

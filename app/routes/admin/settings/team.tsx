@@ -69,7 +69,7 @@ const GRID: [string, Cell[]][] = [
 	["See learners and their progress", [Y(), Y(), Y(), Y(), Y()]],
 	["Answer tutor handoffs", [Y(), Y(), N, Y(), N]],
 	["Audiences, exports and share links", [Y(), Y(), N, N, Y("Export only")]],
-	["Pages and sections", [Y(), Y(), Y(), N, N]],
+	["Pages, sections and assets", [Y(), Y(), Y(), N, N]],
 	["Code components and custom code", [Y(), Y(), N, N, N]],
 	["Appearance, templates and general settings", [Y(), Y(), N, N, N]],
 	["Emails and their templates", [Y(), Y(), N, N, N]],

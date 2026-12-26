@@ -18,12 +18,14 @@ import {
 	type Theme,
 	themeFile,
 } from "../../lib/theme";
+import { getAsset, toAsset } from "../../services/assets";
 import { getSiteInfo } from "../../services/site";
 import { readTheme } from "../../services/theme";
 import { merge, mergeList, notKept } from "./kept";
 import {
 	choice,
 	flag,
+	id,
 	type Operation,
 	type OperationContext,
 	OperationError,
@@ -40,6 +42,11 @@ const COPY =
 const itemId = text("Its ID, to keep or change it.", 40);
 const linkTo = (what: string) =>
 	text(`${what} A path such as /courses, an #anchor, or an http(s) or mailto address.`, 500);
+
+const libraryFont = (description: string): Field => ({
+	...id(`${description} A font's ID, from list_assets. Null takes it off.`),
+	nullable: true,
+});
 
 const links = (description: string, maxItems: number): Field => ({
 	type: "array",
@@ -84,6 +91,15 @@ function changedTheme(old: Theme, input: Record<string, any>): Theme {
 	return merge(old, sent);
 }
 
+/** A font from the asset library, or null. */
+async function findFont({ db }: OperationContext, assetId: string | null) {
+	if (!assetId) return null;
+	const font = await getAsset(db, assetId);
+	if (font?.kind !== "font") throw new OperationError(422, "font_not_found", { id: assetId });
+	const { url, name, variable } = toAsset(font);
+	return { url, name, variable };
+}
+
 /** Puts a theme on the live site. Code for <head> is always the academy's own. */
 const publish = (ctx: OperationContext, theme: Theme, { head }: Theme) =>
 	ctx.admin("PUT", "/appearance", { theme: { ...theme, head } });
@@ -126,6 +142,8 @@ export const APPEARANCE_OPERATIONS: Operation[] = [
 			mode: choice(MODES, "Background. auto: follows the visitor's device."),
 			radius: choice(RADII, "Corners."),
 			font: choice(FONTS, "Font."),
+			headingFont: libraryFont("The academy's own font for headings, in place of font."),
+			bodyFont: libraryFont("The academy's own font for text, in place of font."),
 			tagline: perLocale("Line under the name in the footer.", text("Text.", 120)),
 			menu: links("The header menu.", 12),
 			header: {
@@ -183,9 +201,16 @@ export const APPEARANCE_OPERATIONS: Operation[] = [
 			},
 			css: text("Custom CSS for the learner site. Replaces what's there.", 50_000),
 		},
-		async run(ctx, input) {
+		async run(ctx, { headingFont, bodyFont, ...input }) {
 			const old = await readTheme(ctx.db);
 			const theme = changedTheme(old, input);
+			theme.fonts = {
+				heading:
+					headingFont === undefined
+						? old.fonts.heading
+						: await findFont(ctx, headingFont),
+				body: bodyFont === undefined ? old.fonts.body : await findFont(ctx, bodyFont),
+			};
 			const clean = normalizeTheme(theme);
 			refuse(
 				Object.entries(input).flatMap(([k, v]) => notKept(v, clean[k as keyof Theme], k)),
@@ -197,7 +222,7 @@ export const APPEARANCE_OPERATIONS: Operation[] = [
 	{
 		name: "apply_theme_template",
 		title: "Switch the template",
-		description: `Changes the colors, corners, font, and header and footer layout to a template's. Texts, menus, the logo and pages stay. ${COPY}`,
+		description: `Changes the colors, corners, font, and header and footer layout to a template's, and takes off the academy's own fonts. Texts, menus, the logo and pages stay. ${COPY}`,
 		method: "POST",
 		path: "/appearance/template",
 		access: "write",
@@ -234,10 +259,17 @@ export const APPEARANCE_OPERATIONS: Operation[] = [
 			refuse(notKept(without(input.themeFile.theme, "head"), clean, "theme"));
 			const old = await readTheme(ctx.db);
 			await publish(ctx, clean, old);
+			const now = await appearanceData(ctx);
 			return {
 				data: {
-					...(await appearanceData(ctx)),
+					...now,
 					headCodeSkipped: !!clean.head.trim() && clean.head !== old.head,
+					// Fonts the file names that aren't in this academy's asset library.
+					fontsSkipped: (["heading", "body"] as const).flatMap((k) =>
+						clean.fonts[k] && !now.themeFile.theme.fonts[k]
+							? [clean.fonts[k].name]
+							: [],
+					),
 				},
 			};
 		},

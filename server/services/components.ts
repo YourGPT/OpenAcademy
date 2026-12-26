@@ -8,6 +8,7 @@ import type { Db } from "../db";
 import type { ComponentField, SectionDoc } from "../lib/page-model";
 import type { ComponentInfo, ComponentLookup } from "../lib/page-resolve";
 import { cleanFields, REPO_COMPONENTS, repoComponent } from "../lib/repo-components";
+import { withCurrentAddresses } from "./asset-addresses";
 
 export type ComponentRow = typeof components.$inferSelect;
 
@@ -160,15 +161,18 @@ export async function createComponent(
 	},
 	actorId: string,
 ): Promise<ComponentRow> {
+	const content = await withCurrentAddresses(db, {
+		section: input.section ?? null,
+		html: (input.html ?? "").slice(0, 100_000),
+		css: (input.css ?? "").slice(0, 100_000),
+	});
 	return (await db
 		.insert(components)
 		.values({
+			...content,
 			name: input.name,
 			kind: input.kind,
 			description: input.description ?? "",
-			section: input.section ?? null,
-			html: (input.html ?? "").slice(0, 100_000),
-			css: (input.css ?? "").slice(0, 100_000),
 			fields: input.kind === "code" ? cleanFields(input.fields) : null,
 			createdBy: actorId,
 			updatedBy: actorId,

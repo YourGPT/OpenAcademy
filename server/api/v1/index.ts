@@ -87,7 +87,7 @@ for (const op of OPERATIONS) {
 		const query = fromQuery(op.input, c.req.query());
 		let input: Record<string, unknown> = query;
 		if (op.method !== "GET") {
-			const body = (await readBody(c)) ?? {};
+			const body = (await readBody(c, op.maxBody)) ?? {};
 			if (typeof body !== "object" || Array.isArray(body))
 				throw new OperationError(400, "invalid_json");
 			input = { ...query, ...body };

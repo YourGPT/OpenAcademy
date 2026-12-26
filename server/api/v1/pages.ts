@@ -73,7 +73,7 @@ const VALUES: Record<string, string> = {
 	text: "One line of text.",
 	longtext: "Text, up to 8000 characters. An empty line starts a paragraph.",
 	link: "A path such as /courses, an #anchor, or an http(s) or mailto address.",
-	image: "An image's address, such as /files/pages/… from the admin, or https://…",
+	image: "An image's address: a url from list_assets or upload_asset, or https://…",
 	list: 'A list of texts: ["First", "Second"].',
 	faq: 'Up to 40 of { "q": "Question", "a": "Answer" }.',
 	stats: 'Up to 6 of { "value": "10", "label": "lessons" }.',

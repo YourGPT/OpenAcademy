@@ -478,10 +478,14 @@ export function validUrlField(kind: EmailKind, value: string): boolean {
 	return safeUrl(value.replace(VAR_PATTERN, "x")) !== null;
 }
 
-/** Images from the academy's own files, or from an https address. SVG doesn't show in email. */
+/** Images from the academy's own files, or from an https address, of a kind that shows in email. */
 export function validImage(value: string): boolean {
 	if (/\.svg(\?|$)/i.test(value)) return false;
-	if (/^\/files\/(pages|branding)\/[\w.-]+$/.test(value)) return true;
+	// An address in the library ends in the file's real type. One from before keeps its first ending.
+	if (/^\/files\/(assets\/[^?]+\.(webp|ico)(\?|$)|pages\/[^?]+\.webp$)/i.test(value))
+		return false;
+	if (/^\/files\/(pages|branding|assets\/[0-9a-f-]{36})\/[\w.-]+(\?v=\w+)?$/.test(value))
+		return true;
 	return value.startsWith("https://") && safeUrl(value) !== null;
 }
 

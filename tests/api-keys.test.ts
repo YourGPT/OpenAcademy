@@ -531,6 +531,7 @@ describe("MCP server", () => {
 			"delete_page",
 			"update_component",
 			"delete_component",
+			"delete_asset",
 			"update_appearance",
 			"apply_theme_template",
 			"import_theme",

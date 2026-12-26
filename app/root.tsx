@@ -100,6 +100,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
 				<Links />
 				<link rel="icon" href={data?.site.faviconUrl ?? "/favicon.ico"} />
 				{data?.preview ? <meta name="robots" content="noindex" /> : null}
+				{/* Start on the academy's own fonts right away: the text waits for them less. */}
+				{[...new Set([theme?.fonts.heading?.url, theme?.fonts.body?.url])].map((url) =>
+					url ? (
+						<link
+							key={url}
+							rel="preload"
+							as="font"
+							href={url}
+							crossOrigin="anonymous"
+						/>
+					) : null,
+				)}
 				{theme ? (
 					// The template's colors, corners and fonts, then the academy's own CSS.
 					<style

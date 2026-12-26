@@ -23,8 +23,9 @@ const ESC: Record<string, string> = {
 export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ESC[c]);
 
 /**
- * Puts field values into a component's HTML: `{{ key }}` or `{{ key: fallback }}`. Values are
- * escaped; link fields must be site paths or http(s) addresses.
+ * Puts field values into a component's HTML: `{{ key }}` or `{{ key: fallback }}`. For an image
+ * field, `{{ key.alt }}` is what the library says the image shows. Values are escaped; link fields
+ * must be site paths or http(s) addresses.
  */
 export function fillTemplate(
 	html: string,
@@ -32,7 +33,7 @@ export function fillTemplate(
 	fields: Pick<ComponentField, "key" | "type">[] = [],
 ): string {
 	return html.replace(
-		/\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*(?::\s*([^}]*?))?\s*\}\}/g,
+		/\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*(?:\.alt)?)\s*(?::\s*([^}]*?))?\s*\}\}/g,
 		(_, key, fb) => {
 			const field = fields.find((f) => f.key === key);
 			let v = values[key];
@@ -68,7 +69,7 @@ export function sandboxDocument(opts: {
 	frameId: string;
 	themeVars?: string;
 	scripts?: boolean;
-	/** The site's origin, so images from /files/… load. */
+	/** The site's origin, so images and fonts from /files/… load. */
 	origin?: string;
 	dir?: "ltr" | "rtl";
 	lang?: string;
@@ -81,7 +82,7 @@ export function sandboxDocument(opts: {
 		`img-src ${imgSrc}`,
 		`media-src ${imgSrc}`,
 		"style-src 'unsafe-inline' https://fonts.googleapis.com",
-		"font-src https: data:",
+		`font-src ${imgSrc}`,
 		`script-src ${scriptSrc}`,
 		"connect-src 'none'",
 		"form-action 'none'",

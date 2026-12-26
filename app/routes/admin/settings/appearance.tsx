@@ -72,7 +72,13 @@ function summary(theme: Theme): { k: string; v: string }[] {
 		{ k: "Colors", v: `${PRESETS[theme.preset].name} · ${theme.mode}` },
 		{
 			k: "Fonts",
-			v: { geist: "Geist", inter: "Inter", serif: "Serif headings" }[theme.font],
+			v: [
+				{ geist: "Geist", inter: "Inter", serif: "Serif headings" }[theme.font],
+				theme.fonts.heading ? `${theme.fonts.heading.name} for headings` : null,
+				theme.fonts.body ? `${theme.fonts.body.name} for text` : null,
+			]
+				.filter(Boolean)
+				.join(" · "),
 		},
 		{ k: "Menus", v: theme.menu.map((m) => t(m.label)).join(", ") || "None" },
 		{

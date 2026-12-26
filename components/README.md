@@ -23,9 +23,9 @@ components/
 ```
 
 - **Fields** are what editors fill in when they add the component to a page. Types: `text`, `longtext`, `image`, `link`, `date`, `number`, `bool`, `course`, `color`. Text, long text, image and link fields can be written per language; a language without a value shows the default language's.
-- **Placeholders**: `{{ text }}`, or `{{ text: a fallback }}`. Values are HTML-escaped, and links must be site paths or http(s) addresses.
+- **Placeholders**: `{{ text }}`, or `{{ text: a fallback }}`. For an image field called `photo`, `{{ photo.alt }}` is its description from Settings › Assets, in the page's language. Values are HTML-escaped, and links must be site paths or http(s) addresses.
 - **Hiding by date**: a date field called `hide_after` hides the component after that day.
-- **Your template's colors**: `var(--primary)`, `var(--link)`, `var(--background)`, `var(--foreground)`, `var(--border)`, `var(--radius-lg)`, `var(--font-body)`.
+- **Your template's colors**: `var(--primary)`, `var(--link)`, `var(--background)`, `var(--foreground)`, `var(--border)`, `var(--radius-lg)`, `var(--font-body)`, `var(--font-heading)`. The fonts include your own from Appearance › Fonts.
 
 Components run in a sandboxed iframe with a strict content policy: they can't read the academy's cookies, sessions or admin, can't make network requests, and run no scripts unless the Owner turns scripts on in Settings › System. Links open in the page itself.
 
