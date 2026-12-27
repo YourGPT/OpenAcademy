@@ -19,6 +19,10 @@ export interface FolderFile {
 	/** Path inside the folder, or with the folder name first (webkitRelativePath). */
 	path: string;
 	size: number;
+	/** The name it had on someone's computer, for a file added on the review page. */
+	name?: string;
+	/** For audio added there. */
+	durationSec?: number;
 }
 
 export type ProblemLevel = "error" | "warning";

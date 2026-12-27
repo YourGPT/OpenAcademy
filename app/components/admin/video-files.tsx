@@ -3,7 +3,22 @@
  * change is saved when it's made: for a published video, learners get it straight away.
  */
 import { LOCALES, type Locale, localeDir, localeName } from "@locales/index";
-import { ImageIcon, Loader2, Pencil, Plus, Trash2, Upload, X } from "lucide-react";
+import type { FolderFile } from "@server/lib/folder";
+import { formatClock } from "@server/lib/vtt";
+import {
+	CircleCheck,
+	ImageIcon,
+	Loader2,
+	Pause,
+	Pencil,
+	Play,
+	Plus,
+	RotateCw,
+	Trash2,
+	TriangleAlert,
+	Upload,
+	X,
+} from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { Link, useRevalidator } from "react-router";
 import { toast } from "sonner";
@@ -32,23 +47,31 @@ const FILE_ERRORS: Record<string, string> = {
 /** Something the admin should read as it is. */
 class Told extends Error {}
 
-const words = (error: unknown) =>
-	error instanceof Told
-		? error.message
-		: ((error instanceof ApiError && FILE_ERRORS[error.code]) ??
-			(error instanceof Error && !(error instanceof ApiError)
-				? error.message
-				: "That didn't work. Try again."));
+function words(error: unknown): string {
+	if (error instanceof ApiError) return FILE_ERRORS[error.code] ?? "That didn't work. Try again.";
+	if (error instanceof Error && error.message) return error.message;
+	return "That didn't work. Try again.";
+}
+
+/** A file to send, and what to remember about the one it was made from. */
+interface ReadFile {
+	file: File;
+	label?: string;
+	durationSec?: number;
+}
 
 export interface VideoFiles {
-	/** How far each file is, from 0 to 1, by the name it was sent under. */
-	sending: Record<string, number>;
+	/** How far each file is, from 0 to 1, by the name it was sent under. Null while it's read. */
+	sending: Record<string, number | null>;
+	/** Why a file didn't arrive, until it's sent again or put aside. */
+	failed: Record<string, string>;
+	putAside: (name: string) => void;
 	busy: boolean;
 	/** Reads a file, sends it, and gives its path in the video. Null when it didn't work. */
 	send: (
 		name: string,
 		input: FileInput,
-		read: (signal: AbortSignal) => Promise<File | null>,
+		read: (signal: AbortSignal) => Promise<ReadFile | null>,
 	) => Promise<string | null>;
 	cancel: (name: string) => void;
 	remove: (path: string) => Promise<boolean>;
@@ -56,7 +79,8 @@ export interface VideoFiles {
 
 export function useVideoFiles(uploadId: string): VideoFiles {
 	const revalidator = useRevalidator();
-	const [sending, setSending] = useState<Record<string, number>>({});
+	const [sending, setSending] = useState<Record<string, number | null>>({});
+	const [failed, setFailed] = useState<Record<string, string>>({});
 	const [removing, setRemoving] = useState(0);
 	const controllers = useRef(new Map<string, AbortController>());
 	useEffect(() => {
@@ -67,19 +91,24 @@ export function useVideoFiles(uploadId: string): VideoFiles {
 	}, []);
 	const base = `/admin/uploads/${uploadId}`;
 
+	const putAside = (name: string) => setFailed(({ [name]: _gone, ...rest }) => rest);
+
 	const send: VideoFiles["send"] = async (name, input, read) => {
 		if (controllers.current.has(name)) return null;
 		const controller = new AbortController();
 		const { signal } = controller;
 		controllers.current.set(name, controller);
-		const report = (part: number) => setSending((all) => ({ ...all, [name]: part }));
-		report(0);
+		const report = (part: number | null) => setSending((all) => ({ ...all, [name]: part }));
+		putAside(name);
+		report(null);
 		try {
-			const file = await read(signal);
-			if (!file) return null;
+			const made = await read(signal);
+			if (!made) return null;
+			const { file, label, durationSec } = made;
 			signal.throwIfAborted();
+			report(0);
 			const { target } = await api<{ target: UploadTarget }>(`${base}/files`, {
-				body: { ...input, name: file.name, size: file.size },
+				body: { ...input, name: file.name, size: file.size, label, durationSec },
 			});
 			const parts = await sendFiles(
 				[target],
@@ -93,7 +122,10 @@ export function useVideoFiles(uploadId: string): VideoFiles {
 			await revalidator.revalidate();
 			return done.path;
 		} catch (error) {
-			if (!signal.aborted) toast.error(words(error));
+			if (!signal.aborted) {
+				toast.error(words(error));
+				setFailed((all) => ({ ...all, [name]: words(error) }));
+			}
 			return null;
 		} finally {
 			controllers.current.delete(name);
@@ -117,6 +149,8 @@ export function useVideoFiles(uploadId: string): VideoFiles {
 
 	return {
 		sending,
+		failed,
+		putAside,
 		busy: removing > 0 || Object.keys(sending).length > 0,
 		send,
 		cancel: (name) => controllers.current.get(name)?.abort(),
@@ -166,8 +200,142 @@ export function LanguageTabs(props: {
 
 const small = "h-7 px-2 text-xs";
 const trash = "rounded p-1 text-zinc-500 hover:bg-zinc-100 disabled:opacity-40";
-const clock = (sec: number) =>
-	`${Math.floor(sec / 60)}:${String(Math.round(sec) % 60).padStart(2, "0")}`;
+const clock = (sec: number) => formatClock(Math.round(sec));
+
+/** A language's audio: the file that's there, or how far a new one is, and what can be done. */
+function AudioCell(props: {
+	name: string;
+	/** Its sound is the video's own. */
+	original: boolean;
+	file: FolderFile | null;
+	sent: number | null | undefined;
+	failed: string | undefined;
+	busy: boolean;
+	playing: boolean;
+	onPlay: () => void;
+	onPick: () => void;
+	onCancel: () => void;
+	onRetry: () => void;
+	onPutAside: () => void;
+	onRemove: () => void;
+}) {
+	const { name, file, sent, failed } = props;
+	const play = (
+		<button
+			type="button"
+			aria-label={`${props.playing ? "Pause" : "Play"} ${name} audio`}
+			className={cn(buttonClass.outline, small)}
+			onClick={props.onPlay}
+		>
+			{props.playing ? (
+				<Pause className="size-3 fill-current" aria-hidden="true" />
+			) : (
+				<Play className="size-3 fill-current" aria-hidden="true" />
+			)}
+			{props.playing ? "Pause" : "Play"}
+		</button>
+	);
+	if (props.original)
+		return (
+			<span className="flex flex-col items-start gap-1.5">
+				<span className="text-xs text-zinc-600">In the video</span>
+				{play}
+			</span>
+		);
+	const label = file ? (file.name ?? file.path.split("/").pop()) : null;
+	return (
+		<span className="flex flex-col items-start gap-1.5">
+			{file ? (
+				<span className="flex max-w-52 items-center gap-1 text-xs text-zinc-600">
+					<CircleCheck className="size-3.5 shrink-0 text-success" aria-hidden="true" />
+					<span className="sr-only">Uploaded:</span>
+					<span className="truncate" title={label ?? undefined}>
+						{label}
+					</span>
+					{file.durationSec ? (
+						<span className="shrink-0">· {clock(file.durationSec)}</span>
+					) : null}
+				</span>
+			) : null}
+			<span role="status" className="contents">
+				{sent !== undefined ? (
+					<span className="flex items-center gap-1.5 whitespace-nowrap text-xs">
+						<Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+						{sent === null
+							? "Preparing the file…"
+							: `Uploading ${Math.round(sent * 100)}%`}
+						<button
+							type="button"
+							aria-label={`Cancel the ${name} audio`}
+							className={trash}
+							onClick={props.onCancel}
+						>
+							<X className="size-3.5" aria-hidden="true" />
+						</button>
+					</span>
+				) : failed ? (
+					<span className="flex max-w-64 flex-col items-start gap-1.5 text-xs text-red-700">
+						<span className="flex gap-1">
+							<TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+							<span>
+								{file ? "The new file wasn't uploaded." : "Not uploaded."} {failed}
+							</span>
+						</span>
+						<span className="flex gap-1">
+							<button
+								type="button"
+								aria-label={`Try the ${name} audio again`}
+								className={cn(buttonClass.outline, small, "text-foreground")}
+								onClick={props.onRetry}
+							>
+								<RotateCw className="size-3" aria-hidden="true" />
+								Try again
+							</button>
+							{file ? (
+								<button
+									type="button"
+									className={cn(buttonClass.ghost, small, "text-foreground")}
+									onClick={props.onPutAside}
+								>
+									Keep the old one
+								</button>
+							) : null}
+						</span>
+					</span>
+				) : null}
+			</span>
+			{sent === undefined ? (
+				<span className="flex items-center gap-1 whitespace-nowrap">
+					{file ? play : null}
+					<button
+						type="button"
+						aria-label={`${file ? "Replace" : "Add"} ${name} audio`}
+						className={cn(buttonClass.outline, small)}
+						onClick={props.onPick}
+					>
+						{file ? (
+							<Upload className="size-3" aria-hidden="true" />
+						) : (
+							<Plus className="size-3" aria-hidden="true" />
+						)}
+						{file ? "Replace" : failed ? "Choose another file" : "Add audio"}
+					</button>
+					{file ? (
+						<button
+							type="button"
+							aria-label={`Remove ${name} audio`}
+							disabled={props.busy}
+							className={trash}
+							onClick={props.onRemove}
+						>
+							<Trash2 className="size-3.5" aria-hidden="true" />
+						</button>
+					) : null}
+				</span>
+			) : null}
+		</span>
+	);
+}
 
 /** Every language of the video, with its audio and captions to add, change or remove. */
 export function LanguagesCard(props: {
@@ -176,6 +344,13 @@ export function LanguagesCard(props: {
 	original: string;
 	audio: Record<string, string>;
 	captions: Record<string, string>;
+	/** What is known about the video's files, by path. */
+	details: FolderFile[];
+	/** The language that's playing, if any. */
+	playing: string | null;
+	onPlay: (code: string) => void;
+	/** Someone started adding to a language. */
+	onTouch: (code: string) => void;
 	/** The original's captions are written or being made, without a file yet. */
 	originalPending: string | null;
 	enabled: string[];
@@ -187,15 +362,20 @@ export function LanguagesCard(props: {
 	/** The language is gone, with everything in it. */
 	onRemoved: (code: string) => void;
 	onEditCaptions: (code: string) => void;
-	onCaptionsRemoved: (code: string) => void;
+	/** One of its files is gone. The language stays, to add another. */
+	onFileRemoved: (code: string, kind: "audio" | "captions") => void;
 }) {
 	const { files, original, audio, captions, live } = props;
+	/** The last audio picked for each language, to try again with. */
+	const picks = useRef<Record<string, File>>({});
 	const [choosing, setChoosing] = useState<string | null>(null);
 	const input = useRef<HTMLInputElement>(null);
 	const free = LOCALES.filter((l) => !props.codes.includes(l));
 	const now = live ? " Learners lose it straight away." : "";
 
 	async function addAudio(code: string, picked: File) {
+		picks.current[code] = picked;
+		props.onTouch(code);
 		const path = await files.send(
 			`audio:${code}`,
 			{ kind: "audio", locale: code },
@@ -216,7 +396,7 @@ export function LanguagesCard(props: {
 					)
 				)
 					return null;
-				return read.file;
+				return { file: read.file, label: picked.name, durationSec: read.duration };
 			},
 		);
 		if (path) toast.success(`${languageName(code)} audio added`);
@@ -225,14 +405,17 @@ export function LanguagesCard(props: {
 	async function removeAudio(code: string) {
 		const name = languageName(code);
 		if (!confirm(`Remove the ${name} audio?${now}`)) return;
-		if (await files.remove(`audio/${code}`)) toast.success(`${name} audio removed`);
+		if (await files.remove(`audio/${code}`)) {
+			props.onFileRemoved(code, "audio");
+			toast.success(`${name} audio removed`);
+		}
 	}
 
 	async function removeCaptions(code: string) {
 		const name = languageName(code);
 		if (!confirm(`Remove the ${name} captions?${now}`)) return;
 		if (await files.remove(`captions/${code}`)) {
-			props.onCaptionsRemoved(code);
+			props.onFileRemoved(code, "captions");
 			toast.success(`${name} captions removed`);
 		}
 	}
@@ -330,69 +513,33 @@ export function LanguagesCard(props: {
 										</span>
 									</th>
 									<td className={cell}>
-										{isOriginal ? (
-											<span className="text-zinc-600">In the video</span>
-										) : sent !== undefined ? (
-											<span
-												role="status"
-												className="flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground"
-											>
-												<Loader2
-													className="size-3.5 animate-spin"
-													aria-hidden="true"
-												/>
-												{sent
-													? `Uploading ${Math.round(sent * 100)}%`
-													: "Reading…"}
-												<button
-													type="button"
-													aria-label={`Cancel the ${name} audio`}
-													className={trash}
-													onClick={() => files.cancel(`audio:${code}`)}
-												>
-													<X className="size-3.5" aria-hidden="true" />
-												</button>
-											</span>
-										) : (
-											<span className="flex items-center gap-1 whitespace-nowrap">
-												<button
-													type="button"
-													aria-label={`${audio[code] ? "Replace" : "Add"} ${name} audio`}
-													className={cn(buttonClass.outline, small)}
-													onClick={() => {
-														setChoosing(code);
-														input.current?.click();
-													}}
-												>
-													{audio[code] ? (
-														<Upload
-															className="size-3"
-															aria-hidden="true"
-														/>
-													) : (
-														<Plus
-															className="size-3"
-															aria-hidden="true"
-														/>
-													)}
-													{audio[code] ? "Replace" : "Add audio"}
-												</button>
-												{audio[code] ? (
-													<button
-														type="button"
-														aria-label={`Remove ${name} audio`}
-														disabled={files.busy}
-														className={trash}
-														onClick={() => void removeAudio(code)}
-													>
-														<Trash2
-															className="size-3.5"
-															aria-hidden="true"
-														/>
-													</button>
-												) : null}
-											</span>
-										)}
+										<AudioCell
+											name={name}
+											original={isOriginal}
+											file={
+												audio[code]
+													? (props.details.find(
+															(f) => f.path === audio[code],
+														) ?? { path: audio[code], size: 0 })
+													: null
+											}
+											sent={sent}
+											failed={files.failed[`audio:${code}`]}
+											busy={files.busy}
+											playing={props.playing === code}
+											onPlay={() => props.onPlay(code)}
+											onPick={() => {
+												setChoosing(code);
+												input.current?.click();
+											}}
+											onCancel={() => files.cancel(`audio:${code}`)}
+											onRetry={() => {
+												const file = picks.current[code];
+												if (file) void addAudio(code, file);
+											}}
+											onPutAside={() => files.putAside(`audio:${code}`)}
+											onRemove={() => void removeAudio(code)}
+										/>
 									</td>
 									<td className={cell}>
 										<span className="flex items-center gap-1 whitespace-nowrap">
@@ -502,9 +649,8 @@ export function PictureMenu(props: {
 			const blob = await read();
 			if (!blob) throw new Told("We couldn't make that picture. Try another image.");
 			const base = props.title?.trim() || props.kind;
-			return new File([blob], `${base}.${blob.type === "image/webp" ? "webp" : "jpg"}`, {
-				type: blob.type,
-			});
+			const name = `${base}.${blob.type === "image/webp" ? "webp" : "jpg"}`;
+			return { file: new File([blob], name, { type: blob.type }) };
 		});
 		if (!path) return;
 		props.onAdded?.(path);
@@ -572,34 +718,4 @@ export function PictureMenu(props: {
 			/>
 		</>
 	);
-}
-
-/** Plays a language's audio with the muted video, to hear whether the two fit. */
-export function useAudioPreview(video: RefObject<HTMLVideoElement | null>, url: string | null) {
-	useEffect(() => {
-		const el = video.current;
-		if (!el || !url) return;
-		const audio = new Audio(url);
-		audio.preload = "auto";
-		const wasMuted = el.muted;
-		el.muted = true;
-		const follow = () => {
-			if (Math.abs(audio.currentTime - el.currentTime) > 0.3)
-				audio.currentTime = el.currentTime;
-			audio.volume = el.volume;
-			audio.playbackRate = el.playbackRate;
-			// Past its end there's nothing to play.
-			if (el.paused || audio.ended) audio.pause();
-			else if (audio.paused) void audio.play().catch(() => {});
-		};
-		const events = ["play", "playing", "pause", "seeked", "ratechange", "timeupdate"] as const;
-		for (const e of events) el.addEventListener(e, follow);
-		follow();
-		return () => {
-			for (const e of events) el.removeEventListener(e, follow);
-			audio.pause();
-			audio.removeAttribute("src");
-			el.muted = wasMuted;
-		};
-	}, [video, url]);
 }

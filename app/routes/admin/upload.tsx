@@ -22,9 +22,10 @@ import {
 	TriangleAlert,
 	Upload as UploadIcon,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { data, Link, useNavigate, useSearchParams } from "react-router";
 import { buttonClass, LangChips, PageTitle, Pill } from "@/components/admin/bits";
+import { LeaveDialog, useLeaveGuard } from "@/components/admin/leave-guard";
 import { AdminHeader } from "@/components/admin/shell";
 import { ApiError, api } from "@/lib/api";
 import {
@@ -116,6 +117,10 @@ export default function Upload({ loaderData }: Route.ComponentProps) {
 	const videoRef = useRef<HTMLInputElement>(null);
 	const folderRef = useRef<HTMLInputElement>(null);
 	const abortRef = useRef<AbortController | null>(null);
+	/** Between Upload and the review page: leaving then stops the upload. */
+	const sending = useRef(false);
+	const blocker = useLeaveGuard(() => sending.current);
+	useEffect(() => () => abortRef.current?.abort(), []);
 	const course = loaderData.courses.find((c) => c.id === courseId);
 	const replace = loaderData.replace;
 
@@ -140,6 +145,7 @@ export default function Upload({ loaderData }: Route.ComponentProps) {
 		if (!picked || !manifest || !course) return;
 		const controller = new AbortController();
 		abortRef.current = controller;
+		sending.current = true;
 		setError(null);
 		setPhase("reading");
 		setSent(0);
@@ -200,8 +206,10 @@ export default function Upload({ loaderData }: Route.ComponentProps) {
 			});
 			const next = new URLSearchParams();
 			if (replace) next.set("replace", replace.id);
+			sending.current = false;
 			navigate(`/admin/uploads/${started.uploadId}${next.size ? `?${next}` : ""}`);
 		} catch (err) {
+			sending.current = false;
 			if (err instanceof DOMException && err.name === "AbortError") {
 				setError("Upload cancelled.");
 			} else if (err instanceof ApiError && err.code === "uploads_off") {
@@ -224,6 +232,9 @@ export default function Upload({ loaderData }: Route.ComponentProps) {
 
 	return (
 		<>
+			<LeaveDialog blocker={blocker} title="Stop the upload?" open={busy}>
+				The video is still uploading. If you leave, you have to start again.
+			</LeaveDialog>
 			<AdminHeader
 				crumbs={[
 					{ label: "Courses", to: "/admin/courses" },

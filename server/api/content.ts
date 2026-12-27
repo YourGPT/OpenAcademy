@@ -470,6 +470,8 @@ content.post("/uploads/:id/files", requirePermission("videos.publish"), async (c
 		locale: string;
 		name: string;
 		size: number;
+		label: string;
+		durationSec: number;
 	}>(c);
 	if (!FILE_KINDS.includes(body?.kind as never)) return apiError(c, 400, "invalid_kind");
 	const started = await startFile(c.env, db, upload, {
@@ -477,6 +479,8 @@ content.post("/uploads/:id/files", requirePermission("videos.publish"), async (c
 		locale: body?.locale ? String(body.locale) : null,
 		name: String(body?.name ?? ""),
 		size: Number(body?.size) || 0,
+		label: body?.label ? String(body.label) : undefined,
+		durationSec: Number(body?.durationSec) || undefined,
 	});
 	if (!started.ok) return fileError(c, started.error);
 	return c.json({ ok: true, target: started.target });

@@ -40,6 +40,9 @@ export interface PendingFile {
 	/** R2's multipart upload ID, for a large file. */
 	multipart: string | null;
 	at: number;
+	/** What the file was called and how long it is, to show which one is there. */
+	name?: string;
+	durationSec?: number;
 }
 
 const PICTURES = ["webp", "png", "jpg", "jpeg"];
@@ -100,7 +103,15 @@ export async function startFile(
 	env: AppEnv,
 	db: Db,
 	upload: Upload,
-	input: { kind: VideoFileKind; locale?: string | null; name: string; size: number },
+	input: {
+		kind: VideoFileKind;
+		locale?: string | null;
+		name: string;
+		size: number;
+		/** The name to show, when the browser made this file from another one. */
+		label?: string;
+		durationSec?: number;
+	},
 ): Promise<{ ok: true; target: UploadTarget } | Failed> {
 	if (!editable(upload)) return { ok: false, error: "not_found" };
 	const mode = uploadMode(env);
@@ -134,6 +145,8 @@ export async function startFile(
 		locale: input.kind === "audio" ? input.locale! : null,
 		multipart: target.multipart?.uploadId ?? null,
 		at: Date.now(),
+		name: (input.label || input.name).slice(0, 120),
+		...(input.durationSec && input.durationSec > 0 ? { durationSec: input.durationSec } : {}),
 	};
 	await changeManifest(db, upload.id, {
 		unset: old.map(pendingPath),
@@ -171,7 +184,7 @@ export async function finishFile(
 	await changeManifest(db, upload.id, {
 		unset: [pendingPath(path)],
 		drop: old ? [old] : [],
-		add: { path, size: head.size },
+		add: { path, size: head.size, name: pending.name, durationSec: pending.durationSec },
 		set:
 			kind === "audio"
 				? { [`$.audio."${locale}"`]: path }

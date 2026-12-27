@@ -89,7 +89,16 @@ describe("changing a video's files one at a time", () => {
 			.sort();
 	const start = (id: string, input: Record<string, unknown>) => api("POST", id, "files", input);
 	/** Sends one file the way the page does. */
-	async function send(id: string, input: { kind: string; locale?: string; name: string }) {
+	async function send(
+		id: string,
+		input: {
+			kind: string;
+			locale?: string;
+			name: string;
+			label?: string;
+			durationSec?: number;
+		},
+	) {
 		const bytes = new Uint8Array(33);
 		const res = await start(id, { ...input, size: bytes.length });
 		expect(res.status).toBe(200);
@@ -116,15 +125,23 @@ describe("changing a video's files one at a time", () => {
 			es: fileKey(id, "audio/es.m4a"),
 			hi: fileKey(id, added),
 		});
+		// The page shows which file is there by the name it had.
+		expect((await manifest(id)).files.find((f) => f.path === added)?.name).toBe("hindi.m4a");
 
-		const replaced = await send(id, { kind: "audio", locale: "hi", name: "again.m4a" });
+		const replaced = await send(id, {
+			kind: "audio",
+			locale: "hi",
+			name: "again.m4a",
+			label: "Hindi voice, take 2.wav",
+			durationSec: 20.2,
+		});
 		expect(replaced).not.toBe(added);
 		expect((await lesson(lessonId)).audio.hi).toBe(fileKey(id, replaced));
 		expect(await stored(id)).not.toContain(added);
 		let m = await manifest(id);
 		expect(m.audio.hi).toBe(replaced);
 		expect(m.files.filter((f) => f.path.startsWith("audio/hi"))).toEqual([
-			{ path: replaced, size: 33 },
+			{ path: replaced, size: 33, name: "Hindi voice, take 2.wav", durationSec: 20.2 },
 		]);
 		expect(m.fileCount).toBe(m.files.length);
 		expect(m.totalBytes).toBe(m.files.reduce((sum, f) => sum + f.size, 0));

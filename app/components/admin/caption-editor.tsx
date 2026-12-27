@@ -1,24 +1,34 @@
 /**
  * The captions on the review page: waits while the academy makes them from the video's sound,
- * then lets the admin hear each line and fix its words.
+ * then lets the admin hear each line, fix its words and set when it shows, all in one place.
  */
 import { type Locale, localeDir } from "@locales/index";
-import { type Cue, formatClock, formatVtt, parseVtt } from "@server/lib/vtt";
+import { type Cue, formatVtt, parseClock, parseVtt } from "@server/lib/vtt";
 import type { CaptionProgress } from "@server/services/captions";
 import { FileUp, Loader2, Play, Plus, RotateCw, Trash2, TriangleAlert } from "lucide-react";
-import { memo, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useRevalidator } from "react-router";
 import { toast } from "sonner";
 import { buttonClass } from "@/components/admin/bits";
+import { CaptionTimeline } from "@/components/admin/caption-timeline";
+import { PlayerBar, type PreviewPlayer, useVideoTime } from "@/components/admin/preview-player";
+import { LanguageTabs } from "@/components/admin/video-files";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError, api } from "@/lib/api";
+import {
+	addLine,
+	formatTenths,
+	type Line,
+	putLine,
+	removeLine,
+	resizeLine,
+	startLineAt,
+	withoutEmpty,
+} from "@/lib/caption-lines";
 import { languageName } from "@/lib/coanimator-prompt";
 import { cn } from "@/lib/utils";
-
-interface Line extends Cue {
-	key: number;
-}
 
 let lastKey = 0;
 const withKeys = (cues: Cue[]): Line[] => cues.map((c) => ({ ...c, key: ++lastKey }));
@@ -30,7 +40,8 @@ export interface CaptionsState {
 	making: boolean;
 	/** Lines of a language, or undefined while they load. */
 	lines: Line[] | undefined;
-	dirty: boolean;
+	/** Languages with changes that aren't saved. */
+	dirty: string[];
 	/** The original language has lines with text on screen, saved or not. */
 	written: boolean;
 	setLines: (change: (lines: Line[]) => Line[]) => void;
@@ -110,12 +121,12 @@ export function useCaptions(input: {
 		setSaving(true);
 		try {
 			for (const l of dirty) {
-				const cues = (byLocale[l] ?? []).map(({ start, end, text }) => ({
+				const cues = withoutEmpty(byLocale[l] ?? []).map(({ start, end, text }) => ({
 					start,
 					end,
 					text,
 				}));
-				if (!cues.some((c) => c.text.trim())) {
+				if (!cues.length) {
 					// Nothing was written yet, so there's nothing to save.
 					if (!input.available.includes(l)) continue;
 					toast.error(`The ${languageName(l)} captions have no text.`);
@@ -123,6 +134,11 @@ export function useCaptions(input: {
 				}
 				await api(`${base}/${l}`, { method: "PUT", body: { cues } });
 			}
+			// Empty lines aren't saved, so they go from the page too.
+			setByLocale((all) => ({
+				...all,
+				...Object.fromEntries(dirty.map((l) => [l, withoutEmpty(all[l] ?? [])])),
+			}));
 			setDirty([]);
 			await revalidator.revalidate();
 			return true;
@@ -188,7 +204,7 @@ export function useCaptions(input: {
 		progress,
 		making,
 		lines,
-		dirty: dirty.length > 0,
+		dirty,
 		written: Boolean(byLocale[original]?.some((l) => l.text.trim())),
 		setLines,
 		startFromOriginal,
@@ -203,25 +219,29 @@ export function useCaptions(input: {
 const Row = memo(function Row(props: {
 	line: Line;
 	active: boolean;
+	selected: boolean;
 	dir: "ltr" | "rtl";
-	onPlay: (at: number) => void;
+	onPlay: (line: Line) => void;
+	onSelect: (key: number) => void;
 	onText: (key: number, text: string) => void;
 	onRemove: (key: number) => void;
 }) {
 	const { line } = props;
-	const at = formatClock(line.start);
+	const at = formatTenths(line.start);
 	return (
 		<li
+			data-key={line.key}
 			className={cn(
-				"flex items-start gap-2 rounded-lg px-2 py-1 [content-visibility:auto] [contain-intrinsic-size:auto_40px]",
+				"flex items-start gap-2 rounded-lg border border-transparent px-2 py-1 [content-visibility:auto] [contain-intrinsic-size:auto_42px]",
 				props.active && "bg-zinc-100",
+				props.selected && "border-zinc-400",
 			)}
 		>
 			<button
 				type="button"
 				aria-label={`Play from ${at}`}
-				onClick={() => props.onPlay(line.start)}
-				className="mt-1 flex w-16 shrink-0 items-center gap-1 rounded-md px-1.5 py-1 font-mono text-xs text-zinc-600 hover:bg-zinc-200"
+				onClick={() => props.onPlay(line)}
+				className="mt-1 flex w-[72px] shrink-0 items-center gap-1 rounded-md px-1.5 py-1 font-mono text-xs text-zinc-600 hover:bg-zinc-200"
 			>
 				<Play className="size-3" aria-hidden="true" />
 				{at}
@@ -231,11 +251,13 @@ const Row = memo(function Row(props: {
 				dir={props.dir}
 				rows={1}
 				value={line.text}
+				onFocus={() => props.onSelect(line.key)}
 				onChange={(e) => props.onText(line.key, e.target.value.replace(/\n/g, " "))}
 				className="min-h-8 flex-1 resize-none px-2.5 py-1.5 [field-sizing:content]"
 			/>
 			<button
 				type="button"
+				data-remove
 				aria-label={`Remove the caption at ${at}`}
 				onClick={() => props.onRemove(line.key)}
 				className="mt-1.5 rounded p-1 text-zinc-500 hover:bg-zinc-200"
@@ -246,81 +268,204 @@ const Row = memo(function Row(props: {
 	);
 });
 
+/** One end of the chosen line: typed, or taken from where the video is. */
+function TimeField(props: {
+	label: string;
+	value: number;
+	now: () => number;
+	/** False when the line can't be there. */
+	onSet: (at: number) => boolean;
+}) {
+	const [typed, setTyped] = useState<string | null>(null);
+	const at = typed === null ? props.value : parseClock(typed);
+	/** What Enter was refused for, so leaving the field doesn't say it again. */
+	const refused = useRef<string | null>(null);
+	function commit() {
+		if (typed === null || typed === refused.current) return;
+		if (at !== null && props.onSet(at)) setTyped(null);
+		else refused.current = typed;
+	}
+	return (
+		<span className="flex items-center gap-1.5">
+			<label className="flex items-center gap-1.5 font-medium">
+				{props.label}
+				<Input
+					value={typed ?? formatTenths(props.value)}
+					aria-invalid={at === null || undefined}
+					onChange={(e) => setTyped(e.target.value)}
+					onBlur={() => {
+						commit();
+						refused.current = null;
+						setTyped(null);
+					}}
+					onKeyDown={(e) => {
+						if (e.key === "Enter") commit();
+						if (e.key === "Escape") setTyped(null);
+					}}
+					className="h-7 w-[72px] px-2 font-mono text-xs md:text-xs"
+				/>
+			</label>
+			<button
+				type="button"
+				aria-label={`Set to now: ${props.label.toLowerCase()}`}
+				onClick={() => props.onSet(props.now())}
+				className={cn(buttonClass.outline, "h-7 px-2 text-xs")}
+			>
+				Set to now
+			</button>
+		</span>
+	);
+}
+
 export function CaptionEditor(props: {
 	captions: CaptionsState;
 	locale: string;
 	original: string;
-	/** Other languages can be chosen, under the video. */
-	several: boolean;
-	video: RefObject<HTMLVideoElement | null>;
+	/** Languages to choose from. */
+	codes: string[];
+	onLocale: (code: string) => void;
+	player: PreviewPlayer;
+	durationSec: number;
 	noSpeech: boolean;
 	onNoSpeech: (value: boolean) => void;
 }) {
-	const { captions, locale, original, video } = props;
+	const { captions, locale, original, player, durationSec } = props;
 	const { progress, making, lines, setLines } = captions;
-	const [now, setNow] = useState(-1);
+	const [active, setActive] = useState<number | undefined>();
+	const [selected, setSelected] = useState<number | null>(null);
 	const fileRef = useRef<HTMLInputElement>(null);
+	const listRef = useRef<HTMLOListElement>(null);
+	/** What to focus once the lines are drawn again: a new line's text, or the next bin. */
+	const focusNext = useRef<{ key: number; on: "textarea" | "[data-remove]" } | null>(null);
 	const isOriginal = locale === original;
 	const waiting = isOriginal && making;
+	const dir = localeDir(locale as Locale);
+	const chosen = lines?.find((l) => l.key === selected);
+	const now = () => player.video.current?.currentTime ?? 0;
 
+	/** Scrolls the list to a line. The page stays where it is. */
+	const reveal = useCallback((key: number) => {
+		const list = listRef.current;
+		const row = list?.querySelector<HTMLElement>(`[data-key="${key}"]`);
+		if (!list || !row) return;
+		const [box, r] = [list.getBoundingClientRect(), row.getBoundingClientRect()];
+		if (r.top < box.top) list.scrollTop -= box.top - r.top;
+		else if (r.bottom > box.bottom) list.scrollTop += r.bottom - box.bottom;
+	}, []);
+
+	useVideoTime(player, (at) => {
+		const key = lines?.find((l) => at >= l.start && at < l.end)?.key;
+		if (key === active) return;
+		setActive(key);
+		// The list follows the video, unless someone is writing in it.
+		if (key && player.playing && !listRef.current?.contains(document.activeElement))
+			reveal(key);
+	});
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: after the lines have changed
 	useEffect(() => {
-		const el = video.current;
-		if (!el) return;
-		const onTime = () => setNow(el.currentTime);
-		el.addEventListener("timeupdate", onTime);
-		return () => el.removeEventListener("timeupdate", onTime);
-	}, [video]);
-	const active = useMemo(
-		() => lines?.find((l) => now >= l.start && now < l.end)?.key,
-		[lines, now],
-	);
+		const next = focusNext.current;
+		if (!next) return;
+		focusNext.current = null;
+		reveal(next.key);
+		listRef.current
+			?.querySelector<HTMLElement>(`[data-key="${next.key}"] ${next.on}`)
+			?.focus({ preventScroll: true });
+	}, [lines, reveal]);
 
-	const play = useCallback(
-		(at: number) => {
-			const el = video.current;
-			if (!el) return;
-			el.currentTime = at;
-			void el.play().catch(() => {});
+	const select = useCallback(
+		(key: number) => {
+			setSelected(key);
+			reveal(key);
 		},
-		[video],
+		[reveal],
+	);
+	const play = useCallback(
+		(line: Line) => {
+			setSelected(line.key);
+			player.seek(line.start);
+			player.play();
+		},
+		[player],
 	);
 	const changeText = useCallback(
 		(key: number, text: string) =>
 			setLines((all) => all.map((l) => (l.key === key ? { ...l, text } : l))),
 		[setLines],
 	);
+	const linesRef = useRef(lines);
+	linesRef.current = lines;
 	const remove = useCallback(
-		(key: number) => setLines((all) => all.filter((l) => l.key !== key)),
+		(key: number) => {
+			const all = linesRef.current ?? [];
+			const i = all.findIndex((l) => l.key === key);
+			const line = all[i];
+			if (!line) return;
+			const near = all[i + 1] ?? all[i - 1];
+			if (near) focusNext.current = { key: near.key, on: "[data-remove]" };
+			setLines((now) => removeLine(now, key));
+			if (line.text.trim())
+				toast("Caption removed", {
+					action: {
+						label: "Undo",
+						onClick: () => setLines((now) => putLine(now, line)),
+					},
+				});
+		},
 		[setLines],
 	);
 
-	/** A new line where the video is now, up to the next one. */
 	function add() {
-		const start = Math.round((video.current?.currentTime ?? 0) * 10) / 10;
-		if (lines?.some((l) => Math.abs(l.start - start) < 0.1)) {
-			toast.error("There's already a caption here. Move the video to where the words start.");
+		const key = ++lastKey;
+		const next = addLine(lines ?? [], now(), key, durationSec || Number.POSITIVE_INFINITY);
+		if (!next) {
+			toast.error("There's no room for another line here. Move back in the video.");
 			return;
 		}
-		video.current?.pause();
-		setLines((all) => {
-			const next = all.find((l) => l.start > start);
-			const line = {
-				key: ++lastKey,
-				start,
-				end: Math.min(start + 4, next?.start ?? start + 4),
-				text: "",
-			};
-			return [
-				...all.map((l) => (l.start < start && l.end > start ? { ...l, end: start } : l)),
-				line,
-			].sort((a, b) => a.start - b.start);
-		});
+		player.video.current?.pause();
+		focusNext.current = { key, on: "textarea" };
+		setLines(() => next);
+		setSelected(key);
+	}
+
+	/** Moves the chosen line to a new start. False when it can't be there. */
+	function setStart(at: number): boolean {
+		const next = chosen && lines && startLineAt(lines, chosen.key, at, durationSec);
+		if (!next) {
+			toast.error(
+				at > durationSec
+					? "That's after the end of the video."
+					: "Another line starts there. Choose a time a little before or after it.",
+			);
+			return false;
+		}
+		setLines(() => next);
+		return true;
+	}
+
+	function setEnd(at: number): boolean {
+		if (!chosen || !lines) return false;
+		const next = resizeLine(lines, chosen.key, "end", at, durationSec);
+		const end = next.find((l) => l.key === chosen.key)!.end;
+		if (at < end - 0.05) {
+			toast.error("A line has to end after it starts.");
+			return false;
+		}
+		setLines(() => next);
+		if (at > end + 0.05)
+			toast(`It ends at ${formatTenths(end)}, where the next line or the video's end is.`);
+		return true;
 	}
 
 	async function takeFile(file: File) {
-		const cues = parseVtt(await file.text());
-		if (!cues.length) {
+		const all = parseVtt(await file.text());
+		if (!all.length) {
 			toast.error("That file has no captions we can read. Use a .vtt or .srt file.");
+			return;
+		}
+		const cues = durationSec ? all.filter((c) => c.start < durationSec) : all;
+		if (!cues.length) {
+			toast.error("Every line in that file is after the end of the video.");
 			return;
 		}
 		if (
@@ -328,7 +473,13 @@ export function CaptionEditor(props: {
 			!confirm(`Replace these ${lines.length} lines with the ${cues.length} in the file?`)
 		)
 			return;
+		setSelected(null);
 		setLines(() => withKeys(cues));
+		const late = all.length - cues.length;
+		if (late)
+			toast.warning(
+				`${late} ${late === 1 ? "line starts" : "lines start"} after the end of the video, so ${late === 1 ? "it was" : "they were"} left out.`,
+			);
 	}
 
 	return (
@@ -338,64 +489,22 @@ export function CaptionEditor(props: {
 			className="flex scroll-mt-20 flex-col gap-3 rounded-xl border p-5"
 		>
 			<div className="flex flex-wrap items-start justify-between gap-3">
-				<div className="flex min-w-0 flex-col gap-1">
+				<div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
 					<h2 className="m-0 text-base font-semibold">
 						Captions in {languageName(locale)}
 					</h2>
 					<span className="text-[13px] text-muted-foreground">
 						{waiting
 							? "Learners read these, and the tutor answers from them."
-							: progress.status === "done" && isOriginal
-								? "Made from the video's sound. Check names and special words: click a time to hear a line, and fix it here."
-								: "Click a time to hear a line, and fix its words here."}
-						{props.several ? " Choose the language under the video." : ""}
+							: `${progress.status === "done" && isOriginal ? "Made from the video's sound, so check names and special words. " : ""}Press a line's time to hear it. Drag it on the timeline to change when it shows.`}
 					</span>
 				</div>
-				{!waiting && lines ? (
-					<span className="flex flex-wrap items-center gap-2">
-						<button
-							type="button"
-							className={cn(buttonClass.ghost, "h-8 text-[13px]")}
-							onClick={() => fileRef.current?.click()}
-						>
-							<FileUp className="size-3.5" aria-hidden="true" />
-							Use a file
-						</button>
-						<input
-							ref={fileRef}
-							type="file"
-							accept=".vtt,.srt"
-							aria-label="Captions file"
-							className="hidden"
-							onChange={(e) => {
-								const file = e.target.files?.[0];
-								if (file) void takeFile(file);
-								e.target.value = "";
-							}}
-						/>
-						<button
-							type="button"
-							className={cn(buttonClass.ghost, "h-8 text-[13px]")}
-							onClick={add}
-						>
-							<Plus className="size-3.5" aria-hidden="true" />
-							Add line
-						</button>
-						<button
-							type="button"
-							disabled={!captions.dirty || captions.saving}
-							className={cn(buttonClass.outline, "h-8 text-[13px]")}
-							onClick={async () => {
-								if (await captions.save()) toast.success("Captions saved");
-							}}
-						>
-							{captions.saving ? (
-								<Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-							) : null}
-							Save captions
-						</button>
-					</span>
-				) : null}
+				<LanguageTabs
+					label="Captions language"
+					codes={props.codes}
+					value={locale}
+					onChange={props.onLocale}
+				/>
 			</div>
 
 			<div role="status" className="contents">
@@ -443,27 +552,6 @@ export function CaptionEditor(props: {
 				) : null}
 			</div>
 
-			{lines === undefined && !waiting ? (
-				<span className="flex items-center gap-2 text-[13px] text-muted-foreground">
-					<Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-					Loading the captions…
-				</span>
-			) : null}
-			{!waiting && lines?.length ? (
-				<ol className="-mx-2 my-0 flex max-h-[420px] list-none flex-col overflow-y-auto p-0">
-					{lines.map((line) => (
-						<Row
-							key={line.key}
-							line={line}
-							active={line.key === active}
-							dir={localeDir(locale as Locale)}
-							onPlay={play}
-							onText={changeText}
-							onRemove={remove}
-						/>
-					))}
-				</ol>
-			) : null}
 			{!isOriginal && lines && !lines.length ? (
 				<div className="flex flex-wrap items-center gap-3 rounded-lg bg-zinc-50 px-4 py-3 text-[13px]">
 					<span className="min-w-0 flex-1 basis-60 text-muted-foreground">
@@ -478,6 +566,132 @@ export function CaptionEditor(props: {
 						Start from the {languageName(original)} lines
 					</button>
 				</div>
+			) : null}
+
+			{!waiting && lines ? (
+				<>
+					<div className="flex flex-col gap-2">
+						<PlayerBar player={player} durationSec={durationSec} />
+						<CaptionTimeline
+							lines={lines}
+							dir={dir}
+							durationSec={durationSec}
+							player={player}
+							selected={selected}
+							onSelect={select}
+							onChange={setLines}
+						/>
+						<div className="flex min-h-7 flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+							{chosen ? (
+								<>
+									<TimeField
+										key={`start-${chosen.key}`}
+										label="Starts"
+										value={chosen.start}
+										now={now}
+										onSet={setStart}
+									/>
+									<TimeField
+										key={`end-${chosen.key}`}
+										label="Ends"
+										value={chosen.end}
+										now={now}
+										onSet={setEnd}
+									/>
+								</>
+							) : (
+								<span className="text-muted-foreground">
+									{lines.length
+										? "Choose a line to see and set its exact times."
+										: "Go to where the words start, then press Add line."}
+								</span>
+							)}
+						</div>
+					</div>
+					<div className="flex flex-wrap items-center gap-2 border-t pt-3">
+						<button
+							type="button"
+							className={cn(buttonClass.outline, "h-8 text-[13px]")}
+							onClick={add}
+						>
+							<Plus className="size-3.5" aria-hidden="true" />
+							Add line
+						</button>
+						<button
+							type="button"
+							className={cn(buttonClass.ghost, "h-8 text-[13px]")}
+							onClick={() => fileRef.current?.click()}
+						>
+							<FileUp className="size-3.5" aria-hidden="true" />
+							Use a file
+						</button>
+						<input
+							ref={fileRef}
+							type="file"
+							accept=".vtt,.srt"
+							aria-label="Captions file"
+							className="hidden"
+							onChange={(e) => {
+								const file = e.target.files?.[0];
+								if (file) void takeFile(file);
+								e.target.value = "";
+							}}
+						/>
+						<span className="ms-auto flex items-center gap-2.5">
+							{captions.dirty.length ? (
+								<span className="text-xs text-amber-800">
+									Not saved yet: {captions.dirty.map(languageName).join(", ")}
+								</span>
+							) : null}
+							<button
+								type="button"
+								disabled={!captions.dirty.length || captions.saving}
+								className={cn(buttonClass.outline, "h-8 text-[13px]")}
+								onClick={async () => {
+									const empty = lines.some((l) => !l.text.trim());
+									if (await captions.save())
+										toast.success(
+											empty
+												? "Captions saved, without the empty lines"
+												: "Captions saved",
+										);
+								}}
+							>
+								{captions.saving ? (
+									<Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+								) : null}
+								Save captions
+							</button>
+						</span>
+					</div>
+				</>
+			) : null}
+
+			{lines === undefined && !waiting ? (
+				<span className="flex items-center gap-2 text-[13px] text-muted-foreground">
+					<Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+					Loading the captions…
+				</span>
+			) : null}
+			{!waiting && lines?.length ? (
+				<ol
+					ref={listRef}
+					className="-mx-2 my-0 flex max-h-[420px] list-none flex-col overflow-y-auto p-0"
+				>
+					{lines.map((line) => (
+						<Row
+							key={line.key}
+							line={line}
+							active={line.key === active}
+							selected={line.key === selected}
+							dir={dir}
+							onPlay={play}
+							onSelect={select}
+							onText={changeText}
+							onRemove={remove}
+						/>
+					))}
+				</ol>
 			) : null}
 			{!waiting && isOriginal && lines && !lines.length ? (
 				<label className="flex items-center gap-2 text-[13px]">

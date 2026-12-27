@@ -27,12 +27,12 @@ import { buttonClass, PageTitle, Pill } from "@/components/admin/bits";
 import { CaptionEditor, useCaptions } from "@/components/admin/caption-editor";
 import { CoanimatorCard } from "@/components/admin/coanimator-card";
 import { LeaveDialog, useLeaveGuard } from "@/components/admin/leave-guard";
+import { PlayerBar, usePreviewPlayer, useSteadyUrl } from "@/components/admin/preview-player";
 import { AdminHeader } from "@/components/admin/shell";
 import {
 	LanguagesCard,
 	LanguageTabs,
 	PictureMenu,
-	useAudioPreview,
 	useVideoFiles,
 } from "@/components/admin/video-files";
 import { Input } from "@/components/ui/input";
@@ -232,21 +232,25 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 	];
 	const [courseId, setCourseId] = useState(d.courseId ?? d.courses[0]?.id ?? "");
 	const [position, setPosition] = useState<"first" | "last">("last");
-	const [titleLang, setTitleLang] = useState(original);
-	const [previewLang, setPreviewLang] = useState(original);
+	/** The language of everything on the page: its texts, its captions, and what the video plays. */
+	const [lang, setLang] = useState(original);
 	const [busy, setBusy] = useState(false);
 	const videoRef = useRef<HTMLVideoElement>(null);
+	const screenRef = useRef<HTMLDivElement>(null);
+	const videoUrl = useSteadyUrl(d.videoUrl);
+	const player = usePreviewPlayer(videoRef, d.audioUrls[lang] ?? null);
+	// Not known when the browser that uploaded it couldn't read it.
+	const durationSec = d.upload.durationSec || player.length;
 	const captions = useCaptions({
 		uploadId: d.upload.id,
 		original,
-		locale: previewLang,
+		locale: lang,
 		available: Object.keys(m.captions),
 		initial: d.captionProgress,
 	});
 	const [noSpeech, setNoSpeech] = useState(m.noSpeech ?? false);
 	const hasCaptions = Boolean(m.captions[original]) || (captions.written && !captions.making);
 	const files = useVideoFiles(d.upload.id);
-	useAudioPreview(videoRef, d.audioUrls[previewLang] ?? null);
 	const leaving = useRef(false);
 	const [rows, setRows] = useState<ChapterRow[]>(
 		d.initial.chapters.map((ch, i) => ({
@@ -260,32 +264,40 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 	);
 	const estimated = rows.some((r) => r.estimated);
 	/** What only Save changes saves. For a new upload, everything is still to be published. */
-	const unsaved = JSON.stringify([texts, rows]);
+	const written = Object.entries(texts).filter(([, t]) => t.title.trim() || t.description.trim());
+	const unsaved = JSON.stringify([written, rows]);
 	const saved = useRef(unsaved);
 	const blocker = useLeaveGuard(
 		() =>
 			!leaving.current &&
-			(captions.dirty || files.busy || (d.own && saved.current !== unsaved)),
+			(captions.dirty.length > 0 || files.busy || (d.own && saved.current !== unsaved)),
 	);
 	const showCaptions = (code: string) => {
-		setPreviewLang(code);
+		setLang(code);
 		document.getElementById("captions")?.scrollIntoView({ behavior: "smooth" });
 	};
+	/** Lists a language, also without a file or a title of its own. */
+	const keepLanguage = (code: string) =>
+		setTexts((all) => ({ ...all, [code]: all[code] ?? { title: "", description: "" } }));
 	function addLanguage(code: string) {
-		setTexts((all) => ({ ...all, [code]: { title: "", description: "" } }));
-		setTitleLang(code);
+		keepLanguage(code);
+		setLang(code);
+	}
+	function playLanguage(code: string) {
+		if (player.playing && lang === code) return player.toggle();
+		setLang(code);
+		player.play();
 	}
 	/** The server has removed it: take it off the page too, or saving would bring it back. */
 	function forgetLanguage(code: string) {
 		captions.forget(code);
-		if (previewLang === code) setPreviewLang(original);
-		if (titleLang === code) setTitleLang(original);
+		if (lang === code) setLang(original);
 		const without = <T,>({ [code]: _gone, ...rest }: Record<string, T>) => rest;
 		setTexts(without);
 		setRows((prev) => prev.map((r) => ({ ...r, titles: without(r.titles) })));
 	}
 	const setText = (change: Partial<{ title: string; description: string }>) =>
-		setTexts((all) => ({ ...all, [titleLang]: { ...all[titleLang], ...change } }));
+		setTexts((all) => ({ ...all, [lang]: { ...all[lang], ...change } }));
 	// Without known times, look for the chapter images in the video. Editing a chapter stops it.
 	const [finding, setFinding] = useState(d.initial.estimated);
 	const search = useRef<AbortController | null>(null);
@@ -327,10 +339,8 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 	}
 	const setFile = (key: string, file: string | null) =>
 		setRows((prev) => prev.map((r) => (r.key === key ? { ...r, file } : r)));
-	/** Languages with something to hear or read, and the one being written. */
-	const previewCodes = languageCodes.filter(
-		(l) => l === original || m.audio[l] || m.captions[l] || l === previewLang,
-	);
+	/** The chapter just added, to write its title at once. */
+	const newChapter = useRef<string | null>(null);
 	const thumb = (file: string | null) =>
 		d.chapterThumbs.find((t) => t.file === file)?.url ?? null;
 
@@ -344,6 +354,32 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 	);
 	const audioWithoutCaptions = Object.keys(m.audio).filter((l) => !m.captions[l]);
 
+	/** A new chapter where the video is, or in the longest stretch without one. */
+	function addChapter() {
+		const end = durationSec;
+		const taken = times.map((t) => t ?? 0).sort((a, b) => a - b);
+		let start = Math.floor(videoRef.current?.currentTime ?? 0);
+		if (taken.some((t) => Math.abs(t - start) < 1)) {
+			const gaps = taken.map((t, i) => ({ t, long: (taken[i + 1] ?? end) - t }));
+			const { t, long } = gaps.reduce((a, b) => (b.long > a.long ? b : a));
+			start = Math.floor(t + Math.max(0, long) / 2);
+		}
+		const key = `new-${Date.now()}`;
+		newChapter.current = key;
+		editRows((prev) => {
+			const at = prev.findIndex((r) => (parseClock(r.start) ?? 0) > start);
+			const row: ChapterRow = {
+				key,
+				id: null,
+				estimated: false,
+				file: null,
+				start: formatClock(start),
+				titles: { [original]: "" },
+			};
+			return at < 0 ? [...prev, row] : prev.toSpliced(at, 0, row);
+		});
+	}
+
 	function move(i: number, by: -1 | 1) {
 		editRows((prev) => {
 			const next = [...prev];
@@ -356,7 +392,7 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 
 	async function publish(status: "published" | "review" | "same") {
 		if (!title.trim()) {
-			setTitleLang(original);
+			setLang(original);
 			toast.error("Give the video a title.");
 			return;
 		}
@@ -369,7 +405,7 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 			return;
 		}
 		setBusy(true);
-		if (captions.dirty && !(await captions.save())) {
+		if (captions.dirty.length && !(await captions.save())) {
 			setBusy(false);
 			return;
 		}
@@ -442,7 +478,7 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 			warn: true,
 			title: "Every audio track has captions",
 			detail: audioWithoutCaptions.length
-				? `Missing for ${audioWithoutCaptions.join(", ")}`
+				? `Missing for ${list(audioWithoutCaptions)}`
 				: Object.keys(m.audio).map(languageName).join(", ") || "No extra audio",
 		},
 		...(d.losing.length
@@ -494,6 +530,7 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 					: "Your changes will be lost."}
 			</LeaveDialog>
 			<AdminHeader
+				sticky
 				crumbs={[
 					{ label: "Courses", to: "/admin/courses" },
 					...(d.courseId && d.courseTitle
@@ -542,7 +579,7 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 						title={d.own ? "Edit the video" : "Review the video"}
 						sub={
 							d.live
-								? "Learners can watch this now. Audio, captions, languages and the cover change as soon as you change them. Titles and chapters change when you press Save changes."
+								? "Learners can watch this now. New audio and pictures reach them once they're uploaded, captions with Save captions, and titles and chapters with Save changes."
 								: d.own
 									? "Change anything here, then save it or publish it."
 									: "Check the captions, add languages and chapters if you have them, then publish."
@@ -581,24 +618,24 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 					</Link>
 				</div>
 
-				<div className="flex flex-wrap items-start gap-6">
-					<div className="flex min-w-0 flex-[999_1_600px] flex-col gap-6">
+				<div className="flex flex-col gap-6 xl:flex-row xl:items-start">
+					<div className="flex min-w-0 flex-col gap-6 max-xl:contents xl:flex-1">
 						<section className="flex flex-col gap-4 rounded-xl border p-5">
 							<div className="flex flex-wrap items-center justify-between gap-3">
 								<h2 className="m-0 text-base font-semibold">Details</h2>
 								<LanguageTabs
 									label="Title and description language"
 									codes={languageCodes}
-									value={titleLang}
-									onChange={setTitleLang}
+									value={lang}
+									onChange={setLang}
 								/>
 							</div>
 							<label className="flex flex-col gap-1.5">
 								<span className="font-medium">Title</span>
 								<Input
-									value={texts[titleLang]?.title ?? ""}
-									dir={localeDir(titleLang as Locale)}
-									placeholder={titleLang === original ? undefined : title}
+									value={texts[lang]?.title ?? ""}
+									dir={localeDir(lang as Locale)}
+									placeholder={lang === original ? undefined : title}
 									onChange={(e) => setText({ title: e.target.value })}
 									maxLength={140}
 								/>
@@ -639,17 +676,15 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 								<span className="font-medium">Description</span>
 								<Textarea
 									rows={2}
-									value={texts[titleLang]?.description ?? ""}
-									dir={localeDir(titleLang as Locale)}
+									value={texts[lang]?.description ?? ""}
+									dir={localeDir(lang as Locale)}
 									placeholder={
-										titleLang === original
-											? undefined
-											: texts[original].description
+										lang === original ? undefined : texts[original].description
 									}
 									onChange={(e) => setText({ description: e.target.value })}
 								/>
 							</label>
-							{titleLang === original ? null : (
+							{lang === original ? null : (
 								<span className="text-xs text-muted-foreground">
 									Left empty, learners see the {languageName(original)} text.
 								</span>
@@ -662,25 +697,34 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 							original={original}
 							audio={m.audio}
 							captions={m.captions}
+							details={m.files}
+							playing={player.playing ? lang : null}
+							onPlay={playLanguage}
+							onTouch={setLang}
 							originalPending={
 								captions.making ? "Being made" : noSpeech ? "Nobody speaks" : null
 							}
 							enabled={d.enabledLocales}
 							live={d.live}
-							durationSec={d.upload.durationSec}
+							durationSec={durationSec}
 							canEditLanguages={d.canEditLanguages}
 							onAdd={addLanguage}
 							onRemoved={forgetLanguage}
 							onEditCaptions={showCaptions}
-							onCaptionsRemoved={captions.forget}
+							onFileRemoved={(code, kind) => {
+								if (kind === "captions") captions.forget(code);
+								keepLanguage(code);
+							}}
 						/>
 
 						<CaptionEditor
 							captions={captions}
-							locale={previewLang}
+							locale={lang}
 							original={original}
-							several={previewCodes.length > 1}
-							video={videoRef}
+							codes={languageCodes}
+							onLocale={setLang}
+							player={player}
+							durationSec={durationSec}
 							noSpeech={noSpeech}
 							onNoSpeech={setNoSpeech}
 						/>
@@ -704,8 +748,8 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 								<LanguageTabs
 									label="Chapter titles language"
 									codes={languageCodes}
-									value={titleLang}
-									onChange={setTitleLang}
+									value={lang}
+									onChange={setLang}
 								/>
 							</div>
 							<div className="relative overflow-x-auto">
@@ -778,11 +822,15 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 												</td>
 												<td className="min-w-56 border-b px-3 py-2">
 													<Input
+														ref={(el) => {
+															if (!el || newChapter.current !== r.key)
+																return;
+															newChapter.current = null;
+															el.focus({ preventScroll: true });
+														}}
 														aria-label={`Chapter ${i + 1} title`}
-														dir={localeDir(
-															(titleLang as Locale) ?? "en",
-														)}
-														value={r.titles[titleLang] ?? ""}
+														dir={localeDir((lang as Locale) ?? "en")}
+														value={r.titles[lang] ?? ""}
 														placeholder={r.titles[original] ?? ""}
 														onChange={(e) =>
 															setRows((prev) =>
@@ -792,9 +840,8 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 																				...x,
 																				titles: {
 																					...x.titles,
-																					[titleLang]:
-																						e.target
-																							.value,
+																					[lang]: e.target
+																						.value,
 																				},
 																			}
 																		: x,
@@ -859,19 +906,7 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 								<button
 									type="button"
 									className={cn(buttonClass.ghost, "h-8 text-[13px]")}
-									onClick={() =>
-										editRows((prev) => [
-											...prev,
-											{
-												key: `new-${Date.now()}`,
-												id: null,
-												estimated: false,
-												file: null,
-												start: formatClock(d.upload.durationSec || 0),
-												titles: { [original]: "" },
-											},
-										])
-									}
+									onClick={addChapter}
 								>
 									<Plus className="size-3.5" aria-hidden="true" />
 									Add chapter
@@ -880,70 +915,75 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 						</section>
 					</div>
 
-					<aside className="flex flex-[1_1_340px] flex-col gap-6">
-						<section className="flex flex-col gap-3 rounded-xl border p-4">
-							<div className="overflow-hidden rounded-lg bg-zinc-900">
-								{d.videoUrl ? (
-									// biome-ignore lint/a11y/useMediaCaption: caption tracks are added below
-									<video
-										ref={videoRef}
-										controls
-										preload="metadata"
-										poster={d.posterUrl ?? undefined}
-										src={d.videoUrl}
-										className="aspect-video w-full"
-										crossOrigin="anonymous"
-									>
-										{captions.trackUrl ? (
-											<track
-												key={captions.trackUrl}
-												ref={showTrack}
-												kind="subtitles"
-												srcLang={previewLang}
-												src={captions.trackUrl}
-												label={previewLang}
-											/>
-										) : null}
-									</video>
-								) : null}
+					{/* Beside the rest, and in view while it scrolls. In a narrow window the video comes first. */}
+					<aside className="flex flex-col gap-6 max-xl:contents xl:sticky xl:top-20 xl:max-h-[calc(100dvh-6rem)] xl:w-[340px] xl:shrink-0 xl:overflow-y-auto">
+						<section
+							aria-label="Preview"
+							className="flex flex-col gap-3 rounded-xl border p-4 max-xl:order-first max-xl:w-full max-xl:max-w-xl"
+						>
+							<div
+								ref={screenRef}
+								className="flex flex-col gap-1 [&:fullscreen]:bg-white [&:fullscreen]:p-3"
+							>
+								<div className="min-h-0 flex-1 overflow-hidden rounded-lg bg-zinc-900">
+									{videoUrl ? (
+										// biome-ignore lint/a11y/useMediaCaption: caption tracks are added below
+										<video
+											ref={videoRef}
+											preload="metadata"
+											playsInline
+											poster={d.posterUrl ?? undefined}
+											src={videoUrl}
+											onClick={player.toggle}
+											className="aspect-video size-full cursor-pointer"
+											crossOrigin="anonymous"
+										>
+											{captions.trackUrl ? (
+												<track
+													key={captions.trackUrl}
+													ref={showTrack}
+													kind="subtitles"
+													srcLang={lang}
+													src={captions.trackUrl}
+													label={lang}
+												/>
+											) : null}
+										</video>
+									) : null}
+								</div>
+								<PlayerBar
+									player={player}
+									durationSec={durationSec}
+									fullscreen={screenRef}
+								/>
 							</div>
-							<div className="flex items-center justify-between gap-3">
-								<span className="flex flex-col text-xs">
-									<span className="font-medium">Preview</span>
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<span role="status" className="flex flex-col text-xs">
+									{player.failed ? (
+										<span className="font-medium text-red-700">
+											This browser can't play the {languageName(lang)} audio
+										</span>
+									) : (
+										<span className="font-medium">
+											{m.audio[lang]
+												? `Plays the ${languageName(lang)} audio`
+												: lang === original
+													? "Plays the video's own sound"
+													: `No ${languageName(lang)} audio: plays the ${languageName(original)} sound`}
+										</span>
+									)}
 									<span className="text-muted-foreground">
-										{m.audio[previewLang]
-											? `${languageName(previewLang)} audio`
-											: "Original audio"}
-										{", "}
 										{captions.lines?.length
-											? `${languageName(previewLang)} captions`
-											: "no captions"}
+											? `Shows ${languageName(lang)} captions`
+											: `No ${languageName(lang)} captions`}
 									</span>
 								</span>
-								<div
-									role="radiogroup"
-									aria-label="Preview language"
-									className="flex gap-0.5 rounded-lg bg-zinc-100 p-[3px] empty:hidden"
-								>
-									{previewCodes.map((code) => (
-										// biome-ignore lint/a11y/useSemanticElements: a segmented control
-										<button
-											key={code}
-											type="button"
-											role="radio"
-											aria-checked={previewLang === code}
-											onClick={() => setPreviewLang(code)}
-											className={cn(
-												"h-7 rounded-md px-2 font-mono text-xs uppercase",
-												previewLang === code
-													? "bg-white shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
-													: "text-zinc-500",
-											)}
-										>
-											{code}
-										</button>
-									))}
-								</div>
+								<LanguageTabs
+									label="Preview language"
+									codes={languageCodes}
+									value={lang}
+									onChange={setLang}
+								/>
 							</div>
 							<div className="flex items-center gap-3 border-t pt-3">
 								<PictureMenu
@@ -956,6 +996,12 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 									frameLabel="Use the picture on screen"
 									className="h-11 w-20"
 									onRemove={async () => {
+										if (
+											!confirm(
+												`Remove the cover?${d.live ? " Learners stop seeing it straight away." : ""}`,
+											)
+										)
+											return;
 										if (await files.remove("poster"))
 											toast.success("Cover removed");
 									}}

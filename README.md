@@ -99,7 +99,11 @@ In the admin: **Courses › New course**, then **Add video**. Drop an MP4 or a c
 
 ### Changing a video later
 
-Choose **Edit video** in the video's menu, on its course. You can add or remove languages, audio, captions and chapters, change titles in every language, and pick a new cover, also while the video is published. Audio, captions, languages and the cover change for learners at once. Titles and chapters change with **Save changes**. For another language's audio, use an .m4a file, or any audio file or dubbed .mp4 that your browser can turn into one.
+Choose **Edit video** in the video's menu, on its course. You can add or remove languages, audio, captions and chapters, change titles in every language, and pick a new cover, also while the video is published. New audio and pictures reach learners once they're uploaded, captions with **Save captions**, and titles and chapters with **Save changes**.
+
+The language switches on the page all move together: they choose the title you write, the captions you see, and the audio the preview plays. To time captions, use the timeline in the **Captions** section. Play or click to a moment and press **Add line**, drag a line or its ends, or type its exact start and end.
+
+For another language's audio, use an .m4a file, or any audio file or dubbed .mp4 that your browser can turn into one.
 
 ### The folder
 

@@ -10,6 +10,8 @@ const TALK = fileURLToPath(
 );
 const SPANISH = fileURLToPath(new URL("../samples/academy-sample/audio/es.m4a", import.meta.url));
 const NO_SOUND = fileURLToPath(new URL("fixtures/no-sound.mp4", import.meta.url));
+/** Where the page sends a file's bytes. */
+const SENDING = /\/file\?/;
 
 test.describe.configure({ mode: "serial" });
 
@@ -113,10 +115,30 @@ test("a published video's languages, audio, cover and chapters can be changed", 
 	const languages = page.getByRole("region", { name: "Languages" });
 	await languages.getByRole("button", { name: "Add language" }).click();
 	await page.getByRole("menuitem", { name: "Español" }).click();
+	const preview = page.getByRole("region", { name: "Preview" });
+	await expect(preview).toContainText("No Spanish audio: plays the English sound");
+	const spanish = languages.getByRole("row", { name: /Español/ });
+	// The first try fails. That stays on the row, with a way to send the same file again.
+	await page.route(SENDING, (route) => route.fulfill({ status: 500, body: "{}" }));
 	const chooser = page.waitForEvent("filechooser");
 	await languages.getByRole("button", { name: "Add Spanish audio" }).click();
 	await (await chooser).setFiles(SPANISH);
+	await expect(spanish).toContainText("Not uploaded.");
+	await page.unroute(SENDING);
+	await languages.getByRole("button", { name: "Try the Spanish audio again" }).click();
 	await expect(page.getByText("Spanish audio added")).toBeVisible();
+	await expect(spanish).toContainText("es.m4a");
+	await expect(spanish).not.toContainText("Not uploaded.");
+
+	// The row plays it, and the video's own sound can't join in.
+	const video = page.locator("video");
+	const muted = () => video.evaluate((v: HTMLVideoElement) => v.muted);
+	await languages.getByRole("button", { name: "Play Spanish audio" }).click();
+	await expect(preview).toContainText("Plays the Spanish audio");
+	await languages.getByRole("button", { name: "Pause Spanish audio" }).click();
+	await preview.getByRole("button", { name: "Sound off" }).click();
+	await preview.getByRole("button", { name: "Sound on" }).click();
+	expect(await muted()).toBe(true);
 
 	await languages.getByRole("button", { name: "Add Spanish captions" }).click();
 	const captions = page.getByRole("region", { name: "Captions" });
@@ -125,14 +147,20 @@ test("a published video's languages, audio, cover and chapters can be changed", 
 	await captions.getByRole("button", { name: "Save captions" }).click();
 	await expect(languages.getByRole("button", { name: "Edit Spanish captions" })).toBeVisible();
 
-	await page
-		.getByRole("radiogroup", { name: "Title and description language" })
-		.getByRole("radio", { name: "Español" })
-		.click();
+	// One language for the whole page, whichever switch is used.
+	const details = page.getByRole("radiogroup", { name: "Title and description language" });
+	await details.getByRole("radio", { name: "English" }).click();
+	await expect(captions.getByRole("heading")).toHaveText("Captions in English");
+	await expect.poll(muted).toBe(false);
+	await details.getByRole("radio", { name: "Español" }).click();
+	await expect(captions.getByRole("heading")).toHaveText("Captions in Spanish");
 	await page.getByLabel("Title", { exact: true }).fill("Muestra");
+	// A chapter starts where the video is.
+	await preview.getByLabel("Time in the video").fill("6");
 	await page.getByRole("button", { name: "Add chapter" }).click();
-	await page.getByLabel("Chapter 1 start").fill("0:06");
-	await page.getByLabel("Chapter 1 title").fill("Primera parte");
+	await expect(page.getByLabel("Chapter 1 start")).toHaveValue("0:06");
+	await expect(page.getByLabel("Chapter 1 title")).toBeFocused();
+	await page.keyboard.type("Primera parte");
 	await page.getByRole("button", { name: "Change picture of chapter 1" }).click();
 	await page.getByRole("menuitem", { name: "Use the video at its start time" }).click();
 	await expect(page.getByText("Picture of chapter 1 changed")).toBeVisible();
@@ -168,6 +196,80 @@ test("a published video's languages, audio, cover and chapters can be changed", 
 	await expect(row).toContainText("Published");
 	await open(page, `/es${watch}`);
 	await expect(page.getByRole("heading", { name: "Academy sample", level: 1 })).toBeVisible();
+	await admin.close();
+});
+
+test("caption lines are added and timed on the timeline, without leaving the section", async ({
+	browser,
+}) => {
+	const admin = await browser.newContext({ storageState: adminState() });
+	const page = await admin.newPage();
+	await open(page, courseUrl);
+	await page.getByRole("button", { name: "More for Academy sample" }).click();
+	await page.getByRole("menuitem", { name: "Edit video", exact: true }).click();
+	const captions = page.getByRole("region", { name: "Captions" });
+	const timeline = captions.getByTestId("timeline");
+	const bar = captions.getByLabel("Time in the video");
+	const starts = captions.getByLabel("Starts", { exact: true });
+	await expect(timeline.getByRole("button")).toHaveCount(1);
+	const first = await timeline.getByRole("button").getAttribute("aria-label");
+
+	// Where a line is showing already, it makes room.
+	await bar.fill("2");
+	await captions.getByRole("button", { name: "Add line" }).click();
+	await page.keyboard.type("And hello");
+	const mine = timeline.getByRole("button", { name: /^And hello/ });
+	await expect(mine).toHaveAttribute("aria-label", /, 0:02\.0 to /);
+	await expect(timeline.getByRole("button").first()).toHaveAttribute("aria-label", /to 0:02\.0$/);
+
+	// A time that's typed, taken from the video, nudged, and dragged.
+	await starts.fill("0:07");
+	await starts.press("Enter");
+	await expect(mine).toHaveAttribute("aria-label", /, 0:07\.0 to /);
+	await expect(timeline.getByRole("button").first()).toHaveAttribute("aria-label", first!);
+	await bar.fill("8");
+	await captions.getByRole("button", { name: "Set to now: starts" }).click();
+	await expect(starts).toHaveValue("0:08.0");
+	await mine.press("ArrowRight");
+	await expect(starts).toHaveValue("0:08.1");
+	await mine.scrollIntoViewIfNeeded();
+	const box = (await mine.boundingBox())!;
+	const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+	await page.mouse.move(x, y);
+	await page.mouse.down();
+	await page.mouse.move(x - 60, y, { steps: 4 });
+	await page.mouse.up();
+	await expect(starts).toHaveValue("0:07.1");
+
+	await captions.getByRole("button", { name: "Remove the caption at 0:07" }).click();
+	await expect(mine).toHaveCount(0);
+	await page.getByRole("button", { name: "Undo" }).click();
+	await expect(mine).toHaveCount(1);
+	await expect(captions).toContainText("Not saved yet: English");
+	await captions.getByRole("button", { name: "Save captions" }).click();
+	await expect(page.getByText("Captions saved")).toBeVisible();
+	await reload(page);
+	await expect(mine).toHaveAttribute("aria-label", /, 0:07\.1 to /);
+	await admin.close();
+});
+
+test("leaving while a video uploads asks first", async ({ browser }) => {
+	const admin = await browser.newContext({ storageState: adminState() });
+	const page = await admin.newPage();
+	await open(page, courseUrl);
+	await page.getByRole("link", { name: "Add video" }).click();
+	await page.locator('input[accept="video/mp4,.mp4"]').setInputFiles(NO_SOUND);
+	// It never arrives.
+	await page.route(SENDING, () => {});
+	await page.getByRole("button", { name: "Upload and review" }).click();
+	await expect(page.getByRole("button", { name: "Upload and review" })).toBeDisabled();
+	const dialog = page.getByRole("dialog", { name: "Stop the upload?" });
+	await page.getByRole("link", { name: "Languages" }).click();
+	await dialog.getByRole("button", { name: "Stay" }).click();
+	await expect(page).toHaveURL(/\/admin\/upload/);
+	await page.getByRole("link", { name: "Languages" }).click();
+	await dialog.getByRole("button", { name: "Leave" }).click();
+	await expect(page).toHaveURL(/\/admin\/languages/);
 	await admin.close();
 });
 
