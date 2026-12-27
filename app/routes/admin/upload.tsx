@@ -11,14 +11,16 @@ import {
 	CircleAlert,
 	CircleCheck,
 	File,
+	FileJson,
 	Film,
 	Folder,
 	FolderOpen,
-	FolderUp,
 	Image,
+	Info,
 	KeyRound,
 	Loader2,
 	TriangleAlert,
+	Upload as UploadIcon,
 } from "lucide-react";
 import { useRef, useState } from "react";
 import { data, Link, useNavigate, useSearchParams } from "react-router";
@@ -30,11 +32,12 @@ import {
 	filesFromInput,
 	formatBytes,
 	type PickedFile,
-	pool,
-	put,
+	sendFiles,
+	type UploadTarget,
 	videoDuration,
 } from "@/lib/upload-client";
 import { cn } from "@/lib/utils";
+import { makePictures, readSound } from "@/lib/video-file.client";
 import type { Route } from "./+types/upload";
 
 export async function loader({ request, context }: Route.LoaderArgs) {
@@ -86,16 +89,7 @@ export function meta() {
 	return [{ title: "Add a video · Admin" }];
 }
 
-type Phase = "pick" | "checking" | "uploading" | "finishing";
-
-interface Target {
-	path: string;
-	key: string;
-	size: number;
-	contentType: string;
-	url?: string;
-	multipart?: { uploadId: string; partSize: number; urls: string[] };
-}
+type Phase = "pick" | "reading" | "checking" | "uploading" | "finishing";
 
 const RECENT_STATUS: Record<
 	string,
@@ -118,7 +112,9 @@ export default function Upload({ loaderData }: Route.ComponentProps) {
 	const [manifest, setManifest] = useState<FolderManifest | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [sent, setSent] = useState(0);
-	const inputRef = useRef<HTMLInputElement>(null);
+	const [toSend, setToSend] = useState(0);
+	const videoRef = useRef<HTMLInputElement>(null);
+	const folderRef = useRef<HTMLInputElement>(null);
 	const abortRef = useRef<AbortController | null>(null);
 	const course = loaderData.courses.find((c) => c.id === courseId);
 	const replace = loaderData.replace;
@@ -145,71 +141,59 @@ export default function Upload({ loaderData }: Route.ComponentProps) {
 		const controller = new AbortController();
 		abortRef.current = controller;
 		setError(null);
-		setPhase("checking");
+		setPhase("reading");
 		setSent(0);
-		const byPath = new Map(
-			picked.map((p) => [
-				p.path.slice(manifest.folder ? manifest.folder.length + 1 : 0),
-				p.file,
-			]),
-		);
+		const prefix = `${manifest.folder}/`;
+		const inFolder = (path: string) =>
+			path.startsWith(prefix) ? path.slice(prefix.length) : path;
+		const byPath = new Map<string, Blob>(picked.map((p) => [inFolder(p.path), p.file]));
 		try {
-			const videoFile = manifest.video ? byPath.get(manifest.video) : null;
-			const duration = videoFile ? await videoDuration(videoFile) : null;
-			const started = await api<{ uploadId: string; targets: Target[] }>("/admin/uploads", {
-				body: {
-					courseId: course.id,
-					folder: manifest.folder,
-					files: manifest.files.map((f) => ({ path: f.path, size: f.size })),
-				},
+			const videoFile = picked.find((p) => inFolder(p.path) === manifest.video)?.file ?? null;
+			// What the folder would have brought: pictures for a video on its own, and the sound to
+			// make captions from when there are none.
+			const [duration, sound, pictures] = await Promise.all([
+				videoFile ? videoDuration(videoFile) : null,
+				videoFile && !manifest.captions[manifest.originalLocale]
+					? readSound(videoFile, controller.signal)
+					: null,
+				videoFile && plainVideo ? makePictures(videoFile, controller.signal) : [],
+			]);
+			for (const p of pictures) byPath.set(p.path, p.file);
+			sound?.pieces.forEach((p, i) => {
+				byPath.set(`speech/${String(i).padStart(3, "0")}.m4a`, p.blob);
 			});
+			setPhase("checking");
+			const started = await api<{ uploadId: string; targets: UploadTarget[] }>(
+				"/admin/uploads",
+				{
+					body: {
+						courseId: course.id,
+						folder: manifest.folder,
+						files: [
+							...manifest.files.map((f) => ({ path: f.path, size: f.size })),
+							...pictures.map((p) => ({ path: p.path, size: p.file.size })),
+						],
+						speech: sound
+							? {
+									problem: sound.problem,
+									pieces: sound.pieces.map(({ blob, ...p }) => ({
+										...p,
+										size: blob.size,
+									})),
+								}
+							: undefined,
+					},
+				},
+			);
+			if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
+			setToSend(started.targets.reduce((sum, t) => sum + t.size, 0));
 			setPhase("uploading");
-			const progress = new Map<string, number>();
-			const report = (id: string, loaded: number) => {
-				progress.set(id, loaded);
-				let total = 0;
-				for (const v of progress.values()) total += v;
-				setSent(total);
-			};
-			const parts: Record<string, { partNumber: number; etag: string }[]> = {};
-			const tasks: (() => Promise<void>)[] = [];
-			for (const t of started.targets) {
-				const file = byPath.get(t.path);
-				if (!file) throw new Error(`Missing ${t.path}`);
-				if (t.multipart) {
-					const mp = t.multipart;
-					parts[t.path] = [];
-					mp.urls.forEach((url, i) => {
-						tasks.push(async () => {
-							const chunk = file.slice(i * mp.partSize, (i + 1) * mp.partSize);
-							const etag = await put(
-								url,
-								chunk,
-								t.contentType,
-								(n) => report(`${t.path}#${i}`, n),
-								controller.signal,
-							);
-							if (!etag)
-								throw new Error(
-									"R2 didn't return an ETag. Check the bucket's CORS rule.",
-								);
-							parts[t.path].push({ partNumber: i + 1, etag });
-						});
-					});
-				} else if (t.url) {
-					const url = t.url;
-					tasks.push(async () => {
-						await put(
-							url,
-							file,
-							t.contentType,
-							(n) => report(t.path, n),
-							controller.signal,
-						);
-					});
-				}
-			}
-			await pool(tasks, 4);
+			const parts = await sendFiles(
+				started.targets,
+				(path) => byPath.get(path),
+				setSent,
+				controller.signal,
+			);
 			setPhase("finishing");
 			await api(`/admin/uploads/${started.uploadId}/complete`, {
 				body: { durationSec: duration, parts },
@@ -235,6 +219,8 @@ export default function Upload({ loaderData }: Route.ComponentProps) {
 	const warnings = manifest?.problems.filter((p) => p.level === "warning") ?? [];
 	const total = manifest?.totalBytes ?? 0;
 	const busy = phase !== "pick";
+	/** One MP4, without a folder's other files. */
+	const plainVideo = manifest?.video && manifest.fileCount === 1 ? manifest.video : null;
 
 	return (
 		<>
@@ -242,7 +228,7 @@ export default function Upload({ loaderData }: Route.ComponentProps) {
 				crumbs={[
 					{ label: "Courses", to: "/admin/courses" },
 					...(course ? [{ label: course.title, to: `/admin/courses/${course.id}` }] : []),
-					{ label: replace ? "Replace folder" : "Add video" },
+					{ label: replace ? "Replace video" : "Add video" },
 				]}
 				actions={
 					<Link
@@ -259,8 +245,8 @@ export default function Upload({ loaderData }: Route.ComponentProps) {
 					title={replace ? `Replace “${replace.title}”` : "Add a video"}
 					sub={
 						replace
-							? "Upload the updated folder. The video keeps its place, link and learners' progress."
-							: "Upload one folder per video. Its audio tracks, captions and chapters are read from the folder, so every language looks exactly as you made it."
+							? "Upload the new video, or its updated folder. It keeps its place, link and learners' progress."
+							: "An MP4 is enough: the academy makes the captions. If you also have other languages, captions or chapters, upload them together in one folder."
 					}
 				/>
 				<Steps current={1} />
@@ -330,26 +316,48 @@ export default function Upload({ loaderData }: Route.ComponentProps) {
 									dragging ? "border-zinc-900 bg-zinc-50" : "border-zinc-300",
 								)}
 							>
-								<FolderUp className="size-7 text-zinc-500" aria-hidden="true" />
+								<UploadIcon className="size-7 text-zinc-500" aria-hidden="true" />
 								<span className="flex flex-col gap-1">
 									<span className="text-base font-semibold">
-										Drop a video folder here
+										Drop a video or a video folder here
 									</span>
 									<span className="text-sm text-muted-foreground">
-										or choose it from your computer. One folder, one video.
+										or choose it from your computer, one video at a time.
 									</span>
 								</span>
-								<button
-									type="button"
-									disabled={busy || loaderData.mode === "off"}
-									onClick={() => inputRef.current?.click()}
-									className={buttonClass.primary}
-								>
-									<FolderOpen className="size-4" aria-hidden="true" />
-									Choose folder
-								</button>
+								<span className="flex flex-wrap justify-center gap-2">
+									<button
+										type="button"
+										disabled={busy || loaderData.mode === "off"}
+										onClick={() => videoRef.current?.click()}
+										className={buttonClass.primary}
+									>
+										<Film className="size-4" aria-hidden="true" />
+										Choose MP4
+									</button>
+									<button
+										type="button"
+										disabled={busy || loaderData.mode === "off"}
+										onClick={() => folderRef.current?.click()}
+										className={buttonClass.outline}
+									>
+										<FolderOpen className="size-4" aria-hidden="true" />
+										Choose folder
+									</button>
+								</span>
 								<input
-									ref={inputRef}
+									ref={videoRef}
+									type="file"
+									className="hidden"
+									accept="video/mp4,.mp4"
+									onChange={(e) => {
+										if (e.target.files?.length)
+											check(filesFromInput(e.target.files));
+										e.target.value = "";
+									}}
+								/>
+								<input
+									ref={folderRef}
 									type="file"
 									className="hidden"
 									multiple
@@ -361,26 +369,43 @@ export default function Upload({ loaderData }: Route.ComponentProps) {
 									}}
 								/>
 								<span className="text-xs text-muted-foreground">
-									.mp4 video · .m4a audio · .vtt captions · .webp images
+									An .mp4 video, or a folder with it and any .m4a audio, .vtt
+									captions and .webp images
 								</span>
 							</div>
 
 							{manifest ? (
 								<section className="flex flex-col gap-4 rounded-xl border p-5">
 									<div className="flex flex-wrap items-center gap-3">
-										<Folder
-											className="size-5 text-zinc-500"
-											aria-hidden="true"
-										/>
+										{plainVideo ? (
+											<Film
+												className="size-5 text-zinc-500"
+												aria-hidden="true"
+											/>
+										) : (
+											<Folder
+												className="size-5 text-zinc-500"
+												aria-hidden="true"
+											/>
+										)}
 										<span className="flex min-w-0 flex-1 flex-col">
 											<span className="truncate font-semibold">
-												{manifest.folder || "Folder"}/
+												{plainVideo ?? `${manifest.folder || "Folder"}/`}
 											</span>
 											<span className="text-xs text-muted-foreground">
-												{manifest.fileCount} files · {formatBytes(total)} ·{" "}
-												{Object.keys(manifest.audio).length} audio tracks ·{" "}
-												{Object.keys(manifest.captions).length} caption
-												files · {manifest.chapters.length} chapters
+												{plainVideo ? (
+													formatBytes(total)
+												) : (
+													<>
+														{manifest.fileCount} files ·{" "}
+														{formatBytes(total)} ·{" "}
+														{Object.keys(manifest.audio).length} audio
+														tracks ·{" "}
+														{Object.keys(manifest.captions).length}{" "}
+														caption files · {manifest.chapters.length}{" "}
+														chapters
+													</>
+												)}
 											</span>
 										</span>
 										<LangChips
@@ -393,7 +418,16 @@ export default function Upload({ loaderData }: Route.ComponentProps) {
 											].map((code) => ({ code }))}
 										/>
 									</div>
-									{errors.length || warnings.length ? (
+									{plainVideo && !errors.length ? (
+										<p className="m-0 flex gap-2 text-[13px] text-muted-foreground">
+											<Info
+												className="mt-px size-4 shrink-0"
+												aria-hidden="true"
+											/>
+											The academy makes the captions from the video's sound.
+											You can fix them on the next step, before you publish.
+										</p>
+									) : errors.length || warnings.length ? (
 										<ul className="m-0 flex list-none flex-col gap-2 p-0 text-[13px]">
 											{errors.map((p) => (
 												<li
@@ -443,16 +477,18 @@ export default function Upload({ loaderData }: Route.ComponentProps) {
 												<div
 													className="h-full rounded-full bg-zinc-900 transition-[width]"
 													style={{
-														width: `${total ? Math.min(100, (sent / total) * 100) : 0}%`,
+														width: `${toSend ? Math.min(100, (sent / toSend) * 100) : 0}%`,
 													}}
 												/>
 											</div>
 											<span className="text-xs text-muted-foreground">
-												{phase === "checking"
-													? "Getting upload links…"
-													: phase === "finishing"
-														? "Checking the files in R2…"
-														: `Uploading ${formatBytes(sent)} of ${formatBytes(total)}`}
+												{phase === "reading"
+													? "Reading the video…"
+													: phase === "checking"
+														? "Getting upload links…"
+														: phase === "finishing"
+															? "Checking the files in R2…"
+															: `Uploading ${formatBytes(sent)} of ${formatBytes(toSend)}`}
 											</span>
 										</div>
 									) : null}
@@ -497,7 +533,7 @@ export default function Upload({ loaderData }: Route.ComponentProps) {
 													setManifest(null);
 												}}
 											>
-												Choose another folder
+												Choose another
 											</button>
 										)}
 										{loaderData.mode === "worker" ? (
@@ -518,7 +554,7 @@ export default function Upload({ loaderData }: Route.ComponentProps) {
 									<table className="w-full border-separate border-spacing-0 text-sm">
 										<thead>
 											<tr>
-												{["Folder", "Course", "Languages", "Status"].map(
+												{["Video", "Course", "Languages", "Status"].map(
 													(h) => (
 														<th
 															key={h}
@@ -600,7 +636,7 @@ export default function Upload({ loaderData }: Route.ComponentProps) {
 }
 
 export function Steps({ current }: { current: 1 | 2 | 3 }) {
-	const steps = ["Upload folder", "Review", "Publish"];
+	const steps = ["Upload", "Review", "Publish"];
 	return (
 		<ol
 			aria-label="Steps"
@@ -651,13 +687,13 @@ function FolderFormat() {
 			icon: Film,
 			t: "Video",
 			req: "required",
-			b: "One .mp4. Its own audio is the original language.",
+			b: "One .mp4, which is also enough on its own. Its audio is the original language.",
 		},
 		{
 			icon: Captions,
 			t: "captions/",
-			req: "required for the original",
-			b: "One .vtt per language. The tutor also learns the video from these.",
+			req: "made for you if missing",
+			b: "One .vtt per language. The academy makes only the original language's, and the tutor reads them.",
 		},
 		{
 			icon: AudioLines,
@@ -670,6 +706,12 @@ function FolderFormat() {
 			t: "chapters/",
 			req: "optional",
 			b: "One .webp per chapter, named after it. You set the order and start times on the next step.",
+		},
+		{
+			icon: FileJson,
+			t: "lesson.json",
+			req: "optional",
+			b: "Titles, description and chapter times in every language. CoAnimator can make it for you.",
 		},
 		{
 			icon: Image,
@@ -695,6 +737,7 @@ function FolderFormat() {
 					["what-shipped-2026-07.mp4", "Video"],
 					["poster.webp", "Cover"],
 					["storyboard.webp", "Scrub preview"],
+					["lesson.json", "Titles"],
 				].map(([f, d]) => (
 					<span key={f} className="flex items-center gap-1.5 ps-4">
 						<File className="size-3.5" aria-hidden="true" />

@@ -1,15 +1,18 @@
 /**
- * Reads an uploaded video folder, as the design's Upload screen describes it:
+ * Reads an uploaded video folder, as the design's Upload screen describes it. A single .mp4 is a
+ * folder with one file:
  *
  *   what-shipped-2026-07/
  *     what-shipped-2026-07.mp4   the video; its own audio is the original language (required)
  *     poster.webp                cover (optional)
  *     storyboard.webp            frames shown when learners scrub (optional)
  *     audio/es.m4a …             one per extra language (optional)
- *     captions/en.vtt …          one per language; the original language is required
+ *     captions/en.vtt …          one per language; without the original's, the academy makes them
  *     chapters/intro.webp …      one thumbnail per chapter (optional)
+ *     lesson.json                titles, description and chapter times, per language (optional)
  *
- * CoAnimator exports use this layout. Pure: no I/O, so the browser check and the server agree.
+ * Pure: no I/O, so the browser check and the server agree. public/tools/check-video-folder.mjs
+ * checks the same rules on someone's computer: change them together.
  */
 
 export interface FolderFile {
@@ -41,6 +44,8 @@ export interface FolderManifest {
 	video: string | null;
 	poster: string | null;
 	storyboard: string | null;
+	/** lesson.json. Folders uploaded before it existed don't have this. */
+	details?: string | null;
 	/** Extra-language audio: locale → path. */
 	audio: Record<string, string>;
 	/** Captions: locale → path. */
@@ -56,6 +61,7 @@ export interface FolderManifest {
 }
 
 export const MAX_FOLDER_FILES = 200;
+export const DETAILS_FILE = "lesson.json";
 const LANG = /^[a-z]{2}(-[a-z]{2})?$/i;
 
 const ext = (p: string) => p.slice(p.lastIndexOf(".") + 1).toLowerCase();
@@ -93,6 +99,7 @@ export function analyzeFolder(
 		video: null,
 		poster: null,
 		storyboard: null,
+		details: null,
 		audio: {},
 		captions: {},
 		chapters: [],
@@ -132,6 +139,9 @@ export function analyzeFolder(
 				accept(f);
 			} else if (lang === "storyboard" && e === "webp") {
 				manifest.storyboard = f.path;
+				accept(f);
+			} else if (f.path.toLowerCase() === DETAILS_FILE) {
+				manifest.details = f.path;
 				accept(f);
 			} else {
 				manifest.ignored.push(f.path);
@@ -196,11 +206,13 @@ export function analyzeFolder(
 		);
 	}
 	manifest.video = videos[0] ?? null;
+	// A video on its own is named after its file.
+	if (!manifest.folder && manifest.video) manifest.folder = stem(manifest.video);
 	if (!manifest.captions[original]) {
 		problem(
-			"error",
+			"warning",
 			"missing_original_captions",
-			`Add captions for the original language: captions/${original}.vtt.`,
+			`There's no captions/${original}.vtt, so the academy makes these captions from the video's sound. You can fix them before you publish.`,
 		);
 	}
 	for (const lang of Object.keys(manifest.audio)) {
@@ -248,6 +260,7 @@ export const CONTENT_TYPES: Record<string, string> = {
 	png: "image/png",
 	jpg: "image/jpeg",
 	jpeg: "image/jpeg",
+	json: "application/json",
 };
 
 export function contentTypeFor(path: string): string {

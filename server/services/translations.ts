@@ -48,6 +48,7 @@ export async function translationTable(db: Db) {
 				id: l.id,
 				status: l.status,
 				folder: l.folder,
+				uploadId: l.uploadId,
 				originalLocale: l.originalLocale,
 				titles: byLocale(lt.filter((t) => t.lessonId === l.id)),
 				audio: media

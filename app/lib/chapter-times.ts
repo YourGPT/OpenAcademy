@@ -121,7 +121,7 @@ export function placeChapters(
 }
 
 /** Resolves on `event`; rejects on an error, after `ms`, or when `signal` aborts. */
-function once(target: HTMLElement, event: string, ms: number, signal: AbortSignal) {
+export function once(target: HTMLElement, event: string, ms: number, signal: AbortSignal) {
 	return new Promise<void>((resolve, reject) => {
 		const end = (fn: () => void) => () => {
 			clearTimeout(timer);

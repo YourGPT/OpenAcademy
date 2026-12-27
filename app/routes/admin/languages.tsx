@@ -4,6 +4,7 @@ import { courseScope } from "@server/lib/course-access";
 import { can } from "@server/lib/permissions";
 import { getSettings } from "@server/lib/settings";
 import { translationTable } from "@server/services/translations";
+import { lessonsWithoutSpeech } from "@server/services/uploads";
 import { Captions, Check, Globe } from "lucide-react";
 import { useMemo, useState } from "react";
 import { data, Link, useRevalidator } from "react-router";
@@ -32,10 +33,11 @@ export async function loader({ context }: Route.LoaderArgs) {
 	// Editors limited to some courses translate those; which languages the academy offers is
 	// for people who can edit every course.
 	const scope = courseScope(session?.user);
-	const [all, settings, enabledRows] = await Promise.all([
+	const [all, settings, enabledRows, withoutSpeech] = await Promise.all([
 		translationTable(db),
 		getSettings(db, ["languages.fallback", "languages.options"]),
 		db.query.languages.findMany(),
+		lessonsWithoutSpeech(db),
 	]);
 	const enabled = enabledRows.length
 		? enabledRows.filter((l) => l.enabled).map((l) => l.code)
@@ -43,6 +45,7 @@ export async function loader({ context }: Route.LoaderArgs) {
 	return {
 		table: scope ? all.filter((c) => scope.includes(c.id)) : all,
 		academyWide: !scope,
+		withoutSpeech,
 		enabled,
 		defaultLocale: site.defaultLocale,
 		fallback: settings["languages.fallback"],
@@ -79,17 +82,27 @@ export default function LanguagesPage({ loaderData: d }: Route.ComponentProps) {
 	);
 
 	const missing = published.flatMap((l) => {
+		if (d.withoutSpeech.includes(l.id)) return [];
 		const course = d.table.find((c) => c.lessons.some((x) => x.id === l.id))!;
 		const title = l.titles[l.originalLocale]?.title || l.folder || "Video";
 		const files = d.enabled
 			.filter((code) => code !== l.originalLocale && !l.captions.includes(code))
 			.map((code) => `${code}.vtt`);
 		const required = !l.captions.includes(l.originalLocale)
-			? [`captions/${l.originalLocale}.vtt (required)`]
+			? [`captions/${l.originalLocale}.vtt (original)`]
 			: [];
 		const all = [...required, ...files];
 		return all.length
-			? [{ id: l.id, courseId: course.id, title, folder: l.folder, files: all }]
+			? [
+					{
+						id: l.id,
+						courseId: course.id,
+						title,
+						folder: l.folder,
+						uploadId: l.uploadId,
+						files: all,
+					},
+				]
 			: [];
 	});
 
@@ -396,7 +409,7 @@ export default function LanguagesPage({ loaderData: d }: Route.ComponentProps) {
 							<div className="flex flex-col gap-1 px-5 pb-3 pt-5">
 								<h2 className="m-0 text-base font-semibold">Missing files</h2>
 								<span className="text-[13px] text-muted-foreground">
-									Add them to the video's folder and upload it again.
+									Add them on the video's page.
 								</span>
 							</div>
 							{missing.length ? (
@@ -441,10 +454,16 @@ export default function LanguagesPage({ loaderData: d }: Route.ComponentProps) {
 												</td>
 												<td className="border-b px-5 py-3">
 													<Link
-														to={`/admin/upload?course=${m.courseId}&replace=${m.id}`}
+														to={
+															m.uploadId
+																? `/admin/uploads/${m.uploadId}`
+																: `/admin/upload?course=${m.courseId}&replace=${m.id}`
+														}
 														className="text-[13px] font-medium text-foreground"
 													>
-														Replace folder
+														{m.uploadId
+															? "Edit video"
+															: "Replace video"}
 													</Link>
 												</td>
 											</tr>

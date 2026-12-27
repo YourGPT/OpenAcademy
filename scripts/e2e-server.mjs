@@ -20,7 +20,7 @@ if (migrate.status !== 0) process.exit(migrate.status ?? 1);
 const server = spawn("npx", ["react-router", "dev", "--port", port, "--strictPort"], {
 	cwd: root,
 	stdio: "inherit",
-	env: { ...process.env, ACADEMY_STATE_DIR: stateDir },
+	env: { ...process.env, ACADEMY_STATE_DIR: stateDir, ACADEMY_AI: "test" },
 });
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => server.kill(signal));
 server.on("exit", (code) => process.exit(code ?? 0));

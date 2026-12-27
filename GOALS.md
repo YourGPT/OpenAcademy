@@ -72,7 +72,7 @@
 1. **Home page:** 3 templates (Classic, Editorial, Studio), learning paths (Support, Sales, Operations), ⌘K search and a language switcher.
 2. **Launch languages:** English, Español, हिन्दी and עברית, with full right-to-left layout for Hebrew. Nothing is machine-translated. Menus ship translated, and course text is translated by hand.
 3. **Language fallback:** with no audio in a language, play the original audio with that language's captions. With neither, use English.
-4. **Upload folder:** one `.mp4` and captions for the original language are required. Extra-language audio, chapter images, `poster.webp` and `storyboard.webp` are optional. CoAnimator exports work as they are.
+4. **Upload folder:** one `.mp4` is required. Captions for the original language are needed before publishing: the academy makes them from the video's sound if they're missing, and a video where nobody speaks can go without. Extra-language audio, chapter images, `poster.webp` and `storyboard.webp` are optional. CoAnimator exports work as they are.
 5. **Course visibility:** Public, Link only or Hidden. **Video status:** Draft, In review or Published.
 6. **Sign-in:**
    - A 6-digit code in the email subject. It's valid for 10 minutes and allows 3 tries, with a resend cooldown.

@@ -18,6 +18,18 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - The player: "Start over" and other jumps before playback starts (to 0 too) beat the saved place, on hls.js, Safari's HLS and the MP4. A lesson whose video is replaced while the page is open gets a fresh player on the new video, while new links to the same video still don't restart it. Switching to the MP4 after an HLS error keeps playing even when the browser already shows the video as paused.
 - README: how to turn Stream on, and what R2 and Stream cost.
 
+### Adding a video
+
+- **Add video** takes a single MP4 as well as a folder. The browser makes its cover and scrub pictures, and the academy makes captions from its sound with Workers AI (a new `AI` binding, on your own Cloudflare account). Folders work as before, and one without original captions gets them the same way.
+- The review page has a caption editor: click a time to hear a line, fix its words, add or remove lines, or use a .vtt or .srt file. It works for published videos too, and learners get the change at once.
+- **Edit video**, in a video's menu, changes everything about it without uploading it again: add or remove a language, its audio and its captions; titles and descriptions in every language; the cover; chapters and their pictures. Audio can be an .m4a, or another audio file or dubbed .mp4 that the browser turns into one. Editing a published video never takes it offline.
+- Replacing a video says which languages its new upload lacks, before they're deleted.
+- Fixed: saving a video again cut the link between exam questions and its chapters.
+- A video needs captions in its own language before it's saved as a lesson. A video where nobody speaks can go without, if you say so.
+- **Do more with CoAnimator** on the review page lists what a video still lacks, and copies a prompt that has CoAnimator make a folder with chapters, translations and pictures.
+- Folders can have a `lesson.json` with titles, a description and chapter times in every language. `/tools/check-video-folder.mjs` checks a folder before it's uploaded.
+- The "ready for review" email waits until the captions are made.
+
 ### Emails
 
 - Settings › Emails (Owners and Admins, `emails.edit`): every email the academy sends, the event behind it, an on/off switch, how many went out, and the last 15 with their status. Sign-in codes, test codes and team invites can be edited but not switched off.

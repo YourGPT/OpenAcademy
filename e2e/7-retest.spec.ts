@@ -26,9 +26,9 @@ async function openCourse(page: Page) {
 async function reviewFolder(page: Page, folder: string) {
 	await openCourse(page);
 	await page.getByRole("link", { name: "Add video" }).click();
-	await page.locator('input[type="file"]').setInputFiles(folder);
+	await page.locator("input[webkitdirectory]").setInputFiles(folder);
 	await page.getByRole("button", { name: "Upload and review" }).click();
-	await expect(page.getByRole("heading", { name: "Review the folder" })).toBeVisible({
+	await expect(page.getByRole("heading", { name: "Review the video" })).toBeVisible({
 		timeout: 30_000,
 	});
 }
@@ -36,14 +36,15 @@ async function reviewFolder(page: Page, folder: string) {
 async function discard(page: Page) {
 	page.once("dialog", (dialog) => dialog.accept());
 	await page.getByRole("button", { name: "Discard" }).click();
-	await expect(page.getByRole("heading", { name: "Review the folder" })).toHaveCount(0);
+	await expect(page.getByRole("heading", { name: "Review the video" })).toHaveCount(0);
 }
 
 test("chapter order and times come from the video, not the file names", async ({ browser }) => {
 	const admin = await browser.newContext({ storageState: adminState() });
 	const page = await admin.newPage();
 	await reviewFolder(page, CHAPTER_ORDER);
-	await expect(page.getByText("Start times set for all 3")).toBeVisible();
+	await expect(page.getByText("3 chapters", { exact: true })).toBeVisible();
+	await expect(page.getByText("Start times set", { exact: true })).toBeVisible();
 	for (const [i, [title, start]] of [
 		["Intro", "0:00"],
 		["Details", "0:05"], // where the captions say it; the picture changes at 0:04
@@ -62,7 +63,8 @@ test("chapter order and times come from the video, not the file names", async ({
 	await page.getByLabel("Chapter 2 start").fill("0:11");
 	await expect(warning).toBeVisible();
 	await page.getByLabel("Chapter 3 start").fill("0:21");
-	await expect(page.getByText("Start times set for all 3")).toBeVisible();
+	await expect(page.getByText("3 chapters", { exact: true })).toBeVisible();
+	await expect(page.getByText("Start times set", { exact: true })).toBeVisible();
 	await discard(page);
 	await admin.close();
 });

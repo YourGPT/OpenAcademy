@@ -57,7 +57,13 @@ app.get("/media/*", async (c) => {
 	) {
 		return c.text("This link has expired. Reload the page.", 403);
 	}
-	return serveObject(c.env.FILES, key, c.req.raw);
+	// Captions can be edited in place, so browsers ask each time whether they changed.
+	return serveObject(
+		c.env.FILES,
+		key,
+		c.req.raw,
+		key.endsWith(".vtt") ? "private, no-cache" : undefined,
+	);
 });
 
 /**

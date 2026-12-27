@@ -150,6 +150,7 @@ describe("review fixes", () => {
 			position: "last" as const,
 			status: "published" as const,
 			chapters: [],
+			noSpeech: true,
 		};
 		// Two at once (a double click), then a retry.
 		const [a, b] = await Promise.all([

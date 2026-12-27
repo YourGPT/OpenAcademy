@@ -91,6 +91,65 @@ export function put(
 	});
 }
 
+/** Where to send one file, as the server answers it. */
+export interface UploadTarget {
+	path: string;
+	size: number;
+	contentType: string;
+	url?: string;
+	multipart?: { uploadId: string; partSize: number; urls: string[] };
+}
+
+export type SentParts = Record<string, { partNumber: number; etag: string }[]>;
+
+/** Sends files, large ones in parts, a few at a time. Returns the parts, for R2 to join. */
+export async function sendFiles(
+	targets: UploadTarget[],
+	fileOf: (path: string) => Blob | undefined,
+	onProgress: (sent: number) => void,
+	signal: AbortSignal,
+): Promise<SentParts> {
+	const progress = new Map<string, number>();
+	const report = (id: string, loaded: number) => {
+		progress.set(id, loaded);
+		let total = 0;
+		for (const v of progress.values()) total += v;
+		onProgress(total);
+	};
+	const parts: SentParts = {};
+	const tasks: (() => Promise<void>)[] = [];
+	for (const t of targets) {
+		const file = fileOf(t.path);
+		if (!file) throw new Error(`Missing ${t.path}`);
+		if (t.multipart) {
+			const mp = t.multipart;
+			parts[t.path] = [];
+			mp.urls.forEach((url, i) => {
+				tasks.push(async () => {
+					const chunk = file.slice(i * mp.partSize, (i + 1) * mp.partSize);
+					const etag = await put(
+						url,
+						chunk,
+						t.contentType,
+						(n) => report(`${t.path}#${i}`, n),
+						signal,
+					);
+					if (!etag)
+						throw new Error("R2 didn't return an ETag. Check the bucket's CORS rule.");
+					parts[t.path].push({ partNumber: i + 1, etag });
+				});
+			});
+		} else if (t.url) {
+			const url = t.url;
+			tasks.push(async () => {
+				await put(url, file, t.contentType, (n) => report(t.path, n), signal);
+			});
+		}
+	}
+	await pool(tasks, 4);
+	return parts;
+}
+
 /** Runs tasks with at most `limit` at a time. */
 export async function pool<T>(tasks: (() => Promise<T>)[], limit: number): Promise<T[]> {
 	const results: T[] = new Array(tasks.length);

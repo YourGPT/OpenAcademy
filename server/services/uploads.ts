@@ -1,8 +1,9 @@
 /**
- * Folder uploads: the admin's browser sends files straight to R2 through presigned URLs, then
- * the folder is checked, reviewed and published as a lesson.
+ * Uploads, of a folder or of one MP4: the admin's browser sends files straight to R2 through
+ * presigned URLs, then the folder is checked, reviewed and published as a lesson. A video without
+ * captions comes with its sound in pieces, for services/captions.ts to make them from.
  */
-import { and, asc, desc, eq, max, min } from "drizzle-orm";
+import { and, asc, desc, eq, max, min, sql } from "drizzle-orm";
 import {
 	chapters,
 	chapterTranslations,
@@ -16,9 +17,12 @@ import { LOCALES } from "../../locales";
 import type { Db } from "../db";
 import type { AppEnv } from "../env";
 import { analyzeFolder, contentTypeFor, type FolderFile, type FolderManifest } from "../lib/folder";
+import { type LessonDetails, parseLessonDetails } from "../lib/lesson-details";
 import { createMultipartUpload, presignPut, presignUploadPart, r2KeyPresence } from "../lib/r2";
+import type { SpeechPiece } from "../lib/speech";
 import { parseVtt, transcriptFromCues } from "../lib/vtt";
 import { forgetStreamCopy } from "./video-delivery";
+import type { PendingFile } from "./video-files";
 
 /** Files above this go up in parts. R2 parts must be at least 5 MiB, all equal except the last. */
 export const MULTIPART_THRESHOLD = 64 * 1024 * 1024;
@@ -46,17 +50,66 @@ export interface UploadTarget {
 	multipart?: { uploadId: string; partSize: number; urls: string[] };
 }
 
+/** Making the original language's captions from the video's sound. */
+export interface SpeechState {
+	/**
+	 * "none": there was no sound to send. "silent": there was, but nobody speaks in it.
+	 * "given": someone wrote or uploaded them instead.
+	 */
+	status: "waiting" | "working" | "done" | "silent" | "failed" | "none" | "given";
+	pieces: SpeechPiece[];
+	/** Pieces written down so far. */
+	done: number;
+	/** What went wrong, in words for the admin. */
+	error?: string | null;
+	/** When this last changed. */
+	at?: number;
+}
+
 export interface StoredManifest extends FolderManifest {
 	/** R2 multipart upload IDs by path, to finish them. */
 	multipart?: Record<string, string>;
+	/** Only for uploads that came without the original language's captions. */
+	speech?: SpeechState;
+	/** The admin said nobody speaks in this video, so it needs no captions. */
+	noSpeech?: boolean;
+	/** Files being added on the review page, by path (video-files.ts). */
+	pending?: Record<string, PendingFile>;
+	/** Languages the admin removed, so lesson.json doesn't bring them back. */
+	dropped?: string[];
 }
+
+/** The sound the browser took out of the video, or why it couldn't. */
+export interface SpeechInput {
+	pieces: Omit<SpeechPiece, "path">[];
+	problem?: "no_sound" | "unreadable" | null;
+}
+
+/** With no news for this long, the captions job is taken for lost and can be started again. */
+const LOST_AFTER = 10 * 60_000;
+
+export const isMaking = (m: StoredManifest) =>
+	m.speech?.status === "waiting" || m.speech?.status === "working";
+
+export const isLost = (m: StoredManifest) =>
+	isMaking(m) && Date.now() - (m.speech?.at ?? 0) > LOST_AFTER;
+
+/** A piece is about 5 MB (app/lib/video-file.client.ts). Bigger ones don't fit in the job's memory. */
+const MAX_PIECE_BYTES = 8 * 1024 * 1024;
+const MAX_PIECES = 200;
 
 export const fileKey = (uploadId: string, path: string) => `uploads/${uploadId}/${path}`;
 
 export async function startUpload(
 	env: AppEnv,
 	db: Db,
-	opts: { courseId: string; files: FolderFile[]; folder?: string; userId: string },
+	opts: {
+		courseId: string;
+		files: FolderFile[];
+		folder?: string;
+		userId: string;
+		speech?: SpeechInput;
+	},
 ): Promise<
 	| {
 			ok: true;
@@ -87,23 +140,11 @@ export async function startUpload(
 	const uploadId = crypto.randomUUID();
 	const targets: UploadTarget[] = [];
 	manifest.multipart = {};
-	for (const f of manifest.files) {
-		const key = fileKey(uploadId, f.path);
-		const contentType = contentTypeFor(f.path);
-		const target: UploadTarget = { path: f.path, key, size: f.size, contentType };
-		if (mode === "worker") {
-			target.url = `/api/admin/uploads/${uploadId}/file?path=${encodeURIComponent(f.path)}`;
-		} else if (f.size > MULTIPART_THRESHOLD) {
-			const r2UploadId = await createMultipartUpload(env, key, contentType);
-			const parts = Math.ceil(f.size / PART_SIZE);
-			const urls: string[] = [];
-			for (let n = 1; n <= parts; n++)
-				urls.push(await presignUploadPart(env, key, r2UploadId, n));
-			manifest.multipart[f.path] = r2UploadId;
-			target.multipart = { uploadId: r2UploadId, partSize: PART_SIZE, urls };
-		} else {
-			target.url = await presignPut(env, key);
-		}
+	if (!manifest.captions[manifest.originalLocale])
+		manifest.speech = speechState(opts.speech ?? { pieces: [] });
+	for (const f of [...manifest.files, ...(manifest.speech?.pieces ?? [])]) {
+		const target = await uploadTarget(env, mode, uploadId, f);
+		if (target.multipart) manifest.multipart[f.path] = target.multipart.uploadId;
 		targets.push(target);
 	}
 
@@ -118,6 +159,100 @@ export async function startUpload(
 		createdBy: opts.userId,
 	});
 	return { ok: true, uploadId, mode, targets, manifest };
+}
+
+/** Where the browser sends one file. */
+export async function uploadTarget(
+	env: AppEnv,
+	mode: UploadMode,
+	uploadId: string,
+	f: FolderFile,
+): Promise<UploadTarget> {
+	const key = fileKey(uploadId, f.path);
+	const contentType = contentTypeFor(f.path);
+	const target: UploadTarget = { path: f.path, key, size: f.size, contentType };
+	if (mode === "worker") {
+		target.url = `/api/admin/uploads/${uploadId}/file?path=${encodeURIComponent(f.path)}`;
+	} else if (f.size > MULTIPART_THRESHOLD) {
+		const r2UploadId = await createMultipartUpload(env, key, contentType);
+		const parts = Math.ceil(f.size / PART_SIZE);
+		const urls: string[] = [];
+		for (let n = 1; n <= parts; n++)
+			urls.push(await presignUploadPart(env, key, r2UploadId, n));
+		target.multipart = { uploadId: r2UploadId, partSize: PART_SIZE, urls };
+	} else {
+		target.url = await presignPut(env, key);
+	}
+	return target;
+}
+
+/** One language's audio or captions of a lesson: replaces what it had. */
+export async function setLessonMedia(
+	db: Db,
+	lessonId: string,
+	kind: "audio" | "captions",
+	locale: string,
+	key: string,
+	bytes: number,
+): Promise<void> {
+	const updated = await db
+		.update(lessonMedia)
+		.set({ key, bytes })
+		.where(
+			and(
+				eq(lessonMedia.lessonId, lessonId),
+				eq(lessonMedia.kind, kind),
+				eq(lessonMedia.locale, locale),
+			),
+		)
+		.returning({ id: lessonMedia.id });
+	if (!updated.length)
+		await db.insert(lessonMedia).values({ lessonId, locale, kind, key, bytes });
+}
+
+function speechState(input: SpeechInput): SpeechState {
+	const pieces = input.pieces
+		.map((p, i) => ({
+			path: `speech/${String(i).padStart(3, "0")}.m4a`,
+			size: Number(p?.size),
+			start: Number(p?.start),
+			from: Number(p?.from),
+			to: Number(p?.to),
+		}))
+		.filter((p) => p.start >= 0 && p.from >= p.start && p.to > p.from && p.size > 0);
+	if (
+		pieces.length &&
+		pieces.length === input.pieces.length &&
+		pieces.length <= MAX_PIECES &&
+		pieces.every((p) => p.size <= MAX_PIECE_BYTES)
+	)
+		return { status: "waiting", pieces, done: 0, error: null, at: Date.now() };
+	return {
+		status: "none",
+		pieces: [],
+		done: 0,
+		error:
+			input.problem === "no_sound"
+				? "This video has no sound."
+				: "We couldn't read this video's sound.",
+	};
+}
+
+/**
+ * Changes parts of an upload's manifest in one statement, so a job and an admin working at the
+ * same time can't undo each other. Paths are ours, never someone's input.
+ */
+export async function patchManifest(
+	db: Db,
+	id: string,
+	changes: Record<string, unknown>,
+): Promise<void> {
+	const entries = Object.entries(changes);
+	const set = entries.map(([path], i) => `'${path}', json(?${i + 2})`).join(", ");
+	await db.$client
+		.prepare(`UPDATE uploads SET manifest = json_set(manifest, ${set}) WHERE id = ?1`)
+		.bind(id, ...entries.map(([, value]) => JSON.stringify(value)))
+		.run();
 }
 
 export async function getUpload(db: Db, id: string) {
@@ -136,7 +271,7 @@ export async function finishUpload(
 	const upload = await getUpload(db, id);
 	if (!upload) return { ok: false, missing: ["upload"] };
 	const missing: string[] = [];
-	for (const f of upload.manifest.files) {
+	for (const f of [...upload.manifest.files, ...(upload.manifest.speech?.pieces ?? [])]) {
 		const head = await env.FILES.head(fileKey(id, f.path));
 		if (!head) missing.push(f.path);
 	}
@@ -159,6 +294,8 @@ export async function finishUpload(
 }
 
 export interface ChapterInput {
+	/** A chapter the lesson has already. It stays the same one, so exam questions keep their link. */
+	id?: string | null;
 	file: string | null;
 	startSec: number;
 	titles: Record<string, string>;
@@ -169,10 +306,31 @@ export interface PublishInput {
 	description?: string;
 	courseId: string;
 	position: "first" | "last";
-	status: "published" | "review" | "draft";
+	/** "same": what the lesson is now, for changes to one that exists. */
+	status: "published" | "review" | "draft" | "same";
 	chapters: ChapterInput[];
+	/** Titles and descriptions in other languages. Without this, they come from lesson.json. */
+	translations?: Record<string, { title: string; description: string }>;
 	/** Replace this lesson's files, keeping its place, link and learners' progress. */
 	replaceLessonId?: string | null;
+	/** Nobody speaks in this video, so it can go without captions. */
+	noSpeech?: boolean;
+}
+
+/** The folder's lesson.json, if it has one that can be read. */
+export async function readDetails(
+	env: AppEnv,
+	upload: { id: string; manifest: StoredManifest },
+): Promise<LessonDetails | null> {
+	const path = upload.manifest.details;
+	const file = path ? await env.FILES.get(fileKey(upload.id, path)) : null;
+	const dropped = upload.manifest.dropped ?? [];
+	return file
+		? parseLessonDetails(
+				await file.text(),
+				LOCALES.filter((l) => !dropped.includes(l)),
+			)
+		: null;
 }
 
 export function slugify(value: string): string {
@@ -208,7 +366,10 @@ export async function publishUpload(
 	db: Db,
 	uploadId: string,
 	input: PublishInput,
-): Promise<{ ok: true; lessonId: string; firstPublish?: boolean } | { ok: false; error: string }> {
+): Promise<
+	| { ok: true; lessonId: string; status: string; firstPublish?: boolean }
+	| { ok: false; error: string }
+> {
 	const upload = await getUpload(db, uploadId);
 	if (!upload) return { ok: false, error: "upload_not_found" };
 	if (upload.status !== "ready" && upload.status !== "published")
@@ -220,6 +381,11 @@ export async function publishUpload(
 	const title = input.title.trim().slice(0, 140);
 	if (!title) return { ok: false, error: "title_required" };
 	const original = upload.originalLocale;
+	if (!m.captions[original] && isMaking(m) && !isLost(m))
+		return { ok: false, error: "captions_in_progress" };
+	// Checked for every status, because a saved lesson can be published from the course page.
+	const noSpeech = !m.captions[original] && Boolean(input.noSpeech);
+	if (!m.captions[original] && !noSpeech) return { ok: false, error: "captions_needed" };
 	const now = new Date();
 
 	// Transcripts from each language's captions.
@@ -243,11 +409,13 @@ export async function publishUpload(
 	}
 	let previousUploadId: string | null = null;
 	/** Learners hear about a video once, not each time its files are replaced. */
-	let firstPublish = input.status === "published";
+	let status = input.status === "same" ? "review" : input.status;
+	let firstPublish = status === "published";
 	if (lessonId) {
 		const existing = await db.select().from(lessons).where(eq(lessons.id, lessonId)).get();
 		if (!existing || existing.courseId !== course.id)
 			return { ok: false, error: "lesson_not_found" };
+		if (input.status === "same") status = existing.status;
 		previousUploadId = existing.uploadId;
 		if (existing.publishedAt) firstPublish = false;
 		// A new video replaces the old one: its Stream copy is out of date. That includes a copy
@@ -258,11 +426,10 @@ export async function publishUpload(
 		)
 			await forgetStreamCopy(env, db, existing);
 		await db.delete(lessonMedia).where(eq(lessonMedia.lessonId, lessonId));
-		await db.delete(chapters).where(eq(chapters.lessonId, lessonId));
 		await db
 			.update(lessons)
 			.set({
-				status: input.status,
+				status,
 				originalLocale: original,
 				durationSec: upload.durationSec,
 				videoKey: fileKey(uploadId, m.video),
@@ -271,9 +438,7 @@ export async function publishUpload(
 				folder: upload.folder,
 				uploadId,
 				publishedAt:
-					input.status === "published"
-						? (existing.publishedAt ?? now)
-						: existing.publishedAt,
+					status === "published" ? (existing.publishedAt ?? now) : existing.publishedAt,
 			})
 			.where(eq(lessons.id, lessonId));
 	} else {
@@ -292,7 +457,7 @@ export async function publishUpload(
 				courseId: course.id,
 				slug: await uniqueLessonSlug(db, course.id, slugify(upload.folder || title)),
 				position,
-				status: input.status,
+				status,
 				originalLocale: original,
 				durationSec: upload.durationSec,
 				videoKey: fileKey(uploadId, m.video),
@@ -300,7 +465,7 @@ export async function publishUpload(
 				storyboardKey: m.storyboard ? fileKey(uploadId, m.storyboard) : null,
 				folder: upload.folder,
 				uploadId,
-				publishedAt: input.status === "published" ? now : null,
+				publishedAt: status === "published" ? now : null,
 			})
 			// Two publishes at once: the unique index on upload_id lets only one make the lesson.
 			.onConflictDoNothing({ target: lessons.uploadId })
@@ -312,20 +477,69 @@ export async function publishUpload(
 				.where(eq(lessons.uploadId, uploadId))
 				.get();
 			return winner
-				? { ok: true, lessonId: winner.id }
+				? { ok: true, lessonId: winner.id, status }
 				: { ok: false, error: "publish_failed" };
 		}
 	}
 
-	// Titles: the original language from the form; other languages keep any earlier titles.
-	const locales = new Set([original, ...Object.keys(transcripts)]);
+	// Titles: the original language and any others from the form, else from lesson.json. Without
+	// one they keep any earlier titles. It's read once: later changes are made by hand.
+	const details = already || input.translations ? null : await readDetails(env, upload);
+	const typed = Object.fromEntries(
+		Object.entries(input.translations ?? {})
+			.filter(([l]) => l !== original && LOCALES.includes(l as never))
+			.map(([l, t]) => [
+				l,
+				{
+					title: t.title.trim().slice(0, 140),
+					description: t.description.trim().slice(0, 4000) || null,
+				},
+			]),
+	);
+	const locales = new Set([
+		original,
+		...Object.keys(transcripts),
+		...Object.keys(typed),
+		...Object.keys(details?.title ?? {}),
+		...Object.keys(details?.description ?? {}),
+	]);
+	// Languages removed from an upload before it replaced this lesson's video.
+	for (const locale of already ? [] : (m.dropped ?? []))
+		if (!locales.has(locale))
+			await db
+				.delete(lessonTranslations)
+				.where(
+					and(
+						eq(lessonTranslations.lessonId, lessonId),
+						eq(lessonTranslations.locale, locale),
+					),
+				);
 	for (const locale of locales) {
 		const isOriginal = locale === original;
+		const translated: { title?: string; description?: string | null } = typed[locale] ?? {
+			...(details?.title[locale] ? { title: details.title[locale] } : {}),
+			...(details?.description[locale] ? { description: details.description[locale] } : {}),
+		};
+		if (!isOriginal && !transcripts[locale] && !translated.title && !translated.description) {
+			// Nothing left to say in it: clear what was there, without making an empty row.
+			await db
+				.update(lessonTranslations)
+				.set({ title: "", description: null })
+				.where(
+					and(
+						eq(lessonTranslations.lessonId, lessonId),
+						eq(lessonTranslations.locale, locale),
+					),
+				);
+			continue;
+		}
 		const values = {
 			lessonId,
 			locale,
-			title: isOriginal ? title : "",
-			description: isOriginal ? (input.description?.trim() ?? null) : null,
+			title: isOriginal ? title : (translated.title ?? ""),
+			description: isOriginal
+				? (input.description?.trim() ?? null)
+				: (translated.description ?? null),
 			transcript: transcripts[locale] ?? null,
 		};
 		await db
@@ -339,7 +553,7 @@ export async function publishUpload(
 							description: values.description,
 							transcript: values.transcript,
 						}
-					: { transcript: values.transcript },
+					: { ...translated, transcript: values.transcript },
 			});
 	}
 
@@ -367,30 +581,54 @@ export async function publishUpload(
 	const sorted = [...input.chapters]
 		.filter((ch) => Number.isFinite(ch.startSec) && ch.startSec >= 0)
 		.sort((a, b) => a.startSec - b.startSec);
+	// Chapters that were there stay the same rows: exam questions and activity point at them.
+	const before = new Set(
+		(
+			await db
+				.select({ id: chapters.id })
+				.from(chapters)
+				.where(eq(chapters.lessonId, lessonId))
+				.all()
+		).map((ch) => ch.id),
+	);
 	for (const [i, ch] of sorted.entries()) {
-		const chapterId = crypto.randomUUID();
-		await db.insert(chapters).values({
-			id: chapterId,
-			lessonId,
+		const values = {
 			position: i,
 			startSec: ch.startSec,
 			imageKey: ch.file && m.chapters.includes(ch.file) ? fileKey(uploadId, ch.file) : null,
-		});
+		};
+		const chapterId = ch.id && before.delete(ch.id) ? ch.id : crypto.randomUUID();
+		if (chapterId === ch.id) {
+			await db.update(chapters).set(values).where(eq(chapters.id, chapterId));
+			await db
+				.delete(chapterTranslations)
+				.where(eq(chapterTranslations.chapterId, chapterId));
+		} else await db.insert(chapters).values({ id: chapterId, lessonId, ...values });
 		const rows = Object.entries(ch.titles)
 			.map(([locale, t]) => ({ chapterId, locale, title: t.trim().slice(0, 120) }))
 			.filter((r) => r.title && LOCALES.includes(r.locale as never));
 		if (rows.length) await db.insert(chapterTranslations).values(rows);
 	}
+	for (const id of before) await db.delete(chapters).where(eq(chapters.id, id));
 
 	await db
 		.update(uploads)
-		.set({ status: "published", lessonId, courseId: course.id })
+		.set({
+			status: "published",
+			lessonId,
+			courseId: course.id,
+			manifest: sql`json_set(${uploads.manifest}, '$.noSpeech', json(${noSpeech ? "true" : "false"}))`,
+		})
 		.where(eq(uploads.id, uploadId));
+	if (m.speech?.pieces.length) {
+		await patchManifest(db, uploadId, { "$.speech.pieces": [] });
+		await deleteSpeech(env, uploadId);
+	}
 
 	if (previousUploadId && previousUploadId !== uploadId) {
 		await deleteUploadFiles(env, previousUploadId);
 	}
-	return { ok: true, lessonId, firstPublish };
+	return { ok: true, lessonId, status, firstPublish };
 }
 
 function sizeOf(m: FolderManifest, path: string): number | null {
@@ -398,13 +636,31 @@ function sizeOf(m: FolderManifest, path: string): number | null {
 }
 
 /** Deletes every R2 object under an upload. */
-export async function deleteUploadFiles(env: AppEnv, uploadId: string): Promise<void> {
+export const deleteUploadFiles = (env: AppEnv, uploadId: string) =>
+	deletePrefix(env, `uploads/${uploadId}/`);
+
+/** Deletes the sound pieces, once there are captions or they're not needed. */
+export const deleteSpeech = (env: AppEnv, uploadId: string) =>
+	deletePrefix(env, `uploads/${uploadId}/speech/`);
+
+async function deletePrefix(env: AppEnv, prefix: string): Promise<void> {
 	let cursor: string | undefined;
 	do {
-		const list = await env.FILES.list({ prefix: `uploads/${uploadId}/`, cursor });
+		const list = await env.FILES.list({ prefix, cursor });
 		if (list.objects.length) await env.FILES.delete(list.objects.map((o) => o.key));
 		cursor = list.truncated ? list.cursor : undefined;
 	} while (cursor);
+}
+
+/** Lessons that need no captions, because nobody speaks in them. */
+export async function lessonsWithoutSpeech(db: Db): Promise<string[]> {
+	const rows = await db
+		.select({ id: lessons.id })
+		.from(lessons)
+		.innerJoin(uploads, eq(uploads.id, lessons.uploadId))
+		.where(sql`json_extract(${uploads.manifest}, '$.noSpeech') = 1`)
+		.all();
+	return rows.map((r) => r.id);
 }
 
 export async function recentUploads(db: Db, limit = 8) {

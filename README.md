@@ -9,7 +9,7 @@ An open-source video academy with an AI tutor beside every lesson. It runs entir
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/YourGPT/OpenAcademy)
 
-> **Status:** version 1.2. All five milestones are built: setup, email-code sign-in, the admin with roles, folder uploads straight to R2, the lesson player with per-language audio and captions, the course tutor, exams and certificates (M1–M3, v1.0); reports, learners, audiences sent to your tools every hour, share links and the "Before your call" page (M4); and templates, the Appearance editor, a page builder in every language, components and team invites (M5). The plan is in [GOALS.md](GOALS.md).
+> **Status:** version 1.2. All five milestones are built: setup, email-code sign-in, the admin with roles, video and folder uploads straight to R2, the lesson player with per-language audio and captions, the course tutor, exams and certificates (M1–M3, v1.0); reports, learners, audiences sent to your tools every hour, share links and the "Before your call" page (M4); and templates, the Appearance editor, a page builder in every language, components and team invites (M5). The plan is in [GOALS.md](GOALS.md).
 
 ## What you need
 
@@ -88,7 +88,22 @@ Sync your copy of the repo with this one on GitHub. Workers Builds rebuilds and 
 
 ## Adding a video
 
-Each video is one folder. Its own audio is the original language; other languages add files:
+In the admin: **Courses › New course**, then **Add video**. Drop an MP4 or a complete folder, check the captions and chapters, and **Publish**.
+
+**An MP4 is enough.** The academy makes a cover and scrub pictures in your browser, and captions from the video's sound with Cloudflare's Workers AI. Expect a few wrong words in a hundred in English, mostly names, and more in other languages: correct them on the review page, before or after you publish. A video can't be published without captions, unless you say that nobody speaks in it.
+
+- Speech to text uses your own Cloudflare account. The free daily allowance covers about 3.5 hours of video, and beyond that an hour costs about $0.03 on the Workers Paid plan ([pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)). There's nothing to set up.
+- It's off in `npm run dev`. To try it locally, sign in with `npx wrangler login` and start with `ACADEMY_AI=1 npm run dev`. It then counts toward your account's usage.
+
+**Chapters, other languages and translated voices** can be added on the same page, or come together in a folder. To have one made for you, use **Copy prompt** on the review page and paste it into the chat in [CoAnimator](https://coanimator.com/download). The prompt has private links to the video and its captions that work for a day. Upload the folder it makes with **Replace video**, and have someone who speaks each language check the translation. The academy itself translates nothing.
+
+### Changing a video later
+
+Choose **Edit video** in the video's menu, on its course. You can add or remove languages, audio, captions and chapters, change titles in every language, and pick a new cover, also while the video is published. Audio, captions, languages and the cover change for learners at once. Titles and chapters change with **Save changes**. For another language's audio, use an .m4a file, or any audio file or dubbed .mp4 that your browser can turn into one.
+
+### The folder
+
+The video's own audio is the original language; other languages add files:
 
 ```
 what-shipped-2026-07/
@@ -96,13 +111,28 @@ what-shipped-2026-07/
   poster.webp                cover (optional)
   storyboard.webp            frames shown when scrubbing (optional)
   audio/es.m4a …             one per extra language (optional)
-  captions/en.vtt …          one per language; the original language is required
+  captions/en.vtt …          one per language; the original's are made for you if missing
   chapters/intro.webp …      one thumbnail per chapter (optional)
+  lesson.json                titles, description and chapter times per language (optional)
 ```
 
-CoAnimator exports use this layout as they are. [`samples/academy-sample/`](samples/academy-sample) is a 30-second example with Spanish audio and English and Spanish captions; `scripts/make-sample-folder.sh` rebuilds it (needs ffmpeg and cwebp).
+`lesson.json` holds what file names can't say. Times are in seconds:
 
-In the admin: **Courses › New course**, then **Add video**, drop the folder, review the languages and chapters, and **Publish**. A video without audio in a learner's language plays the original audio with captions in their language (you can change this rule in **Languages**).
+```json
+{
+  "title": { "en": "What shipped in July", "es": "Novedades de julio" },
+  "description": { "en": "Seven updates in two minutes.", "es": "Siete novedades en dos minutos." },
+  "chapters": [
+    { "start": 0, "image": "chapters/intro.webp", "title": { "en": "Intro", "es": "Introducción" } }
+  ]
+}
+```
+
+To check a folder before you upload it, download `/tools/check-video-folder.mjs` from your academy and run `node check-video-folder.mjs "my-video" --original en --languages en,es`.
+
+[`samples/academy-sample/`](samples/academy-sample) is a 30-second example with Spanish audio and English and Spanish captions; `scripts/make-sample-folder.sh` rebuilds it (needs ffmpeg and cwebp).
+
+A video without audio in a learner's language plays the original audio with captions in their language (you can change this rule in **Languages**).
 
 ## Video delivery: R2 or Cloudflare Stream
 

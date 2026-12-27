@@ -53,7 +53,7 @@ describe("folder format", () => {
 		expect(m.files.some((f) => f.path.includes(".DS_Store"))).toBe(false);
 	});
 
-	it("needs one video and the original captions", () => {
+	it("needs one video, and makes the original captions when they're missing", () => {
 		const none = analyzeFolder([{ path: "x/captions/es.vtt", size: 1 }], {
 			originalLocale: "en",
 			supportedLocales: supported,
@@ -61,6 +61,14 @@ describe("folder format", () => {
 		expect(none.problems.map((p) => p.code)).toEqual(
 			expect.arrayContaining(["missing_video", "missing_original_captions"]),
 		);
+		const plain = analyzeFolder([{ path: "What's new.mp4", size: 1 }], {
+			originalLocale: "en",
+			supportedLocales: supported,
+		});
+		expect(plain.folder).toBe("What's new");
+		expect(plain.problems.map((p) => [p.level, p.code])).toEqual([
+			["warning", "missing_original_captions"],
+		]);
 		const two = analyzeFolder(
 			[
 				{ path: "a.mp4", size: 1 },

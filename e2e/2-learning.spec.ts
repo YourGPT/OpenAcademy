@@ -60,16 +60,19 @@ test("an admin uploads a folder straight to storage and publishes it", async ({ 
 
 	await page.getByRole("link", { name: "Add video" }).click();
 	await expect(page.getByRole("heading", { name: "Add a video" })).toBeVisible();
-	await page.locator('input[type="file"]').setInputFiles(SAMPLE);
+	await page.locator("input[webkitdirectory]").setInputFiles(SAMPLE);
 	await expect(page.getByText("The folder matches the format.")).toBeVisible();
 	await page.getByRole("button", { name: "Upload and review" }).click();
 
-	await expect(page.getByRole("heading", { name: "Review the folder" })).toBeVisible({
+	await expect(page.getByRole("heading", { name: "Review the video" })).toBeVisible({
 		timeout: 30_000,
 	});
-	await expect(page.getByRole("row", { name: /Español/ })).toContainText("es.m4a");
+	await expect(page.getByRole("button", { name: "Replace Spanish audio" })).toBeVisible();
 	await page.getByLabel("Title", { exact: true }).fill("Welcome to the academy");
-	await page.getByRole("radio", { name: "Español" }).click();
+	await page
+		.getByRole("radiogroup", { name: "Chapter titles language" })
+		.getByRole("radio", { name: "Español" })
+		.click();
 	await page.getByLabel("Chapter 1 title").fill("Introducción");
 	await page.getByRole("button", { name: "Publish", exact: true }).click();
 
@@ -88,7 +91,7 @@ test("edit published video details, hide disabled tracks and restore them withou
 	await open(page, "/admin/courses");
 	await page.getByRole("link", { name: "Getting started" }).first().click();
 	await page.getByRole("button", { name: "More for Welcome to the academy" }).click();
-	await page.getByRole("menuitem", { name: "Edit video details" }).click();
+	await page.getByRole("menuitem", { name: "Edit title and description" }).click();
 	const dialog = page.getByRole("dialog");
 	await dialog.getByLabel("Title").fill("  ");
 	await expect(dialog.getByRole("button", { name: "Save changes" })).toBeDisabled();

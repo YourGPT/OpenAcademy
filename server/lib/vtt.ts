@@ -1,4 +1,4 @@
-/** A small WebVTT reader: enough for transcripts, the tutor's knowledge and search. */
+/** A small WebVTT reader and writer: enough for transcripts, the tutor's knowledge and search. */
 
 export interface Cue {
 	start: number;
@@ -20,11 +20,11 @@ export function parseTimestamp(value: string): number | null {
 const decode = (s: string) =>
 	s
 		.replace(/<[^>]+>/g, "")
-		.replace(/&amp;/g, "&")
 		.replace(/&lt;/g, "<")
 		.replace(/&gt;/g, ">")
 		.replace(/&nbsp;/g, " ")
 		.replace(/&lrm;|&rlm;/g, "")
+		.replace(/&amp;/g, "&")
 		.replace(/\s+/g, " ")
 		.trim();
 
@@ -43,6 +43,42 @@ export function parseVtt(source: string): Cue[] {
 		if (body) cues.push({ start, end, text: body });
 	}
 	return cues;
+}
+
+export const MAX_CUES = 5000;
+export const MAX_CUE_CHARS = 500;
+
+/** Lines as someone typed them, made safe to save: real times, in order, without empty lines. */
+export function cleanCues(input: unknown): Cue[] {
+	if (!Array.isArray(input)) return [];
+	return input
+		.map((c) => ({
+			start: Number(c?.start),
+			end: Number(c?.end),
+			text: String(c?.text ?? "")
+				.replace(/\s+/g, " ")
+				.trim()
+				.slice(0, MAX_CUE_CHARS),
+		}))
+		.filter((c) => c.text && c.start >= 0 && Number.isFinite(c.end) && c.end > c.start)
+		.sort((a, b) => a.start - b.start)
+		.slice(0, MAX_CUES);
+}
+
+function timestamp(seconds: number): string {
+	const ms = Math.max(0, Math.round(seconds * 1000));
+	const pad = (n: number, width = 2) => String(n).padStart(width, "0");
+	const [h, m, s] = [ms / 3_600_000, (ms / 60_000) % 60, (ms / 1000) % 60].map(Math.floor);
+	return `${pad(h)}:${pad(m)}:${pad(s)}.${pad(ms % 1000, 3)}`;
+}
+
+export function formatVtt(cues: Cue[]): string {
+	const encode = (t: string) =>
+		t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+	const blocks = cues.map(
+		(c) => `${timestamp(c.start)} --> ${timestamp(c.end)}\n${encode(c.text)}`,
+	);
+	return `${["WEBVTT", ...blocks].join("\n\n")}\n`;
 }
 
 /** Transcript lines for the page: consecutive cues merged into sentences of reasonable length. */
