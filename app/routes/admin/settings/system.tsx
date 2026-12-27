@@ -4,7 +4,7 @@ import { can } from "@server/lib/permissions";
 import type { R2Check } from "@server/lib/r2";
 import { getSetting, getSettings } from "@server/lib/settings";
 import { getEnvRows, getHealth, getServices, type Tone } from "@server/services/status";
-import { checkForUpdate, updateWorkflowUrl } from "@server/services/updates";
+import { addWorkflowUrl, checkForUpdate, updateWorkflowUrl } from "@server/services/updates";
 import { streamSummary } from "@server/services/video-delivery";
 import {
 	ArrowUpRight,
@@ -49,6 +49,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 		version: APP_VERSION,
 		update,
 		updateWorkflow: updateWorkflowUrl(),
+		addWorkflow: addWorkflowUrl(),
 		env: getEnvRows(env),
 		services,
 		health,
@@ -248,6 +249,20 @@ export default function SystemSettings({ loaderData: d }: Route.ComponentProps) 
 							Your settings, videos and learners stay.
 						</span>
 						<ol className="m-0 mt-1.5 flex list-decimal flex-col gap-1 ps-5 text-[13px] leading-normal text-blue-800">
+							{d.addWorkflow ? (
+								<li>
+									Once:{" "}
+									<a
+										href={d.addWorkflow}
+										target="_blank"
+										rel="noreferrer"
+										className="font-medium text-info-ink underline"
+									>
+										add the update workflow
+									</a>{" "}
+									to your repo, and choose Commit changes.
+								</li>
+							) : null}
 							<li>
 								{d.updateWorkflow
 									? "Open the update workflow in your GitHub repo"

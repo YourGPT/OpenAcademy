@@ -22,6 +22,7 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 
 - A new workflow, **Actions › Update academy** in your own repo, opens a pull request with the latest release. It needs one GitHub setting, once. See "Updating" in the README.
 - Your IDs, names and values in `wrangler.jsonc` stay, and new settings are added. Your code changes stay too. Conflicts show both versions, and builds stop until they're fixed.
+- The Deploy button leaves the workflow out of its copy. Settings › System and the README have a link that adds it.
 - Workflow files are left for you to copy, because GitHub doesn't let an Action change them.
 - Settings › System links to the workflow in your repo when the build knows its address, and gives the steps when it doesn't.
 - README: how to go back after an update, and what restoring the database loses.

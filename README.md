@@ -86,7 +86,10 @@ Each address can get 6 codes an hour, and up to 20 more when no sender works. A 
 
 **Settings › System** says when a newer release is out. You update from your own copy of the repo on GitHub, and your settings, videos and learners stay.
 
-**Once, before your first update:** in your repo on GitHub, open **Settings › Actions › General**. Under **Workflow permissions**, turn on **Allow GitHub Actions to create and approve pull requests**, and save. In an organization, an owner may have to allow it there first. If your copy is a fork, also open the **Actions** tab and turn workflows on.
+**Once, before your first update:**
+
+1. Look for `.github/workflows/update-academy.yml` in your repo. Copies made by the Deploy button don't have it, because Cloudflare can't add workflow files. If it's missing, open this README **in your own repo**, follow [this link to add it](../../new/main?filename=.github%2Fworkflows%2Fupdate-academy.yml&value=%23+Opens+a+pull+request+with+the+latest+YourGPT+Academy+release.+Run+it+from+the+Actions+tab.%0A%23+The+steps+are+under+%22Updating%22+in+README.md.%0Aname%3A+Update+academy%0A%0Aon%3A%0A++++workflow_dispatch%3A%0A%0Apermissions%3A%0A++++contents%3A+write+%23+push+the+update%27s+branch%0A++++pull-requests%3A+write+%23+open+the+pull+request%0A%0Aconcurrency%3A+update-academy%0A%0Ajobs%3A%0A++++update%3A%0A++++++++%23+Our+own+repo+is+where+releases+come+from.%0A++++++++if%3A+github.repository+%21%3D+%27YourGPT%2FOpenAcademy%27%0A++++++++runs-on%3A+ubuntu-latest%0A++++++++timeout-minutes%3A+15%0A++++++++steps%3A%0A++++++++++++-+uses%3A+actions%2Fcheckout%40v7%0A++++++++++++++with%3A%0A++++++++++++++++++ref%3A+%24%7B%7B+github.event.repository.default_branch+%7D%7D%0A++++++++++++++++++persist-credentials%3A+false%0A++++++++++++%23+The+script+needs+only+Node+and+Git%2C+which+the+runner+has.+Nothing+is+installed.%0A++++++++++++-+run%3A+node+scripts%2Fupdate-academy.mjs+--pr%0A++++++++++++++env%3A%0A++++++++++++++++++GH_TOKEN%3A+%24%7B%7B+github.token+%7D%7D%0A++++++++++++++++++BASE_BRANCH%3A+%24%7B%7B+github.event.repository.default_branch+%7D%7D%0A), and choose **Commit changes**. Or make a file with that name yourself, and paste in [`scripts/update-academy.yml`](scripts/update-academy.yml).
+2. In your repo on GitHub, open **Settings › Actions › General**. Under **Workflow permissions**, turn on **Allow GitHub Actions to create and approve pull requests**, and save. In an organization, an owner may have to allow it there first. If your copy is a fork, also open the **Actions** tab and turn workflows on.
 
 **Each update:**
 
@@ -125,7 +128,7 @@ It prints a bookmark. If something goes wrong after the update:
 
 ### Publishing a release
 
-For maintainers. The update compares two release tags, so each release needs a tag that matches `version` in `package.json`, such as `v1.4.0`. Change `version` only in the commit you release: a copy made in between would otherwise call itself up to date. The update works out which commit of `main` such a copy came from.
+For maintainers. The update compares two release tags, so each release needs a tag that matches `version` in `package.json`, such as `v1.4.0`. Change `version` only in the commit you release, and tag it right away: a copy made in between calls itself up to date until the release after it. The update works out which commit of `main` such a copy came from, and stops if the copy looks older than its version. When you change the update workflow, change `scripts/update-academy.yml` and the link under "Updating" too. A test checks both.
 
 ## Adding a video
 

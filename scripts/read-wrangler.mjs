@@ -1,6 +1,6 @@
 // Reads wrangler.jsonc (JSON with comments and trailing commas) without a dependency.
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -80,4 +80,18 @@ export function readGitHubRepo() {
 	} catch {
 		return "";
 	}
+}
+
+/**
+ * The query for GitHub's new-file page with the update workflow filled in, or "" when this copy has
+ * the workflow. The Deploy button's copy doesn't: Cloudflare can't write workflow files.
+ */
+export function readMissingWorkflow() {
+	const path = ".github/workflows/update-academy.yml";
+	if (existsSync(root + path)) return "";
+	return newFileQuery(path, readFileSync(`${root}scripts/update-academy.yml`, "utf8"));
+}
+
+export function newFileQuery(filename, value) {
+	return `${new URLSearchParams({ filename, value })}`;
 }

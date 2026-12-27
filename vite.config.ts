@@ -6,6 +6,7 @@ import {
 	countMigrations,
 	readBucketName,
 	readGitHubRepo,
+	readMissingWorkflow,
 	readPackageVersion,
 } from "./scripts/read-wrangler.mjs";
 
@@ -31,6 +32,7 @@ export default defineConfig({
 		__MIGRATIONS__: JSON.stringify(countMigrations()),
 		// For the link from Settings › System to the update workflow.
 		__GITHUB_REPO__: JSON.stringify(readGitHubRepo()),
+		__MISSING_WORKFLOW__: JSON.stringify(readMissingWorkflow()),
 	},
 	server: {
 		port: 5173,

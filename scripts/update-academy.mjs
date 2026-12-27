@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { mergePackageJson, mergeWrangler } from "./merge-config.mjs";
+import { mergePackageJson, mergeWrangler, parseJsonc } from "./merge-config.mjs";
 
 const UPSTREAM = "YourGPT/OpenAcademy";
 const WORKFLOWS = ".github/workflows";
@@ -79,43 +79,67 @@ export function compareVersions(a, b) {
 }
 
 /**
- * The commit the copy came from. The Deploy button copies our main branch, which can be ahead of
- * the release it names. Without this, our own later commits would look like their edits. Picks
- * the commit that matches the most files, but never one with a change the copy doesn't have,
- * because that change would then be skipped.
+ * The commit the copy came from. The Deploy button copies our main branch, which can be behind or
+ * ahead of the release with the same version, so this looks at every commit with that version.
+ * It picks the one with the fewest differences, but never one with a change that the copy doesn't
+ * have, because the update would then skip it. With equal numbers, the oldest is safest.
  */
-function findBase(git, tag, target, head) {
-	const files = (commit) =>
-		new Map(
-			git(["ls-tree", "-r", "-z", commit])
-				.split("\0")
-				.filter((line) => line && !OWN_MERGE.includes(line.split("\t")[1]))
-				.map((line) => {
-					const at = line.indexOf("\t");
-					return [line.slice(at + 1), line.slice(0, at)];
-				}),
-		);
-	const mine = files(head);
-	const start = files(tag);
-	const matches = (tree) => {
-		let count = 0;
-		for (const [path, id] of mine) if (tree.get(path) === id) count++;
-		return count;
+function findBase(git, tag, target, head, installed) {
+	// Without the files that have their own merge, and the workflows, which the button leaves out.
+	const files = (commit) => {
+		const tree = new Map();
+		for (const line of git(["ls-tree", "-r", "-z", commit]).split("\0")) {
+			const at = line.indexOf("\t");
+			const path = line.slice(at + 1);
+			if (line && !OWN_MERGE.includes(path) && !path.startsWith(`${WORKFLOWS}/`)) {
+				tree.set(path, line.slice(0, at));
+			}
+		}
+		return tree;
 	};
-	let best = { commit: tag, count: matches(start) };
-	const between = git(["rev-list", "--first-parent", "--reverse", `${tag}..${target}`]);
-	for (const commit of between.trim().split("\n").slice(0, -1)) {
+	const hasVersion = (commit) => {
+		try {
+			const text = git(["cat-file", "blob", `${commit}:package.json`]);
+			return JSON.parse(text).version === installed;
+		} catch {
+			return false;
+		}
+	};
+	const commits = (...range) =>
+		git(["rev-list", "--first-parent", ...range])
+			.split("\n")
+			.filter(Boolean);
+	const mine = files(head);
+	const read = (commit) => {
 		const tree = files(commit);
-		const count = matches(tree);
-		if (count <= best.count) continue;
-		const paths = new Set([...tree.keys(), ...start.keys()]);
-		const behind = [...paths].some(
-			(path) =>
-				tree.get(path) !== start.get(path) &&
-				mine.get(path) === start.get(path) &&
-				!path.startsWith(`${WORKFLOWS}/`),
+		const paths = new Set([...tree.keys(), ...mine.keys()]);
+		const differences = [...paths].filter((path) => tree.get(path) !== mine.get(path));
+		return { commit, tree, differences };
+	};
+
+	const [, ...earlier] = commits(tag);
+	const first = earlier.findIndex((commit) => !hasVersion(commit));
+	const before = first === -1 ? earlier : earlier.slice(0, first);
+	const after = commits(`${tag}..${target}`).filter(hasVersion);
+	const candidates = [...before.reverse(), tag, ...after.reverse()].map(read);
+	const safe = candidates.filter(
+		({ tree, differences }, i) =>
+			!candidates
+				.slice(0, i)
+				.some((older) =>
+					differences.some(
+						(path) =>
+							older.tree.get(path) === mine.get(path) &&
+							older.tree.get(path) !== tree.get(path),
+					),
+				),
+	);
+	const best = safe.reduce((a, b) => (b.differences.length < a.differences.length ? b : a));
+	// Closer to a commit from before this version: the version in package.json isn't theirs.
+	if (first !== -1 && read(earlier[first]).differences.length < best.differences.length) {
+		throw new UpdateError(
+			`Your copy looks older than ${installed}, the version in its package.json, so an update could leave out parts of the release without saying so. Nothing was changed. Set "version" in package.json to the release your copy came from, then run this again.`,
 		);
-		if (!behind) best = { commit, count };
 	}
 	return best.commit;
 }
@@ -173,12 +197,13 @@ export function prepareUpdate({ cwd, upstream, latest, lock = rebuildLock }) {
 			"The version in package.json isn't one of ours, such as 1.3.0. Set it to the release your copy came from, then run this again.",
 		);
 	}
-	if (compareVersions(latest, installed) <= 0) return { upToDate: true, installed, release };
+	// First, because a merged update has the new version even while its conflicts stop the build.
 	if (read("HEAD", CONFLICT_FILE) !== null) {
 		throw new UpdateError(
-			`The last update still has conflicts. Fix them and delete ${CONFLICT_FILE}, then run this again.`,
+			`The last update still has conflicts, so it isn't live. Fix them and delete ${CONFLICT_FILE}, then run this again.`,
 		);
 	}
+	if (compareVersions(latest, installed) <= 0) return { upToDate: true, installed, release };
 
 	// With their history, which findBase needs.
 	const fetchTag = (tag, ref) =>
@@ -202,7 +227,7 @@ export function prepareUpdate({ cwd, upstream, latest, lock = rebuildLock }) {
 	const commitOf = (ref) => git(["rev-parse", "--verify", `${ref}^{commit}`]).trim();
 	const target = commitOf("refs/academy-update/latest");
 	const head = commitOf("HEAD");
-	const base = findBase(git, commitOf("refs/academy-update/base"), target, head);
+	const base = findBase(git, commitOf("refs/academy-update/base"), target, head, installed);
 
 	const work = mkdtempSync(join(tmpdir(), "academy-update-"));
 	let indexes = 0;
@@ -282,6 +307,7 @@ export function prepareUpdate({ cwd, upstream, latest, lock = rebuildLock }) {
 			movedBack: [],
 			notes: [],
 			wrangler: null,
+			noAccountId: false,
 			packageConflicts: [],
 			workflows: [],
 			migrations: [],
@@ -324,6 +350,10 @@ export function prepareUpdate({ cwd, upstream, latest, lock = rebuildLock }) {
 		} else if (config[0] !== null && config[2] !== null) {
 			try {
 				result.wrangler = mergeWrangler(...config);
+				const { vars, env } = parseJsonc(result.wrangler.text).value;
+				result.noAccountId = ![{ vars }, ...Object.values(env ?? {})].some((section) =>
+					section?.vars?.R2_ACCOUNT_ID?.trim?.(),
+				);
 				if (result.wrangler.text !== config[1]) {
 					writes.set("wrangler.jsonc", result.wrangler.text);
 				}
@@ -506,10 +536,16 @@ export function describeUpdate(result) {
 	];
 	const section = (title, ...text) => parts.push(`### ${title}`, ...text);
 
+	if (result.noAccountId) {
+		parts.push(
+			"> [!WARNING]\n> **Merging this can turn uploads off.** `R2_ACCOUNT_ID` is empty in your `wrangler.jsonc`, and each deploy replaces the value in the Cloudflare dashboard with the one in that file. If you set it in the dashboard, copy it to `vars` in `wrangler.jsonc` on this branch before you merge.",
+		);
+	}
+
 	if (result.needsFixes) section("Fix these conflicts first", describeConflicts(result).trim());
 
 	const before = [
-		"Changed a variable in the Cloudflare dashboard, such as `SITE_URL` or `R2_ACCOUNT_ID`? Put the same value under `vars` in `wrangler.jsonc`. Each deploy replaces dashboard variables with the ones in that file. Secrets are safe.",
+		"Changed a variable in the Cloudflare dashboard, such as `SITE_URL`? Put the same value under `vars` in `wrangler.jsonc`. Each deploy replaces dashboard variables with the ones in that file. Secrets are safe.",
 	];
 	if (result.migrations.length) {
 		before.push(

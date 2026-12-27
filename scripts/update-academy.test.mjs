@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { mergeWrangler, parseJsonc } from "./merge-config.mjs";
-import { parseGitHubRepo } from "./read-wrangler.mjs";
+import { newFileQuery, parseGitHubRepo, readGitHubRepo } from "./read-wrangler.mjs";
 import {
 	CONFLICT_FILE,
 	code,
@@ -230,6 +230,59 @@ describe("the update", () => {
 		});
 	});
 
+	describe("a copy of our main branch, made before its version was tagged", () => {
+		const start = { ...BASE, "package.json": pack("1.2.0") };
+		/** 1.3.0 in three commits, of which only the last is tagged, then 1.4.0. */
+		function untagged() {
+			const cwd = repo(start);
+			const early = { "package.json": pack("1.3.0"), "app/home.tsx": lines([4, "early"]) };
+			commit(cwd, early);
+			const late = { "app/late.tsx": "late\n", "db/migrations/0002_b.sql": "b\n" };
+			commit(cwd, late);
+			commit(cwd, { "app/old.tsx": lines([6, "last"]) });
+			git(cwd, "tag", "v1.3.0");
+			commit(cwd, { "package.json": pack("1.4.0"), "app/new.tsx": "new\n" });
+			git(cwd, "tag", "v1.4.0");
+			return { upstream: cwd, early, late };
+		}
+		const same = (cwd, result) =>
+			git(cwd, "diff", "--name-only", result.commit, "refs/academy-update/latest").trim();
+
+		test("gets everything it missed, without the workflows", () => {
+			const { upstream, early } = untagged();
+			const cwd = repo({ ...start, ...early, ".github/workflows/ci.yml": null });
+			const result = update(cwd, upstream);
+			assert.equal(result.needsFixes, false);
+			assert.equal(same(cwd, result), ".github/workflows/ci.yml");
+			assert.deepEqual(result.migrations, ["db/migrations/0002_b.sql"]);
+		});
+
+		test("keeps their edits, also in a file that changed before the tag", () => {
+			const { upstream, early } = untagged();
+			const cwd = repo({ ...start, ...early, "app/old.tsx": lines([11, "mine"]) });
+			const result = update(cwd, upstream);
+			assert.equal(result.needsFixes, false);
+			assert.equal(file(cwd, result, "app/old.tsx"), lines([6, "last"], [11, "mine"]));
+			assert.equal(same(cwd, result), "app/old.tsx");
+		});
+
+		test("a copy of the tag itself still works", () => {
+			const { upstream, early, late } = untagged();
+			const all = { ...start, ...early, ...late, "app/old.tsx": lines([6, "last"]) };
+			const cwd = repo({ ...all, "app/gone.tsx": null });
+			const result = update(cwd, upstream);
+			assert.equal(result.needsFixes, false);
+			assert.equal(same(cwd, result), "app/gone.tsx");
+			assert.deepEqual(result.migrations, []);
+		});
+
+		test("stops when the copy is older than its version says", () => {
+			const { upstream } = untagged();
+			const cwd = repo({ ...start, "package.json": pack("1.3.0") });
+			assert.throws(() => update(cwd, upstream), /looks older than 1\.3\.0/);
+		});
+	});
+
 	test("skipping releases brings in all of them", () => {
 		const upstream = releases({ "db/migrations/0002_b.sql": "b\n" });
 		commit(upstream, { "package.json": pack("1.5.0"), "db/migrations/0003_c.sql": "c\n" });
@@ -304,6 +357,8 @@ describe("conflicts", () => {
 		git(cwd, "merge", "-q", "--ff-only", result.commit);
 		assert.match(unfinishedUpdate(cwd), /isn't finished/);
 		assert.throws(() => update(cwd, upstream, { latest: "v1.5.0" }), /still has conflicts/);
+		// Not "up to date", although package.json already has the new version.
+		assert.throws(() => update(cwd, upstream), /still has conflicts, so it isn't live/);
 		commit(cwd, { [CONFLICT_FILE]: null });
 		assert.match(unfinishedUpdate(cwd), /app\/home\.tsx/);
 		commit(cwd, { "app/home.tsx": lines([2, "both"]) });
@@ -657,6 +712,21 @@ describe("wrangler.jsonc", () => {
 	});
 });
 
+test("warns at the top when R2_ACCOUNT_ID is empty in wrangler.jsonc", () => {
+	const text = (vars, rest = "") => {
+		const config = wrangler.replace(
+			'"main"',
+			`"vars": ${JSON.stringify(vars)},${rest}\n\t"main"`,
+		);
+		return describeUpdate(update(repo({ ...BASE, "wrangler.jsonc": config }), releases()));
+	};
+	assert.match(text({ R2_ACCOUNT_ID: "" }).split("###")[0], /can turn uploads off/);
+	assert.match(text({}), /can turn uploads off/);
+	assert.doesNotMatch(text({ R2_ACCOUNT_ID: "abc" }), /can turn uploads off/);
+	const own = ' "env": { "live": { "vars": { "R2_ACCOUNT_ID": "abc" } } },';
+	assert.doesNotMatch(text({ R2_ACCOUNT_ID: "" }, own), /can turn uploads off/);
+});
+
 describe("the pull request", () => {
 	/** A copy with a bare "GitHub" remote, and a stand-in for the GitHub CLI. */
 	function setup(files = BASE, replies = {}) {
@@ -773,4 +843,17 @@ test("finds the GitHub repo in a remote address, without its sign-in details", (
 	]) {
 		assert.equal(parseGitHubRepo(address), "");
 	}
+});
+
+// Only here: in a copy, the workflow can be missing and the README can be their own.
+test("the workflow, its copy in scripts and the README's link are the same", {
+	skip: readGitHubRepo() !== "YourGPT/OpenAcademy",
+}, () => {
+	const path = ".github/workflows/update-academy.yml";
+	const text = readFileSync(join(root, path), "utf8");
+	assert.equal(readFileSync(join(root, "scripts/update-academy.yml"), "utf8"), text);
+	const link = /\]\(\.\.\/\.\.\/new\/main\?([^)]+)\)/.exec(
+		readFileSync(join(root, "README.md"), "utf8"),
+	);
+	assert.equal(link?.[1], newFileQuery(path, text));
 });
