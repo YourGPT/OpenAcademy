@@ -62,7 +62,7 @@ async function addCourses(from: number, to: number) {
 				createdAt: at(800 - i * 3 - n),
 			});
 			await db.insert(schema.lessonTranslations).values([
-				{ lessonId: l, locale: "en", title: `Lesson ${i}.${n}`, questions: ["Why?"] },
+				{ lessonId: l, locale: "en", title: `Lesson ${i}.${n}` },
 				{ lessonId: l, locale: "es", title: `Lección ${i}.${n}` },
 			]);
 			await db.insert(schema.lessonMedia).values([
@@ -195,7 +195,7 @@ beforeAll(async () => {
 			question: "How?",
 			createdAt: at(5),
 		},
-		{ id: "q2", userId: "ben", question: "how? ", handedOff: true, createdAt: at(6) },
+		{ id: "q2", userId: "ben", question: "how? ", createdAt: at(6) },
 	]);
 	await db.insert(schema.events).values(
 		(["course_started", "course_completed", "video_halfway"] as const).flatMap((type, i) =>

@@ -1,13 +1,13 @@
 /**
  * Fixes from the hands-on UI test pass (1.2.1): language switching after a data request, the
- * course tutor for editors limited to some courses, handoffs, course details, the course's
+ * course tutor for editors limited to some courses, course details, the course's
  * Learners tab and where a component's changes show up.
  */
 import { env } from "cloudflare:workers";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { localizedPath, pagePath, splitLocale } from "../app/lib/paths";
-import { courses, courseTranslations, lessons, tutorQuestions, users } from "../db/schema";
+import { courses, courseTranslations, lessons, users } from "../db/schema";
 import { getDb } from "../server/db";
 import { newSection } from "../server/lib/page-model";
 import { componentReach } from "../server/services/components";
@@ -42,7 +42,6 @@ describe("fixes from the UI test pass", () => {
 	let learner = "";
 	let courseA = "";
 	let courseB = "";
-	let lessonA = "";
 	let lessonB = "";
 
 	beforeAll(async () => {
@@ -76,7 +75,7 @@ describe("fixes from the UI test pass", () => {
 				})),
 			)
 			.returning();
-		[lessonA, lessonB] = ls.map((l) => l.id);
+		[, lessonB] = ls.map((l) => l.id);
 		await call("/admin/team/invite", {
 			cookie: owner,
 			body: { emails: "fix-editor@academy.test", role: "editor", courseAccess: [courseA] },
@@ -89,68 +88,24 @@ describe("fixes from the UI test pass", () => {
 		const widget = await call("/admin/tutor", {
 			method: "PUT",
 			cookie: editor,
-			body: { handoffEmail: "editor@academy.test" },
+			body: { sendContext: false },
 		});
 		expect(widget.status).toBe(403);
-		expect((await call("/admin/tutor/sync", { cookie: editor, body: {} })).status).toBe(403);
-		const theirs = await call("/admin/tutor/questions", {
-			method: "PUT",
-			cookie: editor,
-			body: { lessonId: lessonA, locale: "en", questions: ["What is this?"] },
-		});
-		expect(theirs.status).toBe(200);
-		const other = await call("/admin/tutor/questions", {
-			method: "PUT",
-			cookie: editor,
-			body: { lessonId: lessonB, locale: "en", questions: ["Not mine"] },
-		});
-		expect(other.status).toBe(403);
-		const missing = await call("/admin/tutor/questions", {
-			method: "PUT",
-			cookie: editor,
-			body: { locale: "en", questions: [] },
-		});
-		expect(missing.status).toBe(403);
 		// The Owner still can.
 		const ok = await call("/admin/tutor", {
 			method: "PUT",
 			cookie: owner,
-			body: { handoffEmail: "team@academy.test" },
+			body: { widgetId: "academy-bot-1" },
 		});
-		expect(ok.status).toBe(200);
-	});
-
-	it("marks the asked question as handed off instead of counting it twice", async () => {
-		const question = "Can I export my progress?";
-		await call("/tutor/questions", {
-			cookie: learner,
-			body: { lessonId: lessonA, atSec: 5, locale: "es", question },
+		expect(await json(ok)).toMatchObject({ ok: true, widgetId: "academy-bot-1" });
+		// Saving something else keeps the chatbot, an ID that can't be one is refused, and an
+		// empty one disconnects it.
+		const put = (body: unknown) => call("/admin/tutor", { method: "PUT", cookie: owner, body });
+		expect(await json(await put({ sendContext: true }))).toMatchObject({
+			widgetId: "academy-bot-1",
 		});
-		const handed = await call("/tutor/handoff", {
-			cookie: learner,
-			body: { lessonId: lessonA, atSec: 6, locale: "es", question },
-		});
-		expect(handed.status).toBe(200);
-		const rows = await db
-			.select()
-			.from(tutorQuestions)
-			.where(and(eq(tutorQuestions.question, question), eq(tutorQuestions.lessonId, lessonA)))
-			.all();
-		expect(rows).toHaveLength(1);
-		expect(rows[0]).toMatchObject({ handedOff: true, locale: "es" });
-
-		// A handoff with no question asked first is still recorded, once.
-		await call("/tutor/handoff", {
-			cookie: learner,
-			body: { lessonId: lessonA, atSec: 7, locale: "es", question: "Straight to a person" },
-		});
-		const direct = await db
-			.select()
-			.from(tutorQuestions)
-			.where(eq(tutorQuestions.question, "Straight to a person"))
-			.all();
-		expect(direct).toHaveLength(1);
-		expect(direct[0]).toMatchObject({ handedOff: true, locale: "es" });
+		expect((await put({ widgetId: "<p>nothing</p>" })).status).toBe(422);
+		expect(await json(await put({ widgetId: "" }))).toMatchObject({ widgetId: null });
 	});
 
 	it("refuses an empty course title without changing anything else", async () => {

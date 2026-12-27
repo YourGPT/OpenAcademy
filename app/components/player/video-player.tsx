@@ -34,6 +34,7 @@ export interface PlayerLanguage {
 
 export interface PlayerHandle {
 	seek: (seconds: number, play?: boolean) => void;
+	/** Where the video is, or, before it has loaded, where it will start. */
 	currentTime: () => number;
 }
 
@@ -193,7 +194,10 @@ const VideoPlayerForFile = forwardRef<PlayerHandle, VideoPlayerProps>(
 				jump(seconds);
 				if (play) void v.play().catch(() => {});
 			},
-			currentTime: () => videoRef.current?.currentTime ?? 0,
+			currentTime: () =>
+				started.current && videoRef.current
+					? videoRef.current.currentTime
+					: startPosition(),
 		}));
 
 		// Captions: read the VTT and show the current cue over the video.

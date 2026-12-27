@@ -87,12 +87,6 @@
 			"subject": "Before your call: {guest}",
 			"body": "{guest} ({guestEmail}) filled in “Before your call”.\n\nCall: {when}\n\nTopics: {topics}\n\nTeam size: {teamSize}\n\nNote: {note}"
 		},
-		"tutor-handoff": {
-			"subject": "{academy}: a learner asked for a person",
-			"body": "{learner} asked to talk to a person.",
-			"quote": "{question}",
-			"note": "Video: {video}\n\nReply to this email to answer them."
-		},
 		"upload-ready": {
 			"subject": "Ready for review: {folder}",
 			"body": "The folder {folder} finished checking and is ready for review.\n\nCourse: {course}",

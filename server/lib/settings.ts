@@ -25,16 +25,9 @@ export interface SettingValues {
 	/** Let code components run scripts (Owner only, in System). Still sandboxed. */
 	"components.scripts": boolean;
 	"access.mode": AccessMode;
-	notifications: { upload: boolean; missing: boolean; handoff: boolean; weekly: boolean };
+	notifications: { upload: boolean; missing: boolean; weekly: boolean };
 	tutor: {
 		widgetId: string | null;
-		widgetCode: string | null;
-		/** The chatbot's project UID in YourGPT, for caption sync with YOURGPT_API_KEY. */
-		projectUid: string | null;
-		/** Where "Talk to a person" goes. Empty means the academy's contact email. */
-		handoffEmail: string;
-		/** Send new captions to the chatbot's knowledge when a video is published. */
-		syncCaptions: boolean;
 		/** Send the lesson, chapter, time and language with each question. */
 		sendContext: boolean;
 	};
@@ -118,13 +111,9 @@ export const SETTING_DEFAULTS: SettingValues = {
 	"assets.importedAt": null,
 	"components.scripts": false,
 	"access.mode": "public",
-	notifications: { upload: true, missing: true, handoff: true, weekly: false },
+	notifications: { upload: true, missing: true, weekly: false },
 	tutor: {
 		widgetId: null,
-		widgetCode: null,
-		projectUid: null,
-		handoffEmail: "",
-		syncCaptions: true,
 		sendContext: true,
 	},
 	"languages.fallback": "captions",

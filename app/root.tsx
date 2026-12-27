@@ -55,6 +55,7 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
 			logoUrl: site.logoUrl,
 			logoDarkUrl: site.logoDarkUrl,
 			faviconUrl: site.faviconUrl,
+			tutor: site.tutor,
 			locales: site.locales,
 			defaultLocale: site.defaultLocale,
 			setupComplete: site.setupComplete,

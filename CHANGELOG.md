@@ -18,6 +18,21 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - The player: "Start over" and other jumps before playback starts (to 0 too) beat the saved place, on hls.js, Safari's HLS and the MP4. A lesson whose video is replaced while the page is open gets a fresh player on the new video, while new links to the same video still don't restart it. Switching to the MP4 after an HLS error keeps playing even when the browser already shows the video as paused.
 - README: how to turn Stream on, and what R2 and Stream cost.
 
+### Setup and the course tutor
+
+- The setup wizard's first step lists every variable and secret: what it's for, whether it's set, where to get it and where to put it. Values are never shown there.
+- Picking a template in the wizard shows your own home page in it, with sample courses.
+- The chatbot is connected with its **widget ID** instead of its widget code, in the wizard and in Course tutor, with your chatbot shown next to it. Chatbots that are already connected keep working.
+- The chat opens inside the lesson page, in the tutor panel, instead of in a floating window. It stays in view beside the video as the page scrolls, keeps its place from lesson to lesson, and loads only for learners who are signed in.
+- The chat fills the whole panel, under the chatbot's own title bar.
+- A chat bubble on the pages without a video (home, courses, My learning, your own pages) opens the same chat, and the conversation goes on in the lesson. The tutor knows what the page says, and helps the learner pick a course. A lesson it links to opens in the same tab. The exam and sign-in have no bubble.
+- The chatbot reads what the learner has open instead of being trained on every video. It calls two YourGPT AI Copilot Actions that the page answers: `get_current_page` (in a lesson its chapters, transcript and where the learner is, elsewhere the page's text, and always the courses and lessons with links, languages, certificates and the learner's progress) and `go_to_time`. Course tutor has the text for YourGPT: both actions, and the Agent Persona and Restrictions that make the chatbot a tutor.
+- The chatbot knows which page, or which moment of a video, is open with every message, without calling anything: the academy sends it as visitor data and the Agent Persona shows it. Before, it was session data, which the widget sent only when a chat started, and the page the widget reported was always the one before.
+- Removed: caption sync to the chatbot's knowledge, with `YOURGPT_API_KEY` and the project UID. Captions synced before stay in YourGPT until you delete them there.
+- Removed: the academy's own suggested questions and "Talk to a person", with its email, notification and address. Both are set in YourGPT now, for the chatbot itself. Suggested questions saved before stay in the database, unused.
+- Support still sees Course tutor, for what learners asked.
+- Fixed: the README and Settings › System said to change variables in the Cloudflare dashboard, where the next deploy undoes it. They belong in `wrangler.jsonc`.
+
 ### Emails
 
 - Settings › Emails (Owners and Admins, `emails.edit`): every email the academy sends, the event behind it, an on/off switch, how many went out, and the last 15 with their status. Sign-in codes, test codes and team invites can be edited but not switched off.

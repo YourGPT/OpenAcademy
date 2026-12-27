@@ -97,7 +97,15 @@ function uploadKeysRow(env: AppEnv, r2Status: Stored<"r2.status">): ServiceRow {
 					? "Check failed"
 					: "Set, not checked yet",
 		tone: !keys.all ? "warn" : r2Status?.ok ? "ok" : r2Status?.checkedAt ? "error" : "warn",
-		detail: keys.all ? (r2Status?.error ?? null) : null,
+		detail: keys.all
+			? (r2Status?.error ?? null)
+			: `${[
+					!keys.accountId && "R2_ACCOUNT_ID",
+					!keys.accessKeyId && "R2_ACCESS_KEY_ID",
+					!keys.secretAccessKey && "R2_SECRET_ACCESS_KEY",
+				]
+					.filter(Boolean)
+					.join(", ")} not set.`,
 	};
 }
 
@@ -287,13 +295,6 @@ export function getEnvRows(env: AppEnv): EnvRow[] {
 			value: env.SMTP_URL ? "hidden" : "Not configured",
 		},
 		{
-			name: "YOURGPT_API_KEY",
-			kind: "Secret · optional",
-			what: "Sends captions to your chatbot's knowledge.",
-			set: Boolean(env.YOURGPT_API_KEY),
-			value: env.YOURGPT_API_KEY ? "hidden" : "",
-		},
-		{
 			name: "STREAM_API_TOKEN",
 			kind: "Secret · optional",
 			what: "Lets lessons play from Cloudflare Stream (choose it under Video delivery). Without it, videos play from R2.",
@@ -315,6 +316,34 @@ export function getEnvRows(env: AppEnv): EnvRow[] {
 			value: env.TURNSTILE_SECRET ? "hidden" : "",
 		},
 	];
+}
+
+export interface SetupVariable {
+	name: string;
+	secret: boolean;
+	need: "required" | "uploads" | "optional";
+	what: string;
+	state: "set" | "example" | "missing";
+}
+
+/**
+ * The same variables for the setup wizard. It's open to anyone until setup is finished, so it
+ * says which ones are set and never their values. SESSION_SECRET is made by the deploy.
+ */
+export function getSetupVariables(env: AppEnv): SetupVariable[] {
+	return getEnvRows(env)
+		.filter((row) => row.name !== "SESSION_SECRET")
+		.map((row) => ({
+			name: row.name,
+			secret: row.kind.startsWith("Secret"),
+			need: row.kind.endsWith("uploads")
+				? "uploads"
+				: row.kind.endsWith("optional")
+					? "optional"
+					: "required",
+			what: row.what,
+			state: row.set ? "set" : row.value.endsWith("(example value)") ? "example" : "missing",
+		}));
 }
 
 export interface HealthRow {

@@ -109,7 +109,7 @@ const ADMIN_SET = [
 		to: "/admin/settings/team",
 	},
 	{ t: "Languages", b: "Which languages learners can choose", to: "/admin/languages" },
-	{ t: "Course tutor", b: "Your chatbot's widget code and behaviour", to: "/admin/tutor" },
+	{ t: "Course tutor", b: "Your chatbot's widget ID and behaviour", to: "/admin/tutor" },
 	{ t: "Certification", b: "Exams, certificate design", to: "/admin/certification" },
 	{
 		t: "General settings",
@@ -268,8 +268,12 @@ export default function SystemSettings({ loaderData: d }: Route.ComponentProps) 
 					<div className="flex flex-col gap-1 px-5 pb-2 pt-5">
 						<h2 className="m-0 text-base font-semibold">Set at deploy</h2>
 						<p className="m-0 text-sm leading-normal text-muted-foreground">
-							Asked for by the Deploy to Cloudflare button. To change one, edit it in
-							your Worker's settings on Cloudflare. It applies on the next deploy.
+							Asked for by the Deploy to Cloudflare button. Change a variable under{" "}
+							<code className="font-mono text-[13px]">vars</code> in{" "}
+							<code className="font-mono text-[13px]">wrangler.jsonc</code>, in your
+							copy of the repo. Change a secret in your Worker's settings on
+							Cloudflare. A variable changed there goes back to the file's value on
+							the next deploy.
 						</p>
 					</div>
 					<div className="overflow-x-auto">
@@ -403,7 +407,14 @@ export default function SystemSettings({ loaderData: d }: Route.ComponentProps) 
 					) : null}
 				</span>
 				{keysRow.detail ? (
-					<p className="m-0 text-[13px] text-red-700">{keysRow.detail}</p>
+					<p
+						className={cn(
+							"m-0 text-[13px]",
+							keysRow.tone === "error" ? "text-red-700" : "text-muted-foreground",
+						)}
+					>
+						{keysRow.detail}
+					</p>
 				) : null}
 				{r2Result?.state === "cors-needed" ? (
 					<div className="flex flex-col gap-2 rounded-lg bg-zinc-50 p-3 text-[13px]">
@@ -419,13 +430,14 @@ export default function SystemSettings({ loaderData: d }: Route.ComponentProps) 
 				{keysRow.status === "Needs setup" ? (
 					<ol className="m-0 flex list-decimal flex-col gap-1 ps-5 text-[13px] leading-[1.55] text-zinc-600">
 						<li>
-							In the Cloudflare dashboard, open R2 › Manage API tokens › Create API
-							token, with <b>Admin Read &amp; Write</b> so the academy can set the
-							CORS rule itself.
+							In the Cloudflare dashboard, open R2 › Overview › API Tokens › Manage
+							and create an Account API token with <b>Admin Read &amp; Write</b>, so
+							the academy can set the CORS rule itself.
 						</li>
 						<li>
-							In your Worker's Settings › Variables and Secrets, add{" "}
-							<code className="font-mono">R2_ACCOUNT_ID</code>, and the secrets{" "}
+							In <code className="font-mono">wrangler.jsonc</code>, set{" "}
+							<code className="font-mono">R2_ACCOUNT_ID</code> and commit. In your
+							Worker's Settings › Variables and Secrets, add the secrets{" "}
 							<code className="font-mono">R2_ACCESS_KEY_ID</code> and{" "}
 							<code className="font-mono">R2_SECRET_ACCESS_KEY</code>.
 						</li>

@@ -6,7 +6,7 @@ import type { RenderSection } from "@server/lib/page-resolve";
 import { can } from "@server/lib/permissions";
 import { type BaseTemplate, templateInfo } from "@server/lib/theme";
 import { getCourse, lessonProgress, listPaths } from "@server/services/catalog";
-import { courseCards } from "@server/services/page-render";
+import { type CourseCard, courseCards } from "@server/services/page-render";
 import { loadPageView } from "@server/services/page-view";
 import { and, desc, eq, isNull, ne } from "drizzle-orm";
 import {
@@ -37,6 +37,24 @@ import { cn } from "@/lib/utils";
 import type { RootData } from "@/root";
 import type { Route } from "./+types/home";
 
+const sampleCourses = (language: string): CourseCard[] =>
+	[
+		{ title: "Getting started", summary: "The basics, in five short videos.", lessons: 5 },
+		{ title: "Working as a team", summary: "Invite people and share work.", lessons: 4 },
+		{ title: "Tips from the experts", summary: "Small things that save time.", lessons: 7 },
+	].map((c, i) => ({
+		...c,
+		id: `sample-${i}`,
+		slug: `sample-${i}`,
+		label: null,
+		pathSlug: null,
+		durationSec: c.lessons * 110,
+		languages: [language],
+		first: "sample",
+		posterUrl: null,
+		hasExam: i === 0,
+	}));
+
 export async function loader({ params, request, context }: Route.LoaderArgs) {
 	const ctx = getAppContext(context);
 	const { env, db, session, site } = ctx;
@@ -47,18 +65,24 @@ export async function loader({ params, request, context }: Route.LoaderArgs) {
 		return { kind: "page" as const, view };
 	}
 	const locale: Locale = params.lang && isLocale(params.lang) ? params.lang : site.defaultLocale;
-	const [courses, paths] = await Promise.all([
+	const [cards, paths] = await Promise.all([
 		courseCards(env, db, locale, site.locales),
 		listPaths(db, locale),
 	]);
+	// Until setup is finished, only the wizard's preview gets here. It shows each template with
+	// some courses, since a new academy has none.
+	const sample = !site.setupComplete && !cards.length;
+	const courses = sample ? sampleCourses(site.defaultLocale) : cards;
 
 	// The first lesson of the first course, for the heroes.
 	let firstLesson: {
 		title: string;
 		durationSec: number | null;
 		posterKey: string | null;
-	} | null = null;
-	for (const c of courses) {
+	} | null = sample
+		? { title: "Create your first project", durationSec: 95, posterKey: null }
+		: null;
+	for (const c of sample ? [] : courses) {
 		const detail = await getCourse(db, { id: c.id }, locale);
 		const first = detail?.lessons.find((l) => l.status === "published");
 		if (first) {

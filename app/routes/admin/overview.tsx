@@ -176,7 +176,7 @@ export default function Overview({ loaderData: d }: Route.ComponentProps) {
 			"Tutor questions",
 			d.questions.value.toLocaleString("en"),
 			<span key="q" className="text-xs text-muted-foreground">
-				{d.questions.handedOff} handed to your team
+				Asked beside the videos
 			</span>,
 		],
 	];

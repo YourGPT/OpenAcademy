@@ -45,26 +45,6 @@ export const questionParam = guard(
 		)?.c,
 );
 
-/** The same check for a lesson named in the JSON body's lessonId. */
-export const lessonBody: MiddlewareHandler<HonoEnv> = async (c, next) => {
-	const scope = courseScope(c.get("session")?.user);
-	if (scope) {
-		// Hono keeps the parsed body, so the route can read it again.
-		const body = (await c.req.json().catch(() => null)) as { lessonId?: unknown } | null;
-		const id = String(body?.lessonId ?? "");
-		const row = id
-			? await c
-					.get("db")
-					.select({ c: lessons.courseId })
-					.from(lessons)
-					.where(eq(lessons.id, id))
-					.get()
-			: undefined;
-		if (!row || !scope.includes(row.c)) return apiError(c, 403, "not_your_course");
-	}
-	await next();
-};
-
 /** Academy-wide changes (new courses, the shared certificate design) need all courses. */
 export const allCourses: MiddlewareHandler<HonoEnv> = async (c, next) => {
 	if (courseScope(c.get("session")?.user)) return apiError(c, 403, "not_your_course");
