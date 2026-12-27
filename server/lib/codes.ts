@@ -20,29 +20,28 @@ async function hashCode(env: AppEnv, db: Db, email: string, purpose: string, cod
 export type IssueResult =
 	{ ok: true; code: string; id: string } | { ok: false; reason: "cooldown"; retryAfter: number };
 
+/** Seconds until another code can go to `email`, or 0. */
+export async function resendWait(db: Db, email: string, purpose: CodePurpose): Promise<number> {
+	const latest = await db
+		.select({ createdAt: loginCodes.createdAt })
+		.from(loginCodes)
+		.where(and(eq(loginCodes.email, email), eq(loginCodes.purpose, purpose)))
+		.orderBy(desc(loginCodes.createdAt))
+		.get();
+	if (!latest) return 0;
+	const elapsed = (Date.now() - latest.createdAt.getTime()) / 1000;
+	return Math.max(0, Math.ceil(RESEND_COOLDOWN_SEC - elapsed));
+}
+
 /** Makes a new code for `email`, replacing any earlier one still waiting. */
 export async function issueCode(
 	env: AppEnv,
 	db: Db,
 	opts: { email: string; purpose: CodePurpose; newsOptIn?: boolean; locale?: string },
 ): Promise<IssueResult> {
+	const wait = await resendWait(db, opts.email, opts.purpose);
+	if (wait) return { ok: false, reason: "cooldown", retryAfter: wait };
 	const now = Date.now();
-	const latest = await db
-		.select({ createdAt: loginCodes.createdAt })
-		.from(loginCodes)
-		.where(and(eq(loginCodes.email, opts.email), eq(loginCodes.purpose, opts.purpose)))
-		.orderBy(desc(loginCodes.createdAt))
-		.get();
-	if (latest) {
-		const elapsed = (now - latest.createdAt.getTime()) / 1000;
-		if (elapsed < RESEND_COOLDOWN_SEC) {
-			return {
-				ok: false,
-				reason: "cooldown",
-				retryAfter: Math.ceil(RESEND_COOLDOWN_SEC - elapsed),
-			};
-		}
-	}
 
 	await db
 		.update(loginCodes)

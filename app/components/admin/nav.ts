@@ -4,6 +4,7 @@ import {
 	Component,
 	FileText,
 	House,
+	Images,
 	KeyRound,
 	Languages,
 	Link2,
@@ -30,6 +31,10 @@ export interface AdminSection {
 	arrives?: string;
 	about?: string;
 }
+
+/** Whether a menu item is for this path: its own page or, except for a menu's first, one below it. */
+export const isSection = (section: AdminSection, path: string) =>
+	path === section.to || (section.slug !== "" && path.startsWith(`${section.to}/`));
 
 export const ADMIN_SECTIONS: AdminSection[] = [
 	{
@@ -149,6 +154,15 @@ export const SETTINGS_SECTIONS: AdminSection[] = [
 		permissions: ["components.edit"],
 		group: "Workspace",
 		about: "Sandboxed HTML and CSS components for your pages.",
+	},
+	{
+		slug: "assets",
+		to: "/admin/settings/assets",
+		label: "Assets",
+		icon: Images,
+		permissions: ["assets.edit"],
+		group: "Workspace",
+		about: "Images, PDFs and fonts, and where each one is used.",
 	},
 	{
 		slug: "emails",

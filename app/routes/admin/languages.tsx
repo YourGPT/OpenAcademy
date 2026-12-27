@@ -32,11 +32,11 @@ export async function loader({ context }: Route.LoaderArgs) {
 	// Editors limited to some courses translate those; which languages the academy offers is
 	// for people who can edit every course.
 	const scope = courseScope(session?.user);
-	const [all, settings] = await Promise.all([
+	const [all, settings, enabledRows] = await Promise.all([
 		translationTable(db),
 		getSettings(db, ["languages.fallback", "languages.options"]),
+		db.query.languages.findMany(),
 	]);
-	const enabledRows = await db.query.languages.findMany();
 	const enabled = enabledRows.length
 		? enabledRows.filter((l) => l.enabled).map((l) => l.code)
 		: [...LOCALES];

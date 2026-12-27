@@ -13,10 +13,11 @@ import {
 	type CodePurpose,
 	issueCode,
 	RESEND_COOLDOWN_SEC,
+	resendWait,
 	verifyCode,
 } from "../lib/codes";
 import { maskEmail } from "../lib/email";
-import { hit, ipKey } from "../lib/rate-limit";
+import { blockedFor, hit, ipKey, unhit } from "../lib/rate-limit";
 import { clearSessionCookie, createSession, revokeSession } from "../lib/session";
 import { getSetting, isSetupComplete, setSetting } from "../lib/settings";
 import { verifyTurnstile } from "../lib/turnstile";
@@ -28,10 +29,14 @@ import { sendCode } from "../services/emails";
 import { acceptInvite } from "../services/team";
 import { apiError, type HonoEnv, readJson, requireUser } from "./types";
 
-/** Per IP: code requests an hour. Per email: codes an hour. Per IP: verify tries per 10 min. */
+/**
+ * Per IP: codes an hour. Per email: codes an hour, and codes no sender could deliver (more, so an
+ * admin who's still setting up email isn't locked out). Per IP: verify tries per 10 min.
+ */
 export const LIMITS = {
 	codesPerIpPerHour: 20,
 	codesPerEmailPerHour: 6,
+	undeliveredPerEmailPerHour: 20,
 	verifiesPerIpPer10Min: 30,
 };
 
@@ -62,11 +67,30 @@ auth.post("/code", async (c) => {
 		return apiError(c, 400, "bot_check_failed");
 	}
 
-	const ip = await ipKey(c.req.raw);
-	const byIp = await hit(db, `code:ip:${ip}`, LIMITS.codesPerIpPerHour, 3600);
-	if (!byIp.ok) return apiError(c, 429, "rate_limited", { retryAfter: byIp.retryAfter });
-	const byEmail = await hit(db, `code:email:${email}`, LIMITS.codesPerEmailPerHour, 3600);
-	if (!byEmail.ok) return apiError(c, 429, "rate_limited", { retryAfter: byEmail.retryAfter });
+	const ipLimit = `code:ip:${await ipKey(c.req.raw)}`;
+	const emailLimit = `code:email:${email}`;
+	const undelivered = `code:undelivered:${email}`;
+	const [blocked, wait] = await Promise.all([
+		blockedFor(db, [
+			[ipLimit, LIMITS.codesPerIpPerHour],
+			[emailLimit, LIMITS.codesPerEmailPerHour],
+			[undelivered, LIMITS.undeliveredPerEmailPerHour],
+		]),
+		resendWait(db, email, purpose),
+	]);
+	if (blocked) return apiError(c, 429, "rate_limited", { retryAfter: blocked });
+	if (wait) {
+		const { via } = await getSetting(db, "email.status");
+		return apiError(c, 429, "cooldown", { retryAfter: wait, sent: via !== "log" });
+	}
+	// Only a request that gets a code counts. These still decide when several arrive at once.
+	for (const [key, max] of [
+		[ipLimit, LIMITS.codesPerIpPerHour],
+		[emailLimit, LIMITS.codesPerEmailPerHour],
+	] as const) {
+		const count = await hit(db, key, max, 3600);
+		if (!count.ok) return apiError(c, 429, "rate_limited", { retryAfter: count.retryAfter });
+	}
 
 	const issued = await issueCode(c.env, db, {
 		email,
@@ -84,6 +108,11 @@ auth.post("/code", async (c) => {
 	);
 	if (result.errors.length)
 		console.warn(`[academy] Email problems: ${result.errors.join(" | ")}`);
+	const sent = result.via !== "log";
+	if (!sent) {
+		await unhit(db, emailLimit);
+		await hit(db, undelivered, LIMITS.undeliveredPerEmailPerHour, 3600);
+	}
 
 	if (import.meta.env.DEV) {
 		// Local development only: lets the end-to-end tests read the code. Not in production builds.
@@ -93,6 +122,8 @@ auth.post("/code", async (c) => {
 
 	return c.json({
 		ok: true,
+		/** False when no sender could deliver it: the code is only in the Worker's logs. */
+		sent,
 		resendAfter: RESEND_COOLDOWN_SEC,
 		expiresIn: CODE_TTL_MS / 1000,
 		from: c.env.EMAIL_FROM,

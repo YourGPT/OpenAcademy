@@ -92,7 +92,9 @@ export const SECTION_TYPES: SectionTypeDef[] = [
 		group: "Basic",
 		fields: [
 			{ key: "image", label: "Image", type: "image", perLanguage: false, required: true },
-			T("alt", "Describe the image", { help: "Read aloud by screen readers." }),
+			T("alt", "Describe the image", {
+				help: "Read aloud by screen readers. Empty: the description in Assets.",
+			}),
 			T("caption", "Caption"),
 		],
 	},

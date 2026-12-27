@@ -31,11 +31,12 @@ export async function loader({ context, request }: Route.LoaderArgs) {
 	const { env, db, session, site } = getAppContext(context);
 	if (!can(session?.user.role, "share.manage")) throw data(null, { status: 403 });
 	const from = Date.now() - 30 * 86_400_000;
+	const courseList = listCourses(db, "en");
 	const [links, booking, beforeCall, courses, counts, funnel] = await Promise.all([
-		shareLinkList(env, db),
+		shareLinkList(env, db, courseList),
 		bookingSettings(env, db),
 		getSetting(db, "beforeCall"),
-		listCourses(db, "en"),
+		courseList,
 		db.$client
 			.prepare(
 				`SELECT COUNT(*) AS bookings, SUM(CASE WHEN opened_at IS NOT NULL THEN 1 ELSE 0 END) AS opened,

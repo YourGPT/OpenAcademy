@@ -20,9 +20,12 @@ import { localizedPath } from "@/lib/paths";
 import { useSiteName, useSiteTheme } from "@/lib/site-theme";
 import { cn } from "@/lib/utils";
 
+/** A file, such as a PDF from the asset library, is the same in every language and isn't a page. */
+const isFile = (href: string) => href.startsWith("/files/");
+
 /** A menu link in the visitor's language: site paths get the language prefix. */
 export function siteHref(href: string, locale: Locale, defaultLocale: Locale): string {
-	if (!href.startsWith("/")) return href;
+	if (!href.startsWith("/") || isFile(href)) return href;
 	const [path, hash] = href.split("#");
 	const local = localizedPath(path || "/", locale, defaultLocale);
 	return hash ? `${local}#${hash}` : local;
@@ -38,13 +41,13 @@ export function SmartLink({
 	React.AnchorHTMLAttributes<HTMLAnchorElement>,
 	"href"
 >) {
-	if (href.startsWith("/") && !href.includes("#"))
+	if (href.startsWith("/") && !href.includes("#") && !isFile(href))
 		return (
 			<Link to={href} className={className} {...rest}>
 				{children}
 			</Link>
 		);
-	const external = /^https?:\/\//i.test(href);
+	const external = /^https?:\/\//i.test(href) || isFile(href);
 	return (
 		<a
 			href={href}

@@ -2,6 +2,8 @@
  * Turns a page's sections into what learners get in one language, with components filled in.
  * Runs in the Worker when a page is published and in the builder's preview. Shared code.
  */
+
+import { assetKeysIn } from "./asset-model";
 import {
 	type ComponentField,
 	DEFAULT_SHOW,
@@ -14,7 +16,7 @@ import {
 	sectionProblems,
 } from "./page-model";
 import { fillTemplate } from "./sandbox";
-import { pickText } from "./theme";
+import { pickText, type Text } from "./theme";
 
 /** A component as pages need it. Repo components have IDs "repo:<slug>". */
 export interface ComponentInfo {
@@ -28,6 +30,26 @@ export interface ComponentInfo {
 }
 
 export type ComponentLookup = Record<string, ComponentInfo>;
+
+/** What the library's images show, by the file's key. */
+export type AltLookup = Record<string, Text>;
+
+/** A section's values, with "<field>.alt" for each image picked from the library. */
+function withAlts(
+	values: Record<string, unknown>,
+	fields: FieldDef[],
+	alts: AltLookup,
+	locale: string,
+	defaultLocale: string,
+): Record<string, unknown> {
+	const out = { ...values };
+	for (const f of fields) {
+		const [key] = f.type === "image" ? assetKeysIn(String(values[f.key] ?? "")) : [];
+		const alt = key ? pickText(alts[key], locale, defaultLocale) : "";
+		if (alt) out[`${f.key}.alt`] = alt;
+	}
+	return out;
+}
 
 export interface RenderSection extends ResolvedSection {
 	/** For a code component or custom HTML: the filled-in HTML and its CSS. */
@@ -47,6 +69,7 @@ export function resolveDocSection(
 	locale: string,
 	defaultLocale: string,
 	components: ComponentLookup,
+	alts: AltLookup = {},
 ): RenderSection | null {
 	if (section.type === "component") {
 		const comp = section.componentId ? components[section.componentId] : undefined;
@@ -58,15 +81,17 @@ export function resolveDocSection(
 				locale,
 				defaultLocale,
 				components,
+				alts,
 			);
 			return inner ? { ...inner, componentId: comp.id, componentName: comp.name } : null;
 		}
 		const fields = fieldsFor(section, comp);
 		const r = resolveSection(section, locale, defaultLocale, fields);
+		const values = withAlts(r.values, fields, alts, locale, defaultLocale);
 		return {
 			...r,
 			code: {
-				html: fillTemplate(comp.html, r.values, comp.fields),
+				html: fillTemplate(comp.html, values, comp.fields),
 				css: comp.css,
 				name: comp.name,
 			},
@@ -77,7 +102,7 @@ export function resolveDocSection(
 	if (section.type === "html") {
 		return { ...r, code: { html: String(r.values.html ?? ""), css: "", name: "Custom HTML" } };
 	}
-	return r;
+	return { ...r, values: withAlts(r.values, fields, alts, locale, defaultLocale) };
 }
 
 export function resolvePage(
@@ -85,14 +110,14 @@ export function resolvePage(
 	locale: string,
 	defaultLocale: string,
 	components: ComponentLookup,
-	opts: { includeHidden?: boolean } = {},
+	opts: { includeHidden?: boolean; alts?: AltLookup } = {},
 ): ResolvedPage {
 	return {
 		title: pickText(doc.title, locale, defaultLocale),
 		description: pickText(doc.description, locale, defaultLocale),
 		sections: doc.sections
 			.filter((s) => opts.includeHidden || !s.hidden)
-			.map((s) => resolveDocSection(s, locale, defaultLocale, components))
+			.map((s) => resolveDocSection(s, locale, defaultLocale, components, opts.alts))
 			.filter((s): s is RenderSection => Boolean(s)),
 	};
 }

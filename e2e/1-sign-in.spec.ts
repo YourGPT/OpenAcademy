@@ -36,6 +36,9 @@ test("the admin finishes setup with an emailed code", async ({ page, request }) 
 	await page.getByRole("button", { name: "Continue" }).click();
 
 	await expect(page.getByRole("heading", { name: "Confirm you're the admin" })).toBeVisible();
+	await expect(page.getByText("We sent a code to the ADMIN_EMAIL")).toBeVisible();
+	// Another code can't be asked for yet, and the page says when.
+	await expect(page.getByRole("button", { name: /^Send a new code in 0:\d\d$/ })).toBeDisabled();
 	const code = await lastCode(request, devVar("ADMIN_EMAIL"));
 	await page.getByRole("textbox", { name: "6-digit code" }).pressSequentially(code);
 

@@ -1,9 +1,10 @@
 /**
- * Public files from R2: the academy's logo, and certificate files (PDF, image for posts, preview).
+ * Public files from R2: the academy's logo, the asset library, and certificate files (PDF, image for
+ * posts, preview).
  * Mounted at /files by the Worker.
  */
 import { eq } from "drizzle-orm";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { certificates } from "../db/schema";
 import { getDb } from "./db";
 import type { AppEnv } from "./env";
@@ -12,24 +13,47 @@ import { ensureFiles, normalizeCertificateId, previewKeyFor } from "./services/c
 
 export const files = new Hono<{ Bindings: AppEnv }>();
 
-/** The academy's logo and favicon, and images used on pages. */
-files.get("/:folder{branding|pages}/:name", async (c) => {
+const FOREVER = "public, max-age=31536000, immutable";
+
+/**
+ * An SVG can hold scripts. In an <img> they never run; opened on its own it would be a page of this
+ * site, so it gets no scripts, no origin and nothing from elsewhere.
+ */
+const SVG_POLICY =
+	"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox";
+
+/** A file someone on the team uploaded. */
+async function serveUpload(c: Context<{ Bindings: AppEnv }>, key: string): Promise<Response> {
+	const response = await serveObject(
+		c.env.FILES,
+		key,
+		c.req.raw,
+		({ customMetadata, httpMetadata }) => {
+			// Logos, and images from before the asset library, never change.
+			if (!customMetadata?.version)
+				return httpMetadata?.cacheControl ?? "public, max-age=3600";
+			// The current version's address can be kept for good. Any other must notice a replacement.
+			return c.req.query("v") === customMetadata.version ? FOREVER : "public, max-age=300";
+		},
+	);
+	const { headers } = response;
+	const type = headers.get("content-type") ?? "";
+	headers.set("x-content-type-options", "nosniff");
+	// Also with a 304: the browser takes its headers for the copy it kept.
+	if (type === "image/svg+xml") headers.set("content-security-policy", SVG_POLICY);
+	// Code components run in a sandbox without an origin, and fonts need permission to load there.
+	if (type.startsWith("font/")) headers.set("access-control-allow-origin", "*");
+	return response;
+}
+
+/** The academy's logo and favicon, and images from before the asset library. */
+files.get("/:folder{branding|pages}/:name", (c) => {
 	const name = c.req.param("name");
-	if (name.includes("..")) return c.notFound();
-	const object = await c.env.FILES.get(`${c.req.param("folder")}/${name}`);
-	if (!object) return c.notFound();
-	const headers = new Headers();
-	object.writeHttpMetadata(headers);
-	headers.set("etag", object.httpEtag);
-	if (!headers.has("cache-control")) headers.set("cache-control", "public, max-age=3600");
-	if (headers.get("content-type") === "image/svg+xml") {
-		headers.set(
-			"content-security-policy",
-			"default-src 'none'; style-src 'unsafe-inline'; sandbox",
-		);
-	}
-	return new Response(object.body, { headers });
+	return name.includes("..") ? c.notFound() : serveUpload(c, `${c.req.param("folder")}/${name}`);
 });
+
+/** The asset library. The ID finds the file; the name after it is for people. */
+files.get("/assets/:id{[0-9a-f-]{36}}/:name", (c) => serveUpload(c, `assets/${c.req.param("id")}`));
 
 /**
  * Certificate files: the PDF, the full-size image for posts and the verify page's preview. Anyone

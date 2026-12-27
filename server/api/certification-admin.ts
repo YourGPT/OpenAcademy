@@ -4,7 +4,7 @@
  * (search, CSV export, revoke).
  */
 
-import { and, asc, count, desc, eq, inArray, isNotNull, like, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, isNotNull, like, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
 	certificates,
@@ -21,7 +21,6 @@ import {
 import { isLocale, LOCALES, type Locale } from "../../locales";
 import { normalizeDesign } from "../certificates/design";
 import type { Db } from "../db";
-import { inChunks } from "../lib/chunks";
 import { randomToken } from "../lib/crypto";
 import { setSetting } from "../lib/settings";
 import { audit } from "../services/accounts";
@@ -42,6 +41,7 @@ import {
 	isComplete,
 	loadBank,
 	OPTION_COUNT,
+	toBanks,
 	translationCounts,
 } from "../services/exams";
 import { allCourses, courseParam, questionParam } from "./course-scope";
@@ -57,39 +57,30 @@ certificationAdmin.on(["PUT", "POST"], ["/certificate-design", "/certificate-ass
 const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : null);
 
 /** Pass rates, scores and shares for one exam (or all when `examIds` is null). */
-async function examStats(db: Db, examIds: string[] | null, courseIds: string[] | null) {
-	const attemptQuery = (ids: string[] | null) =>
-		db
-			.select({
-				userId: examAttempts.userId,
-				examId: examAttempts.examId,
-				passed: examAttempts.passed,
-				score: examAttempts.score,
-				total: examAttempts.total,
-				startedAt: examAttempts.startedAt,
-			})
-			.from(examAttempts)
-			.where(
-				ids
-					? and(isNotNull(examAttempts.submittedAt), inArray(examAttempts.examId, ids))
-					: isNotNull(examAttempts.submittedAt),
-			)
-			.all();
-	const attempts = (
-		examIds ? await inChunks(examIds, attemptQuery) : await attemptQuery(null)
-	).sort((a, b) => Number(a.startedAt) - Number(b.startedAt));
-	const certQuery = (ids: string[] | null) =>
-		db
-			.select({
-				sharedVia: certificates.sharedVia,
-				views: certificates.verifyViews,
-				score: certificates.score,
-				total: certificates.total,
-			})
-			.from(certificates)
-			.where(ids ? inArray(certificates.courseId, ids) : undefined)
-			.all();
-	const certs = courseIds ? await inChunks(courseIds, certQuery) : await certQuery(null);
+const attemptColumns = {
+	userId: examAttempts.userId,
+	examId: examAttempts.examId,
+	passed: examAttempts.passed,
+	startedAt: examAttempts.startedAt,
+};
+const certificateColumns = {
+	courseId: certificates.courseId,
+	sharedVia: certificates.sharedVia,
+	views: certificates.verifyViews,
+	score: certificates.score,
+	total: certificates.total,
+};
+type AttemptFacts = Pick<
+	typeof examAttempts.$inferSelect,
+	"userId" | "examId" | "passed" | "startedAt"
+>;
+type CertificateFacts = Pick<
+	typeof certificates.$inferSelect,
+	"courseId" | "sharedVia" | "score" | "total"
+> & { views: number };
+
+/** Results from submitted attempts (oldest first) and issued certificates. */
+function examStats(attempts: AttemptFacts[], certs: CertificateFacts[]) {
 	const people = new Map<string, { first: boolean | null; any: boolean }>();
 	for (const a of attempts) {
 		const key = `${a.userId}:${a.examId}`;
@@ -119,15 +110,45 @@ async function examStats(db: Db, examIds: string[] | null, courseIds: string[] |
 
 // --- Overview ----------------------------------------------------------------------------------
 
+/** What the overview needs to know about every exam, read in one trip however many there are. */
+export async function loadExams(db: Db) {
+	const [rows, questions, translations, attempts, certs] = await db.batch([
+		db.select().from(exams),
+		db
+			.select()
+			.from(examQuestions)
+			.orderBy(asc(examQuestions.position), asc(examQuestions.createdAt)),
+		db.select().from(examQuestionTranslations),
+		db
+			.select(attemptColumns)
+			.from(examAttempts)
+			.where(isNotNull(examAttempts.submittedAt))
+			.orderBy(asc(examAttempts.startedAt)),
+		db.select(certificateColumns).from(certificates),
+	]);
+	return {
+		byCourse: new Map(rows.map((e) => [e.courseId, e])),
+		banks: toBanks(questions, translations),
+		attempts,
+		certs,
+		attemptsByExam: Map.groupBy(attempts, (a) => a.examId),
+		certsByCourse: Map.groupBy(certs, (x) => x.courseId),
+	};
+}
+
+type ExamData = Awaited<ReturnType<typeof loadExams>>;
+
 /** One course's line in the overview. */
-export async function examRow(
-	db: Db,
+export function examRow(
 	course: Awaited<ReturnType<typeof listCourses>>[number],
-	exam: typeof exams.$inferSelect | undefined,
+	{ byCourse, banks, attemptsByExam, certsByCourse }: ExamData,
 ) {
-	const [bank, stats] = exam
-		? await Promise.all([loadBank(db, exam.id), examStats(db, [exam.id], [course.id])])
-		: [[], null];
+	const exam = byCourse.get(course.id);
+	const bank = (exam && banks.get(exam.id)) ?? [];
+	const languages = examLanguages(bank);
+	const stats = exam
+		? examStats(attemptsByExam.get(exam.id) ?? [], certsByCourse.get(course.id) ?? [])
+		: null;
 	return {
 		courseId: course.id,
 		title: course.title,
@@ -135,10 +156,7 @@ export async function examRow(
 		visibility: course.visibility,
 		bank: bank.length,
 		questionCount: exam?.questionCount ?? DEFAULT_RULES.questionCount,
-		languages: LOCALES.map((l) => ({
-			code: l,
-			complete: bank.length > 0 && examLanguages(bank).includes(l),
-		})),
+		languages: LOCALES.map((l) => ({ code: l, complete: languages.includes(l) })),
 		status: !exam ? "none" : exam.enabled ? "live" : "draft",
 		passRate: stats?.passRate ?? null,
 		issued: stats?.issued ?? 0,
@@ -147,35 +165,35 @@ export async function examRow(
 
 /** Every course's exam, totals and recent certificates, for the Certification overview. */
 export async function certificationOverview(db: Db) {
-	const list = await listCourses(db, "en");
-	const examRows = await db.select().from(exams).all();
-	const byCourse = new Map(examRows.map((e) => [e.courseId, e]));
-	const rows = [];
-	for (const course of list) rows.push(await examRow(db, course, byCourse.get(course.id)));
-	const totals = await examStats(db, null, null);
-	const recent = await db
-		.select({
-			id: certificates.id,
-			name: certificates.nameOnCertificate,
-			courseId: certificates.courseId,
-			score: certificates.score,
-			total: certificates.total,
-			sharedVia: certificates.sharedVia,
-			issuedAt: certificates.issuedAt,
-			revokedAt: certificates.revokedAt,
-		})
-		.from(certificates)
-		.orderBy(desc(certificates.issuedAt))
-		.limit(6)
-		.all();
+	const [list, data, recent, design] = await Promise.all([
+		listCourses(db, "en"),
+		loadExams(db),
+		db
+			.select({
+				id: certificates.id,
+				name: certificates.nameOnCertificate,
+				courseId: certificates.courseId,
+				score: certificates.score,
+				total: certificates.total,
+				sharedVia: certificates.sharedVia,
+				issuedAt: certificates.issuedAt,
+				revokedAt: certificates.revokedAt,
+			})
+			.from(certificates)
+			.orderBy(desc(certificates.issuedAt))
+			.limit(6)
+			.all(),
+		loadDesign(db, null),
+	]);
+	const all = [...data.byCourse.values()];
 	const titles = new Map(list.map((x) => [x.id, x.title]));
 	return {
 		stats: {
-			...totals,
-			live: examRows.filter((e) => e.enabled).length,
-			drafts: examRows.filter((e) => !e.enabled).length,
+			...examStats(data.attempts, data.certs),
+			live: all.filter((e) => e.enabled).length,
+			drafts: all.filter((e) => !e.enabled).length,
 		},
-		courses: rows,
+		courses: list.map((course) => examRow(course, data)),
 		recent: recent.map((r) => ({
 			...r,
 			course: titles.get(r.courseId) ?? "",
@@ -183,7 +201,7 @@ export async function certificationOverview(db: Db) {
 			issuedAt: r.issuedAt.getTime(),
 			revokedAt: r.revokedAt?.getTime() ?? null,
 		})),
-		design: await loadDesign(db, null),
+		design,
 	};
 }
 
@@ -244,7 +262,26 @@ export async function courseExamDetail(db: Db, courseId: string) {
 			.where(eq(lessons.courseId, course.id))
 			.all()
 	).map((r) => r.t);
-	const stats = exam ? await examStats(db, [exam.id], [course.id]) : null;
+	const stats = exam
+		? examStats(
+				...(await db.batch([
+					db
+						.select(attemptColumns)
+						.from(examAttempts)
+						.where(
+							and(
+								isNotNull(examAttempts.submittedAt),
+								eq(examAttempts.examId, exam.id),
+							),
+						)
+						.orderBy(asc(examAttempts.startedAt)),
+					db
+						.select(certificateColumns)
+						.from(certificates)
+						.where(eq(certificates.courseId, course.id)),
+				])),
+			)
+		: null;
 	const watchers = await db
 		.select({ n: count() })
 		.from(certificates)

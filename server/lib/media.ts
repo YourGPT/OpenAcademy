@@ -51,7 +51,7 @@ export async function serveObject(
 	bucket: R2Bucket,
 	key: string,
 	request: Request,
-	cacheControl = "private, max-age=3600",
+	cacheControl: string | ((object: R2Object) => string) = "private, max-age=3600",
 ): Promise<Response> {
 	const range = request.headers.get("range");
 	const object = await bucket.get(key, {
@@ -64,7 +64,10 @@ export async function serveObject(
 	if (!headers.has("content-type")) headers.set("content-type", contentTypeFor(key));
 	headers.set("etag", object.httpEtag);
 	headers.set("accept-ranges", "bytes");
-	headers.set("cache-control", cacheControl);
+	headers.set(
+		"cache-control",
+		typeof cacheControl === "string" ? cacheControl : cacheControl(object),
+	);
 	if (!("body" in object) || !object.body) {
 		// The If-None-Match precondition matched.
 		return new Response(null, { status: 304, headers });

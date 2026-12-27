@@ -35,6 +35,36 @@ export async function hit(
 	return { ok: count <= limit, count, limit, retryAfter };
 }
 
+/**
+ * Seconds until none of these limits block, or 0 when none do now. Counts nothing, so a request
+ * that's refused anyway doesn't use up a limit.
+ */
+export async function blockedFor(db: Db, limits: [key: string, limit: number][]): Promise<number> {
+	const now = Date.now();
+	const rows = await db.$client
+		.prepare(
+			`SELECT key, count, reset_at FROM rate_limits
+			 WHERE reset_at > ? AND key IN (${limits.map(() => "?").join(", ")})`,
+		)
+		.bind(now, ...limits.map(([key]) => key))
+		.all<{ key: string; count: number; reset_at: number }>();
+	const max = new Map(limits);
+	return Math.max(
+		0,
+		...(rows.results ?? [])
+			.filter((r) => r.count >= (max.get(r.key) ?? Number.POSITIVE_INFINITY))
+			.map((r) => Math.ceil((r.reset_at - now) / 1000)),
+	);
+}
+
+/** Takes one hit back. */
+export async function unhit(db: Db, key: string): Promise<void> {
+	await db.$client
+		.prepare("UPDATE rate_limits SET count = count - 1 WHERE key = ?1 AND count > 0")
+		.bind(key)
+		.run();
+}
+
 /** Deletes windows that have ended. Run by the hourly cleanup job. */
 export async function pruneRateLimits(db: Db): Promise<void> {
 	await db.$client.prepare("DELETE FROM rate_limits WHERE reset_at <= ?1").bind(Date.now()).run();

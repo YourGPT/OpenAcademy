@@ -21,6 +21,7 @@ import { cleanFields } from "../lib/repo-components";
 import { getSetting, setSetting } from "../lib/settings";
 import { applyTemplate, readThemeFile, TEMPLATES, themeFile } from "../lib/theme";
 import { audit } from "../services/accounts";
+import { withCurrentAddresses } from "../services/asset-addresses";
 import { cleanName, componentUsage, createComponent, getComponent } from "../services/components";
 import {
 	cleanPageSlug,
@@ -177,20 +178,6 @@ customize.delete("/branding/:kind", requirePermission("settings.edit"), async (c
 	if (!(kind in BRANDING)) return apiError(c, 404, "not_found");
 	await setSetting(c.get("db"), BRANDING[kind], null, c.get("session")!.user.id);
 	return c.json({ ok: true });
-});
-
-/** Images for page sections and components. */
-customize.post("/images", requirePermission("pages.edit"), async (c) => {
-	const got = await readImage(c, 4 * 1024 * 1024);
-	if ("error" in got) return apiError(c, 400, got.error!);
-	const key = `pages/${crypto.randomUUID()}.${got.ext}`;
-	await c.env.FILES.put(key, await got.file.arrayBuffer(), {
-		httpMetadata: {
-			contentType: got.file.type,
-			cacheControl: "public, max-age=31536000, immutable",
-		},
-	});
-	return c.json({ ok: true, url: `/files/${key}` });
 });
 
 /** Owner only: let code components run scripts (still sandboxed). */
@@ -440,8 +427,10 @@ customize.put("/components/:id", requirePermission("pages.edit"), async (c) => {
 			.update(components)
 			.set({
 				name,
-				html: typeof body.html === "string" ? body.html.slice(0, 100_000) : row.html,
-				css: typeof body.css === "string" ? body.css.slice(0, 100_000) : row.css,
+				...(await withCurrentAddresses(db, {
+					html: typeof body.html === "string" ? body.html.slice(0, 100_000) : row.html,
+					css: typeof body.css === "string" ? body.css.slice(0, 100_000) : row.css,
+				})),
 				fields: body.fields === undefined ? row.fields : cleanFields(body.fields),
 				updatedBy: actor.id,
 			})
@@ -458,7 +447,7 @@ customize.put("/components/:id", requirePermission("pages.edit"), async (c) => {
 		if (!section) return apiError(c, 400, "invalid_section");
 		await db
 			.update(components)
-			.set({ name, section, updatedBy: actor.id })
+			.set({ name, section: await withCurrentAddresses(db, section), updatedBy: actor.id })
 			.where(eq(components.id, row.id));
 	}
 	const updated = await refreshPagesUsing(c.env, db, row.id);

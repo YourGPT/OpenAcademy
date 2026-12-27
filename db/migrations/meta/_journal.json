@@ -85,6 +85,13 @@
       "when": 1798105817352,
       "tag": "0011_m8_invited",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1798197187455,
+      "tag": "0012_m9_assets",
+      "breakpoints": true
     }
   ]
 }

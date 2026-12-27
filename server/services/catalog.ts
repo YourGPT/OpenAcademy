@@ -63,24 +63,29 @@ export interface CourseSummary {
 	translatedLocales: string[];
 }
 
+const mediaColumns = {
+	lessonId: lessonMedia.lessonId,
+	kind: lessonMedia.kind,
+	locale: lessonMedia.locale,
+};
+
 async function mediaByLesson(db: Db, lessonIds: string[]) {
-	if (!lessonIds.length) return new Map<string, LessonLanguages>();
 	const rows = await inChunks(lessonIds, (chunk) =>
-		db
-			.select({
-				lessonId: lessonMedia.lessonId,
-				kind: lessonMedia.kind,
-				locale: lessonMedia.locale,
-			})
-			.from(lessonMedia)
-			.where(inArray(lessonMedia.lessonId, chunk))
-			.all(),
+		db.select(mediaColumns).from(lessonMedia).where(inArray(lessonMedia.lessonId, chunk)).all(),
 	);
+	return groupMedia(lessonIds, rows);
+}
+
+function groupMedia(
+	lessonIds: string[],
+	rows: Pick<typeof lessonMedia.$inferSelect, "lessonId" | "kind" | "locale">[],
+) {
 	const map = new Map<string, LessonLanguages>();
 	for (const id of lessonIds) map.set(id, { audio: [], captions: [] });
 	for (const r of rows) {
 		if (!r.locale) continue;
-		const entry = map.get(r.lessonId)!;
+		const entry = map.get(r.lessonId);
+		if (!entry) continue;
 		if (r.kind === "audio") entry.audio.push(r.locale);
 		if (r.kind === "captions") entry.captions.push(r.locale);
 	}
@@ -93,15 +98,10 @@ export async function listCourses(
 	locale: string,
 	opts: { publicOnly?: boolean } = {},
 ): Promise<CourseSummary[]> {
-	const courseRows = await db
-		.select()
-		.from(courses)
-		.orderBy(asc(courses.position), asc(courses.createdAt))
-		.all();
-	if (!courseRows.length) return [];
 	// Every course is listed, so these read whole tables (no ID list to outgrow D1's limit).
-	const [tr, lessonRows, paths] = await Promise.all([
-		db.select().from(courseTranslations).all(),
+	const [courseRows, tr, lessonRows, paths, mediaRows] = await db.batch([
+		db.select().from(courses).orderBy(asc(courses.position), asc(courses.createdAt)),
+		db.select().from(courseTranslations),
 		db
 			.select({
 				id: lessons.id,
@@ -113,13 +113,17 @@ export async function listCourses(
 				originalLocale: lessons.originalLocale,
 			})
 			.from(lessons)
-			.orderBy(asc(lessons.position))
-			.all(),
-		db.select({ id: learningPaths.id, slug: learningPaths.slug }).from(learningPaths).all(),
+			.orderBy(asc(lessons.position)),
+		db.select({ id: learningPaths.id, slug: learningPaths.slug }).from(learningPaths),
+		db
+			.select(mediaColumns)
+			.from(lessonMedia)
+			.where(inArray(lessonMedia.kind, ["audio", "captions"]))
+			.orderBy(asc(lessonMedia.lessonId), asc(lessonMedia.kind), asc(lessonMedia.locale)),
 	]);
-	const media = await mediaByLesson(
-		db,
+	const media = groupMedia(
 		lessonRows.filter((l) => l.status === "published").map((l) => l.id),
+		mediaRows,
 	);
 	const out: CourseSummary[] = [];
 	for (const c of courseRows) {

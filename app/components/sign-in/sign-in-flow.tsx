@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { ApiError, api } from "@/lib/api";
 import { useLocale, useRootData, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { countdown, waitText } from "@/lib/wait";
 
 /** What opened sign-in. The wording changes with it. */
 export type SignInReason = "signin" | "video" | "tutor" | "exam";
@@ -18,7 +19,7 @@ type Variant = "dialog" | "sheet" | "page";
 
 const CONTEXT_ICONS = { video: History, tutor: Sparkle, exam: Medal } as const;
 
-function errorMessage(t: ReturnType<typeof useT>, error: unknown): string {
+function errorMessage(t: ReturnType<typeof useT>, locale: string, error: unknown): string {
 	if (!(error instanceof ApiError)) return t("signIn.errors.generic");
 	switch (error.code) {
 		case "invalid_email":
@@ -26,7 +27,9 @@ function errorMessage(t: ReturnType<typeof useT>, error: unknown): string {
 		case "bot_check_failed":
 			return t("signIn.errors.botCheck");
 		case "rate_limited":
-			return t("signIn.errors.rateLimited");
+			return t("signIn.errors.rateLimited", {
+				when: waitText(Number(error.data.retryAfter ?? 3600), locale),
+			});
 		case "cooldown":
 			return t("signIn.errors.cooldown", { seconds: Number(error.data.retryAfter ?? 60) });
 		case "mismatch":
@@ -54,12 +57,6 @@ function withEmail(text: string, email: string) {
 			{after}
 		</>
 	);
-}
-
-function formatCountdown(seconds: number): string {
-	const m = Math.floor(seconds / 60);
-	const s = seconds % 60;
-	return `${m}:${String(s).padStart(2, "0")}`;
 }
 
 /**
@@ -96,6 +93,8 @@ export function SignInFlow({
 	const [needsNewCode, setNeedsNewCode] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [resendAt, setResendAt] = useState(0);
+	/** False when no sender could deliver the code: never tell people to check their inbox then. */
+	const [sent, setSent] = useState(true);
 	const [now, setNow] = useState(() => Date.now());
 	const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
 	const emailRef = useRef<HTMLInputElement>(null);
@@ -126,21 +125,30 @@ export function SignInFlow({
 		}
 		setBusy(true);
 		try {
-			const res = await api<{ resendAfter: number }>("/auth/code", {
+			const res = await api<{ resendAfter: number; sent: boolean }>("/auth/code", {
 				body: { email: value, newsOptIn, locale, turnstileToken },
 			});
 			setResendAt(Date.now() + res.resendAfter * 1000);
 			setNow(Date.now());
+			setSent(res.sent);
 			setCode("");
 			setCodeError(null);
 			setNeedsNewCode(false);
 			setStep("code");
 		} catch (err) {
-			const message = errorMessage(t, err);
+			const message = errorMessage(t, locale, err);
 			if (step === "code") setCodeError(message);
 			else setError(message);
-			if (err instanceof ApiError && err.code === "cooldown") {
+			if (
+				err instanceof ApiError &&
+				(err.code === "cooldown" || err.code === "rate_limited")
+			) {
+				// Asking again before then is refused, so the button waits too.
 				setResendAt(Date.now() + Number(err.data.retryAfter ?? 60) * 1000);
+				setNow(Date.now());
+			}
+			if (err instanceof ApiError && err.code === "cooldown") {
+				setSent(err.data.sent !== false);
 				if (step === "email") setStep("code");
 			}
 		} finally {
@@ -158,7 +166,7 @@ export function SignInFlow({
 			});
 			onSignedIn(res.user);
 		} catch (err) {
-			setCodeError(errorMessage(t, err));
+			setCodeError(errorMessage(t, locale, err));
 			if (
 				err instanceof ApiError &&
 				(err.code === "expired" || err.code === "too_many_tries")
@@ -344,15 +352,23 @@ export function SignInFlow({
 								: "text-[22px]",
 					)}
 				>
-					{t("signIn.checkEmail")}
+					{sent ? t("signIn.checkEmail") : t("signIn.notSentTitle")}
 				</h2>
 				{variant === "sheet" ? (
 					<p className="m-0 text-[13px] leading-normal text-zinc-600">
-						{withEmail(t("signIn.codeSentToShort", { email: MARK }), email.trim())}
+						{withEmail(
+							t(sent ? "signIn.codeSentToShort" : "signIn.notSentTo", {
+								email: MARK,
+							}),
+							email.trim(),
+						)}
 					</p>
 				) : (
 					<p className="m-0 text-sm leading-[1.55] text-zinc-600">
-						{withEmail(t("signIn.codeSentTo", { email: MARK }), email.trim())}{" "}
+						{withEmail(
+							t(sent ? "signIn.codeSentTo" : "signIn.notSentTo", { email: MARK }),
+							email.trim(),
+						)}{" "}
 						{variant === "dialog" ? (
 							<button
 								type="button"
@@ -401,7 +417,7 @@ export function SignInFlow({
 					)}
 				>
 					{secondsLeft > 0
-						? t("signIn.resendIn", { time: formatCountdown(secondsLeft) })
+						? t("signIn.resendIn", { time: countdown(secondsLeft) })
 						: t("signIn.resend")}
 				</Button>
 			) : (
@@ -426,12 +442,12 @@ export function SignInFlow({
 				</Button>
 			)}
 
-			{variant !== "sheet" ? (
+			{variant !== "sheet" || !sent ? (
 				<div className="flex justify-between gap-2 text-[13px] text-muted-foreground">
 					<span>{variant === "page" ? t("signIn.validFor") : t("signIn.pasteHint")}</span>
 					{needsNewCode ? null : secondsLeft > 0 ? (
 						<span aria-live="polite">
-							{t("signIn.resendIn", { time: formatCountdown(secondsLeft) })}
+							{t("signIn.resendIn", { time: countdown(secondsLeft) })}
 						</span>
 					) : (
 						<button
@@ -452,9 +468,11 @@ export function SignInFlow({
 					variant === "sheet" ? "text-[11px]" : "text-xs",
 				)}
 			>
-				{variant === "page"
-					? t("signIn.spamHintLong", { from: emailFrom })
-					: t("signIn.spamHint", { from: emailFrom })}
+				{!sent
+					? t("signIn.notSentHelp")
+					: variant === "page"
+						? t("signIn.spamHintLong", { from: emailFrom })
+						: t("signIn.spamHint", { from: emailFrom })}
 			</p>
 		</form>
 	);

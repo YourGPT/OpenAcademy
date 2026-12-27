@@ -50,6 +50,14 @@ export interface SocialLinks {
 	github: string;
 }
 
+/** A font from the asset library. */
+export interface ThemeFont {
+	url: string;
+	name: string;
+	/** One file has every weight. */
+	variable: boolean;
+}
+
 export interface Theme {
 	/** A built-in template ("classic", "editorial", "studio") or a repo theme's slug. */
 	template: string;
@@ -57,6 +65,8 @@ export interface Theme {
 	mode: Mode;
 	radius: Radius;
 	font: FontId;
+	/** The academy's own fonts, in place of `font`. */
+	fonts: { heading: ThemeFont | null; body: ThemeFont | null };
 	tagline: Text;
 	header: {
 		layout: HeaderLayout;
@@ -237,6 +247,7 @@ export function defaultTheme(template = "classic"): Theme {
 		mode: "light",
 		radius: "soft",
 		font: "geist",
+		fonts: { heading: null, body: null },
 		tagline: {},
 		header: {
 			layout: "classic",
@@ -313,6 +324,7 @@ export function applyTemplate(theme: Theme, template: string): Theme {
 		mode: l.mode,
 		radius: l.radius,
 		font: l.font,
+		fonts: { heading: null, body: null },
 		header: { ...theme.header, layout: l.headerLayout },
 		footer: { ...theme.footer, layout: l.footerLayout, dark: l.footerDark },
 	};
@@ -326,6 +338,8 @@ export function isAsDesigned(theme: Theme): boolean {
 		theme.mode === l.mode &&
 		theme.radius === l.radius &&
 		theme.font === l.font &&
+		!theme.fonts.heading &&
+		!theme.fonts.body &&
 		theme.header.layout === l.headerLayout &&
 		theme.footer.layout === l.footerLayout &&
 		theme.footer.dark === l.footerDark
@@ -368,6 +382,21 @@ function menu(value: unknown, max = 12): MenuItem[] {
 		.filter((m) => Object.keys(m.label).length && m.href);
 }
 
+function uploadedFont(value: unknown): ThemeFont | null {
+	const r = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+	// It goes into the page's CSS, so nothing but a library file's address.
+	if (
+		typeof r.url !== "string" ||
+		!/^\/files\/assets\/[0-9a-f-]{36}\/[\w.-]+(\?v=\w+)?$/.test(r.url)
+	)
+		return null;
+	return {
+		url: r.url,
+		name: typeof r.name === "string" ? r.name.slice(0, 120) : "",
+		variable: r.variable === true,
+	};
+}
+
 const bool = (v: unknown, d: boolean) => (typeof v === "boolean" ? v : d);
 
 /** Fills in and cleans a stored or imported theme. Unknown values fall back to the defaults. */
@@ -381,6 +410,10 @@ export function normalizeTheme(raw: unknown, fallbackTemplate = "classic"): Them
 	if (!raw || typeof raw !== "object") return base;
 	const h = (r.header && typeof r.header === "object" ? r.header : {}) as Record<string, unknown>;
 	const f = (r.footer && typeof r.footer === "object" ? r.footer : {}) as Record<string, unknown>;
+	const fonts = (r.fonts && typeof r.fonts === "object" ? r.fonts : {}) as Record<
+		string,
+		unknown
+	>;
 	const social = (
 		f.socialLinks && typeof f.socialLinks === "object" ? f.socialLinks : {}
 	) as Record<string, unknown>;
@@ -394,6 +427,7 @@ export function normalizeTheme(raw: unknown, fallbackTemplate = "classic"): Them
 		mode: pick(r.mode, MODES, base.mode),
 		radius: pick(r.radius, RADII, base.radius),
 		font: pick(r.font, FONTS, base.font),
+		fonts: { heading: uploadedFont(fonts.heading), body: uploadedFont(fonts.body) },
 		tagline: text(r.tagline, 120),
 		header: {
 			layout: pick(h.layout, HEADER_LAYOUTS, base.header.layout),
@@ -586,6 +620,32 @@ export const FONT_STACKS: Record<FontId, { body: string; head: string }> = {
 	},
 };
 
+/**
+ * The fonts a theme uses. The academy's own come first and the built-in ones stay behind them, for
+ * scripts they don't have, such as Hindi or Hebrew.
+ */
+function fontStacks({ font, fonts }: Theme): { body: string; head: string } {
+	const own = (name: string, stack: string) => `"${name}", ${stack}`;
+	const { body, head } = FONT_STACKS[font];
+	const bodyStack = fonts.body ? own("Academy Body", body) : body;
+	// Where headings share the text's font, they share the uploaded one too.
+	const headStack = fonts.heading ? head : head === body ? bodyStack : head;
+	return { body: bodyStack, head: fonts.heading ? own("Academy Heading", headStack) : headStack };
+}
+
+/** Loads the academy's own fonts. The text shows in a built-in font until they arrive. */
+function fontFaces({ fonts }: Theme): string {
+	const face = (name: string, font: ThemeFont | null, everyWeight: boolean) =>
+		font
+			? `@font-face{font-family:"${name}";src:url("${font.url}");font-display:swap;font-weight:${everyWeight ? "100 900" : "400"}}`
+			: "";
+	return (
+		// A heading font with one weight is used as it is, not made bolder.
+		face("Academy Heading", fonts.heading, true) +
+		face("Academy Body", fonts.body, fonts.body?.variable === true)
+	);
+}
+
 /** Whether the page is dark (for "auto" it depends on the visitor, so it isn't). */
 export function isDark(theme: Theme): boolean {
 	return theme.mode === "dark";
@@ -597,16 +657,19 @@ export function isDark(theme: Theme): boolean {
  */
 export function themeCss(theme: Theme): string {
 	const info = templateInfo(theme.template);
-	const fonts = FONT_STACKS[theme.font];
+	const fonts = fontStacks(theme);
 	const common = `--radius:${RADIUS[theme.radius]};--button-radius:${BUTTON_RADIUS[theme.radius]};--font-body:${fonts.body};--font-heading:${fonts.head};`;
 	const light = theme.mode === "auto" ? "light" : theme.mode;
 	// :root:root outranks the stylesheet's own :root, whichever loads last.
-	let css = `:root:root{${common}${modeVars(light, theme, info)}}`;
+	let css = `${fontFaces(theme)}:root:root{${common}${modeVars(light, theme, info)}}`;
 	if (theme.mode === "auto") {
 		css += `@media (prefers-color-scheme: dark){:root:root{${modeVars("dark", theme, info)}}}`;
 	}
 	css += "body{font-family:var(--font-body)}";
-	if (theme.font === "serif") {
+	if (theme.fonts.heading) {
+		css +=
+			"main :is(h1,h2),footer [data-brand],[data-heading]{font-family:var(--font-heading)!important}";
+	} else if (theme.font === "serif") {
 		css +=
 			"main :is(h1,h2),footer [data-brand],[data-heading]{font-family:var(--font-heading)!important;font-weight:400!important;letter-spacing:-0.01em!important}";
 	} else if (theme.font === "inter") {
@@ -622,10 +685,10 @@ export function themeCss(theme: Theme): string {
  */
 export function frameVars(theme: Theme): string {
 	const info = templateInfo(theme.template);
-	const fonts = FONT_STACKS[theme.font];
+	const fonts = fontStacks(theme);
 	const common = `--radius:${RADIUS[theme.radius]};--radius-lg:${RADIUS[theme.radius]};--button-radius:${BUTTON_RADIUS[theme.radius]};--font-body:${fonts.body};--font-heading:${fonts.head};--background:#FFFFFF;--foreground:#09090B;--muted-foreground:#71717A;--border:#E4E4E7;`;
 	const light = theme.mode === "auto" ? "light" : theme.mode;
-	let css = `:root{${common}${modeVars(light, theme, info)}}`;
+	let css = `${fontFaces(theme)}:root{${common}${modeVars(light, theme, info)}}`;
 	if (theme.mode === "auto")
 		css += `@media (prefers-color-scheme: dark){:root{${modeVars("dark", theme, info)}}}`;
 	return css;

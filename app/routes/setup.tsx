@@ -28,6 +28,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError, api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { countdown, waitText } from "@/lib/wait";
 import type { Route } from "./+types/setup";
 
 export async function loader({ request, context }: Route.LoaderArgs) {
@@ -206,7 +207,18 @@ export default function Setup({ loaderData: state }: Route.ComponentProps) {
 	const [codeSent, setCodeSent] = useState(false);
 	const [code, setCode] = useState("");
 	const [codeError, setCodeError] = useState<string | null>(null);
+	/** Whether the code was emailed; null until it's asked for. */
+	const [emailed, setEmailed] = useState<boolean | null>(null);
+	const [resendAt, setResendAt] = useState(0);
+	const [now, setNow] = useState(() => Date.now());
+	const secondsLeft = Math.max(0, Math.ceil((resendAt - now) / 1000));
 	const sendingRef = useRef(false);
+
+	useEffect(() => {
+		if (step !== 2) return;
+		const timer = setInterval(() => setNow(Date.now()), 1000);
+		return () => clearInterval(timer);
+	}, [step]);
 
 	// Step 3: name, logo, template, languages.
 	const [name, setName] = useState(state.academy.name);
@@ -230,21 +242,35 @@ export default function Setup({ loaderData: state }: Route.ComponentProps) {
 	const emailRow = state.services.find((s) => s.id === "email");
 	const emailNeedsSetup = emailRow && emailRow.tone !== "ok";
 
+	function waitToResend(seconds: number) {
+		setResendAt(Date.now() + seconds * 1000);
+		setNow(Date.now());
+	}
+
 	async function sendSetupCode() {
 		if (sendingRef.current) return;
 		sendingRef.current = true;
 		setCodeError(null);
 		try {
-			await api("/auth/code", { body: { purpose: "setup", locale: "en" } });
+			const res = await api<{ sent: boolean; resendAfter: number }>("/auth/code", {
+				body: { purpose: "setup", locale: "en" },
+			});
 			setCodeSent(true);
+			setEmailed(res.sent);
+			waitToResend(res.resendAfter);
 		} catch (error) {
+			if (error instanceof ApiError && error.data.retryAfter)
+				waitToResend(Number(error.data.retryAfter));
 			if (error instanceof ApiError && error.code === "cooldown") {
 				setCodeSent(true);
+				setEmailed(error.data.sent !== false);
 				setCodeError(
-					`A code was sent less than a minute ago. Wait ${error.data.retryAfter ?? 60} seconds to send another.`,
+					`A code was made less than a minute ago. Use that one, or wait ${error.data.retryAfter ?? 60} seconds for another.`,
 				);
 			} else if (error instanceof ApiError && error.code === "rate_limited") {
-				setCodeError("Too many codes were asked for. Try again later.");
+				setCodeError(
+					`Too many codes were asked for. Try again ${waitText(Number(error.data.retryAfter ?? 3600), "en")}.`,
+				);
 			} else {
 				setCodeError("Couldn't send the code. Try again.");
 			}
@@ -280,7 +306,6 @@ export default function Setup({ loaderData: state }: Route.ComponentProps) {
 				(error.code === "expired" || error.code === "too_many_tries")
 			) {
 				setCodeError("That code can't be used any more. Send a new one.");
-				setCodeSent(false);
 			} else {
 				setCodeError("Couldn't check the code. Try again.");
 			}
@@ -490,7 +515,11 @@ export default function Setup({ loaderData: state }: Route.ComponentProps) {
 								title="Confirm you're the admin"
 								sub={
 									<>
-										We sent a code to the ADMIN_EMAIL you set at deploy,{" "}
+										{emailed === false
+											? "We couldn't email a code to the ADMIN_EMAIL you set at deploy,"
+											: emailed
+												? "We sent a code to the ADMIN_EMAIL you set at deploy,"
+												: "Enter the code for the ADMIN_EMAIL you set at deploy,"}{" "}
 										<span dir="ltr" className="font-medium text-foreground">
 											{state.adminEmail}
 										</span>
@@ -522,18 +551,27 @@ export default function Setup({ loaderData: state }: Route.ComponentProps) {
 									Only this email can finish setup. Add more admins later in
 									Settings.
 								</span>
-								<span>
-									No email yet? Until a sender is set up, the code is in your
-									Worker's logs (Workers &amp; Pages › your Worker › Logs). In
-									local development, it's in the terminal running{" "}
-									<code className="font-mono">npm run dev</code>.
+								<span
+									className={cn(
+										emailed === false && "font-medium text-foreground",
+									)}
+								>
+									{emailed === false
+										? "No email sender could send it, so"
+										: "No email yet? Until a sender is set up,"}{" "}
+									the code is in your Worker's logs (Workers &amp; Pages › your
+									Worker › Logs). In local development, it's in the terminal
+									running <code className="font-mono">npm run dev</code>.
 								</span>
 								<button
 									type="button"
+									disabled={secondsLeft > 0}
 									onClick={() => void sendSetupCode()}
-									className="self-start font-medium text-foreground underline underline-offset-2"
+									className="self-start font-medium text-foreground underline underline-offset-2 disabled:text-muted-foreground disabled:no-underline"
 								>
-									Send a new code
+									{secondsLeft > 0
+										? `Send a new code in ${countdown(secondsLeft)}`
+										: "Send a new code"}
 								</button>
 							</div>
 						</>

@@ -75,6 +75,9 @@
 		"checkEmail": "Revisa tu correo",
 		"codeSentTo": "Escribe el código de 6 dígitos que enviamos a {email}.",
 		"codeSentToShort": "Código enviado a {email}",
+		"notSentTitle": "El correo no se envió",
+		"notSentTo": "No pudimos enviar un código a {email}.",
+		"notSentHelp": "Inténtalo de nuevo en un minuto o pregunta al equipo de la academia. Los administradores encontrarán el código en los registros del Worker.",
 		"change": "Cambiar",
 		"useDifferentEmail": "Usar otro correo",
 		"codeLabel": "Código de 6 dígitos",
@@ -110,7 +113,7 @@
 			"expired": "Ese código caducó. Envía uno nuevo.",
 			"tooManyTries": "Demasiados intentos fallidos. Envía un código nuevo.",
 			"cooldown": "Espera {seconds} segundos antes de pedir otro código.",
-			"rateLimited": "Demasiadas solicitudes. Inténtalo de nuevo en unos minutos.",
+			"rateLimited": "Demasiadas solicitudes. Inténtalo de nuevo {when}.",
 			"botCheck": "Completa la comprobación de arriba y vuelve a intentarlo.",
 			"generic": "Algo salió mal. Inténtalo de nuevo."
 		}

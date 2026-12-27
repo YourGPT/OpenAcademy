@@ -20,6 +20,8 @@ export interface SettingValues {
 	"branding.faviconKey": string | null;
 	/** Addresses that pages had before, and the page each one now leads to. */
 	"pages.redirects": Record<string, string>;
+	/** When images uploaded before the asset library were added to it. */
+	"assets.importedAt": number | null;
 	/** Let code components run scripts (Owner only, in System). Still sandboxed. */
 	"components.scripts": boolean;
 	"access.mode": AccessMode;
@@ -113,6 +115,7 @@ export const SETTING_DEFAULTS: SettingValues = {
 	"branding.logoDarkKey": null,
 	"branding.faviconKey": null,
 	"pages.redirects": {},
+	"assets.importedAt": null,
 	"components.scripts": false,
 	"access.mode": "public",
 	notifications: { upload: true, missing: true, handoff: true, weekly: false },

@@ -54,6 +54,19 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - Keys can't manage keys, the team, ownership or deploy settings, and never see stored secrets. The SQL database download leaves keys out.
 - Table `api_keys` and column `audit_log.api_key_id` (migration `0010`).
 
+### Asset library
+
+- Settings › Assets (Owners, Admins and Editors, `assets.edit`): every image, PDF and font in one place. Upload several at once or drop them on the page, search, preview, rename, copy the address, see where a file is used, replace it and delete it. Asked for in [#10](https://github.com/YourGPT/OpenAcademy/issues/10).
+- Images already uploaded for pages are listed too, the first time the library is opened. Their addresses stay the same.
+- Replacing a file changes it everywhere it's used, without publishing pages again. That takes a role that may change all of those places, so an Editor can't change an email or the site's font this way. A file that something uses can't be deleted.
+- Image fields in pages, components and emails pick from the library or upload to it. Link fields can pick a file, and Custom HTML has a button that inserts a file's address. Links to files no longer get a language prefix.
+- An image's description is kept with it, per language, and used wherever the image has none of its own. In a code component it's `{{ key.alt }}`.
+- Your own fonts: upload one for headings and one for text under Appearance › Fonts. They load on every learner page and in code components.
+- Images (PNG, JPEG, WebP, GIF, SVG, ICO) and fonts (WOFF2, WOFF, TTF, OTF) can be 4 MB, PDFs 20 MB. The type is read from the file itself, not from its name.
+- An SVG opened on its own can't run scripts or reach the academy's site, also when the browser shows its own copy.
+- `list_assets`, `upload_asset` and `delete_asset` in the API and MCP. A file can be sent as SVG code or Base64, or copied from a public https address. `update_appearance` takes `headingFont` and `bodyFont`.
+- Table `assets` (migration `0012`).
+
 ### Fixes from the hands-on test
 
 - "Invited people only" now lets in only people invited under Learners, guests with a booked call, and the team. Before, anyone who signed in could watch. **After updating, everyone else is asked to get an invite if this setting is on.** People already invited or booked keep their access (column `users.invited_at`, migration `0011`).
@@ -84,6 +97,13 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - Pages can't take a two-letter address (it could become a language's), share links can't take `/unsubscribe`, and a duplicated page skips addresses that share links use.
 - The Pages list shows the day and time a page goes live, in your time zone, and its legend explains every language chip.
 - The default footer's "Certificates" link opens My learning, where learners find their own, instead of the page that checks one. Footers already saved in Appearance keep their link: change it there.
+
+### Fixes from GitHub issues
+
+- The admin's tabs open faster. Each one now reads the database in one go, where Overview made 16 trips in a row and Certification up to 32 with 13 courses, and more courses no longer add trips. The Overview also skips the storage checks it never showed. README: how to run the Worker near its database ([#12](https://github.com/YourGPT/OpenAcademy/issues/12)).
+- Opening an admin tab marks it at once and shows placeholders until it's ready, in Settings too ([#14](https://github.com/YourGPT/OpenAcademy/issues/14)).
+- Sign-in codes: a request that's refused no longer uses up the hourly limit, and codes that no email sender could deliver are counted apart (20 an hour), so an admin who's still setting up email isn't locked out. The sign-in and setup pages say when to try again, and say so when the email wasn't sent instead of "Check your email" ([#9](https://github.com/YourGPT/OpenAcademy/issues/9)).
+- API keys can be renamed. A long name wraps, so Revoke is always in reach, on phones too, and stays inside the dialogs. The list says why a full key can't be shown again ([#11](https://github.com/YourGPT/OpenAcademy/issues/11)).
 
 ## 1.2.1 (unreleased): fixes from the UI test pass
 

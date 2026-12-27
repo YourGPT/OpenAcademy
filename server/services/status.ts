@@ -15,7 +15,7 @@ import {
 } from "../env";
 import { emailSenders } from "../lib/email";
 import { r2KeyPresence } from "../lib/r2";
-import { getSettings } from "../lib/settings";
+import { getSettings, type SettingKey, type SettingValues } from "../lib/settings";
 import { signingKeySource } from "../lib/signing-key";
 import { turnstileEnabled } from "../lib/turnstile";
 
@@ -39,74 +39,101 @@ async function probe<T>(fn: () => Promise<T>): Promise<{ ok: boolean; error?: st
 	}
 }
 
+type Stored<K extends SettingKey> = SettingValues[K] | undefined;
+
+function emailRow(env: AppEnv, emailStatus: Stored<"email.status">): ServiceRow {
+	const base = {
+		id: "email",
+		name: "Email",
+		cf: "Email Sending or SMTP",
+		usedFor: "Sign-in codes",
+	};
+	if (isPlaceholderEmail(env.EMAIL_FROM, EXAMPLE_VALUES.EMAIL_FROM)) {
+		return {
+			...base,
+			status: "Needs setup",
+			tone: "warn",
+			detail: "EMAIL_FROM is still the example address.",
+		};
+	}
+	if (emailStatus?.lastSentAt && emailStatus.via && emailStatus.via !== "log") {
+		return {
+			...base,
+			cf: emailStatus.via === "smtp" ? "SMTP" : "Email Sending",
+			status: "Sending",
+			tone: "ok",
+			detail: null,
+		};
+	}
+	if (emailStatus?.lastError) {
+		return {
+			...base,
+			status: "Needs setup",
+			tone: "warn",
+			detail: emailStatus.lastError,
+		};
+	}
+	return {
+		...base,
+		cf: emailSenders(env).includes("smtp") ? "Email Sending, then SMTP" : base.cf,
+		status: "Not tested yet",
+		tone: "warn",
+		detail: null,
+	};
+}
+
+function uploadKeysRow(env: AppEnv, r2Status: Stored<"r2.status">): ServiceRow {
+	const keys = r2KeyPresence(env);
+	return {
+		id: "r2keys",
+		name: "Upload keys",
+		cf: "R2 API token",
+		usedFor: "Uploads straight from the browser to R2",
+		status: !keys.all
+			? "Needs setup"
+			: r2Status?.ok
+				? "Ready, CORS set"
+				: r2Status?.checkedAt
+					? "Check failed"
+					: "Set, not checked yet",
+		tone: !keys.all ? "warn" : r2Status?.ok ? "ok" : r2Status?.checkedAt ? "error" : "warn",
+		detail: keys.all ? (r2Status?.error ?? null) : null,
+	};
+}
+
+const widgetRow = (tutor: SettingValues["tutor"]): HealthRow => ({
+	label: "Chatbot widget",
+	value: tutor.widgetId ? `Widget ${tutor.widgetId}` : "Not added yet",
+	tone: tutor.widgetId ? "ok" : "warn",
+});
+
+/** The setup that can hold an academy back, for the Overview: one read, and no health checks. */
+export async function getSetupGaps(env: AppEnv, db: Db) {
+	const stored = await getSettings(db, ["email.status", "r2.status", "tutor"]);
+	return {
+		services: [
+			emailRow(env, stored["email.status"]),
+			uploadKeysRow(env, stored["r2.status"]),
+		].filter((s) => s.tone !== "ok"),
+		widget: stored.tutor.widgetId ? null : widgetRow(stored.tutor),
+	};
+}
+
 export async function getServices(env: AppEnv, db: Db): Promise<ServiceRow[]> {
 	const [d1, r2, kv, stored] = await Promise.all([
 		probe(async () => {
-			const tables = await env.DB.prepare(
+			const found = await env.DB.prepare(
 				"SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('users', 'sessions', 'settings')",
 			).first<{ n: number }>();
-			const applied = await env.DB.prepare("SELECT COUNT(*) AS n FROM d1_migrations")
-				.first<{ n: number }>()
-				.catch(() => ({ n: 0 }));
-			const size = await env.DB.prepare("SELECT 1").run();
-			return {
-				tables: tables?.n ?? 0,
-				applied: applied?.n ?? 0,
-				bytes: size.meta.size_after ?? 0,
-			};
+			return found?.n ?? 0;
 		}),
 		probe(() => env.FILES.head("__academy_probe")),
 		probe(() => env.KV.get("__academy_probe")),
 		getSettings(db, ["email.status", "r2.status", "video.delivery"]).catch(() => null),
 	]);
 
-	const senders = emailSenders(env);
-	const emailStatus = stored?.["email.status"];
-	const keys = r2KeyPresence(env);
-	const r2Status = stored?.["r2.status"];
 	const videoDelivery = stored?.["video.delivery"] ?? "r2";
-	const tablesReady = d1.ok && (d1.value?.tables ?? 0) >= 3;
-
-	const email: ServiceRow = (() => {
-		const base = {
-			id: "email",
-			name: "Email",
-			cf: "Email Sending or SMTP",
-			usedFor: "Sign-in codes",
-		};
-		if (isPlaceholderEmail(env.EMAIL_FROM, EXAMPLE_VALUES.EMAIL_FROM)) {
-			return {
-				...base,
-				status: "Needs setup",
-				tone: "warn" as Tone,
-				detail: "EMAIL_FROM is still the example address.",
-			};
-		}
-		if (emailStatus?.lastSentAt && emailStatus.via && emailStatus.via !== "log") {
-			return {
-				...base,
-				cf: emailStatus.via === "smtp" ? "SMTP" : "Email Sending",
-				status: "Sending",
-				tone: "ok" as Tone,
-				detail: null,
-			};
-		}
-		if (emailStatus?.lastError) {
-			return {
-				...base,
-				status: "Needs setup",
-				tone: "warn" as Tone,
-				detail: emailStatus.lastError,
-			};
-		}
-		return {
-			...base,
-			cf: senders.includes("smtp") ? "Email Sending, then SMTP" : base.cf,
-			status: "Not tested yet",
-			tone: "warn" as Tone,
-			detail: null,
-		};
-	})();
+	const tablesReady = d1.ok && (d1.value ?? 0) >= 3;
 
 	return [
 		{
@@ -141,21 +168,7 @@ export async function getServices(env: AppEnv, db: Db): Promise<ServiceRow[]> {
 			tone: r2.ok ? "ok" : "error",
 			detail: r2.ok ? null : (r2.error ?? null),
 		},
-		{
-			id: "r2keys",
-			name: "Upload keys",
-			cf: "R2 API token",
-			usedFor: "Uploads straight from the browser to R2",
-			status: !keys.all
-				? "Needs setup"
-				: r2Status?.ok
-					? "Ready, CORS set"
-					: r2Status?.checkedAt
-						? "Check failed"
-						: "Set, not checked yet",
-			tone: !keys.all ? "warn" : r2Status?.ok ? "ok" : r2Status?.checkedAt ? "error" : "warn",
-			detail: keys.all ? (r2Status?.error ?? null) : null,
-		},
+		uploadKeysRow(env, stored?.["r2.status"]),
 		{
 			id: "kv",
 			name: "Fast settings",
@@ -165,7 +178,7 @@ export async function getServices(env: AppEnv, db: Db): Promise<ServiceRow[]> {
 			tone: kv.ok ? "ok" : "error",
 			detail: kv.ok ? null : (kv.error ?? null),
 		},
-		email,
+		emailRow(env, stored?.["email.status"]),
 		{
 			id: "stream",
 			name: "Video streaming",
@@ -354,11 +367,7 @@ export async function getHealth(env: AppEnv, db: Db): Promise<HealthRow[]> {
 					: "None yet",
 			tone: email.lastSentAt ? "ok" : "warn",
 		},
-		{
-			label: "Chatbot widget",
-			value: stored.tutor.widgetId ? `Widget ${stored.tutor.widgetId}` : "Not added yet",
-			tone: stored.tutor.widgetId ? "ok" : "warn",
-		},
+		widgetRow(stored.tutor),
 		{
 			label: "Hourly jobs",
 			value: lastJob ? `Last queued ${ago(lastJob.startedAt.getTime())}` : "Not run yet",

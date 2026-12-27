@@ -14,6 +14,7 @@ import {
 	text,
 	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import { ASSET_KINDS } from "../server/lib/asset-model";
 import type { EmailDoc } from "../server/lib/email-model";
 import { ROLES, type Role } from "../server/lib/permissions";
 
@@ -748,6 +749,37 @@ export const components = sqliteTable("components", {
 	createdAt: createdAt(),
 	updatedAt: updatedAt(),
 });
+
+/**
+ * The asset library: images, PDFs and fonts for pages, components, emails and the appearance. The
+ * files are in R2. See server/lib/asset-model.ts for their addresses.
+ */
+export const assets = sqliteTable(
+	"assets",
+	{
+		id: id(),
+		kind: text("kind", { enum: ASSET_KINDS }).notNull(),
+		/** In R2: assets/<id>, or pages/<name> for images from before the library. */
+		key: text("key").notNull(),
+		/** Changes when the file is replaced. Empty: an image from before the library, as it was. */
+		version: text("version").notNull(),
+		/** The readable end of its address. Renaming the file in the library doesn't change it. */
+		fileName: text("file_name").notNull(),
+		name: text("name").notNull(),
+		type: text("type").notNull(),
+		bytes: integer("bytes").notNull(),
+		/** What an image shows, per language. */
+		alt: json<Record<string, string>>("alt")
+			.notNull()
+			.$defaultFn(() => ({})),
+		/** Fonts: one file has every weight. */
+		variable: bool("variable").notNull().default(false),
+		uploadedBy: text("uploaded_by"),
+		createdAt: createdAt(),
+		updatedAt: updatedAt(),
+	},
+	(t) => [uniqueIndex("assets_key_unique").on(t.key)],
+);
 
 /** Raw analytics events, kept 90 days. */
 export const events = sqliteTable(

@@ -19,6 +19,7 @@ import {
 import { hit } from "../lib/rate-limit";
 import { setSetting } from "../lib/settings";
 import { audit } from "../services/accounts";
+import { withCurrentAddresses } from "../services/asset-addresses";
 import { composeEmail, saveEmail, switchEmail, unsubscribeUser } from "../services/emails";
 import { getSiteInfo } from "../services/site";
 import { type ApiContext, apiError, type HonoEnv, readJson, requirePermission } from "./types";
@@ -65,7 +66,7 @@ emailsAdmin.put("/emails/:kind/template", requirePermission("emails.edit"), asyn
 	const body = await readJson<{ doc: unknown }>(c);
 	if (!body?.doc) return apiError(c, 400, "invalid_body");
 	const db = c.get("db");
-	const doc = cleanEmailDoc(body.doc);
+	const doc = await withCurrentAddresses(db, cleanEmailDoc(body.doc));
 	const problems = emailProblems(kind, doc, (await getSiteInfo(db)).defaultLocale);
 	if (problems.length) return apiError(c, 422, "template_problems", { problems });
 	const actor = c.get("session")!.user.id;

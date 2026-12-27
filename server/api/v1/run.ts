@@ -50,7 +50,7 @@ const MESSAGES: Record<string, string> = {
 	rate_limited: "Too many requests. Wait, then try again.",
 	invalid_input: "Some of the input isn't valid.",
 	invalid_json: "The body isn't a JSON object.",
-	too_large: "The body is too large: 256 KB at most.",
+	too_large: "The body is too large: see maxBytes.",
 	not_found: "Nothing here has this ID or address.",
 	method_not_allowed: "This address takes another method.",
 	bad_origin: "Requests from other websites aren't accepted.",
@@ -85,6 +85,14 @@ const MESSAGES: Record<string, string> = {
 		"This component ships with the academy's code. Copy it with create_component and copyFrom, then change the copy.",
 	invalid_section: "This section can't be saved as a component.",
 	in_use: "Pages use this component. Take it off them first: get_component lists them.",
+	file_too_large: "The file is too large: see maxBytes.",
+	unsupported_type:
+		"The library takes PNG, JPEG, WebP, GIF, SVG and ICO images, PDFs, and WOFF2, WOFF, TTF and OTF fonts.",
+	invalid_data: "data isn't valid Base64.",
+	bad_address: "url has to be a public https address.",
+	download_failed: "The file couldn't be downloaded from url.",
+	file_in_use: "Something uses this file: see uses. Take it out there first.",
+	font_not_found: "No font in the asset library has this ID.",
 	not_a_theme_file: "That isn't a theme file. It needs format: yourgpt-academy-theme, and theme.",
 	template_problems: "The email can't be saved like this: see problems.",
 	server_error: "Something went wrong here. Try again.",
@@ -136,11 +144,11 @@ export async function authenticate(c: ApiContext, via: KeyUse["via"]): Promise<K
 }
 
 /** The JSON body, or undefined when there is none. */
-export async function readBody(c: ApiContext): Promise<unknown> {
-	if (Number(c.req.header("content-length") ?? 0) > MAX_BODY)
-		throw new OperationError(413, "too_large");
+export async function readBody(c: ApiContext, maxBytes = MAX_BODY): Promise<unknown> {
+	const refused = () => new OperationError(413, "too_large", { maxBytes });
+	if (Number(c.req.header("content-length") ?? 0) > maxBytes) throw refused();
 	const raw = await c.req.text();
-	if (raw.length > MAX_BODY) throw new OperationError(413, "too_large");
+	if (raw.length > maxBytes) throw refused();
 	if (!raw.trim()) return undefined;
 	try {
 		return JSON.parse(raw);

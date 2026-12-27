@@ -47,7 +47,13 @@ export async function deleteAccount(
 		db.delete(teamInvites).where(eq(teamInvites.email, email)),
 		db
 			.delete(rateLimits)
-			.where(inArray(rateLimits.key, [`code:email:${email}`, `handoff:user:${user.id}`])),
+			.where(
+				inArray(rateLimits.key, [
+					`code:email:${email}`,
+					`code:undelivered:${email}`,
+					`handoff:user:${user.id}`,
+				]),
+			),
 		db.delete(users).where(eq(users.id, user.id)),
 	]);
 	// The rows are gone; the files follow. R2 deletes up to 1,000 keys a call.
