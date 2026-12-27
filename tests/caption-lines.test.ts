@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
 	addLine,
+	endLineAt,
 	formatTenths,
 	type Line,
-	MIN_LENGTH,
-	moveLine,
 	putLine,
 	removeLine,
-	resizeLine,
 	startLineAt,
 	withoutEmpty,
 } from "../app/lib/caption-lines";
@@ -51,21 +49,20 @@ describe("where caption lines go", () => {
 		expect(only(addLine([line(1, 0, 0.4)], 0.1, 9, END), 9)).toEqual([0.4, 3.4]);
 	});
 
-	it("moving and stretching stop at the lines around it", () => {
-		expect(only(moveLine(LINES, 4, 17, END), 4)).toEqual([17, 19]);
-		expect(only(moveLine(LINES, 4, 99, END), 4)).toEqual([END - 2, END]);
-		expect(only(moveLine(LINES, 4, 1, END), 4)).toEqual([9.78, 11.78]);
-		expect(only(resizeLine(LINES, 2, "end", 9, END), 2)).toEqual([2.44, 6.76]);
-		expect(only(resizeLine(LINES, 2, "start", 0, END), 2)).toEqual([2.12, 6.48]);
-		expect(only(resizeLine(LINES, 2, "end", 0, END), 2)).toEqual([2.44, 2.44 + MIN_LENGTH]);
+	it("a typed end stops at the next line, and can't come before the start", () => {
+		expect(only(endLineAt(LINES, 4, 18, END), 4)).toEqual([14, 18]);
+		expect(only(endLineAt(LINES, 4, 99, END), 4)).toEqual([14, END]);
+		expect(only(endLineAt(LINES, 2, 9, END), 2)).toEqual([2.44, 6.76]);
+		expect(only(endLineAt(LINES, 2, 2.5, END), 2)).toEqual([2.44, 2.74]);
+		expect(endLineAt(LINES, 2, 2, END)).toBeNull();
 		// The others keep their exact times.
-		expect(moveLine(LINES, 4, 17, END).slice(0, 3)).toEqual(LINES.slice(0, 3));
+		expect(endLineAt(LINES, 4, 18, END)?.slice(0, 3)).toEqual(LINES.slice(0, 3));
 	});
 
-	it("lines that overlap in a file can still be moved, and removing one changes no other", () => {
+	it("lines that overlap in a file stay as they are until they're changed", () => {
 		const both = [line(1, 0, 5), line(2, 3, 6)];
-		expect(only(moveLine(both, 2, 4, END), 2)).toEqual([4, 7]);
-		expect(only(moveLine(both, 2, 1, END), 2)).toEqual([3, 6]);
+		expect(only(endLineAt(both, 1, 5.5, END), 1)).toEqual([0, 5]);
+		expect(only(endLineAt(both, 1, 2, END), 1)).toEqual([0, 2]);
 		expect(putLine(removeLine(both, 2), both[1]!)).toEqual(both);
 	});
 
@@ -80,6 +77,8 @@ describe("where caption lines go", () => {
 		expect(only(startLineAt(LINES, 4, 8, END), 3)).toEqual([6.76, 8]);
 		// Past another line it keeps its length.
 		expect(only(startLineAt(LINES, 4, 6, END), 4)).toEqual([6, 6.76]);
+		// Without words yet, it moves as a whole.
+		expect(only(startLineAt(addLine(LINES, 17, 9, END)!, 9, 11, END), 9)).toEqual([11, 14]);
 		expect(startLineAt(LINES, 4, 6.8, END)).toBeNull();
 		expect(startLineAt(LINES, 4, 25, END)).toBeNull();
 	});
@@ -89,13 +88,13 @@ describe("where caption lines go", () => {
 		expect(only(removeLine(added, 9), 2)).toEqual([2.44, 6.48]);
 		expect(times(withoutEmpty(added))).toEqual(times(LINES));
 		expect(only(startLineAt(added, 9, 10, END), 2)).toEqual([2.44, 6.48]);
-		const shorter = resizeLine(added, 9, "start", 6, END);
+		const shorter = startLineAt(added, 9, 6, END)!;
 		expect(only(shorter, 2)).toEqual([2.44, 6]);
 		expect(only(removeLine(shorter, 9), 2)).toEqual([2.44, 6.48]);
 		// Not when that line was changed since.
-		const changed = resizeLine(added, 2, "end", 4, END);
+		const changed = endLineAt(added, 2, 4, END)!;
 		expect(only(removeLine(changed, 9), 2)).toEqual([2.44, 4]);
-		expect(only(moveLine(changed, 9, 5.5, END), 2)).toEqual([2.44, 4]);
+		expect(only(startLineAt(changed, 9, 5.5, END), 2)).toEqual([2.44, 4]);
 	});
 
 	it("undo puts a line back where it was", () => {

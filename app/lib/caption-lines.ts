@@ -1,6 +1,6 @@
 /**
- * Where caption lines go in time: for Add line, the timeline and the time fields. A change never
- * makes two lines overlap, and lines that weren't touched keep their exact times. Pure.
+ * Where caption lines go in time: for Add line and each line's time fields. A change never makes
+ * two lines overlap, and lines that weren't touched keep their exact times. Pure.
  */
 import type { Cue } from "@server/lib/vtt";
 
@@ -10,23 +10,13 @@ export interface Line extends Cue {
 	took?: { key: number; cut: number; end: number };
 }
 
-/** A shorter line can't be read, or taken hold of. */
+/** A shorter line can't be read. */
 export const MIN_LENGTH = 0.3;
 const NEW_LENGTH = 3;
 
 const tenth = (t: number) => Math.round(t * 10) / 10;
 /** Without the last digits that adding up times leaves behind. */
 const exact = (t: number) => Math.round(t * 1000) / 1000;
-const between = (t: number, low: number, high: number) => Math.max(low, Math.min(high, t));
-
-/** The free time around a line. Lines that overlap already stay where they are. */
-function room(lines: Line[], line: Line, videoEnd: number) {
-	const i = lines.indexOf(line);
-	return {
-		from: Math.min(lines[i - 1]?.end ?? 0, line.start),
-		to: Math.max(lines[i + 1]?.start ?? videoEnd, line.end),
-	};
-}
 
 /**
  * Gives a line back the time that another one took, up to where that one is now. Not when its end
@@ -38,19 +28,6 @@ function giveBack(lines: Line[], took: Line["took"], until: number): Line[] {
 			? { ...l, end: Math.max(l.end, Math.min(took.end, until)) }
 			: l,
 	);
-}
-
-/** Puts a line in its new place, and lets go of the time it no longer needs. */
-function swap(lines: Line[], line: Line): Line[] {
-	const { took } = line;
-	const next = giveBack(lines, took, line.start);
-	const from = lines.find((l) => l.key === took?.key);
-	const cut = next.find((l) => l.key === took?.key)?.end;
-	const moved =
-		took && cut !== undefined && from?.end === took.cut
-			? { ...line, took: { ...took, cut } }
-			: line;
-	return next.map((l) => (l.key === line.key ? moved : l));
 }
 
 /** Takes a line out. The one it was put on gets its time back. */
@@ -115,38 +92,24 @@ export function addLine(lines: Line[], at: number, key: number, videoEnd: number
 	}
 }
 
-/** Moves a line, as far as the lines around it leave room. */
-export function moveLine(lines: Line[], key: number, start: number, videoEnd: number): Line[] {
-	const line = lines.find((l) => l.key === key);
-	if (!line) return lines;
-	const length = line.end - line.start;
-	const { from, to } = room(lines, line, videoEnd);
-	const at = between(tenth(start), from, to - length);
-	return swap(lines, { ...line, start: exact(at), end: exact(at + length) });
-}
-
-/** Moves one end of a line, as far as the line next to it. */
-export function resizeLine(
-	lines: Line[],
-	key: number,
-	edge: "start" | "end",
-	to: number,
-	videoEnd: number,
-): Line[] {
-	const line = lines.find((l) => l.key === key);
-	if (!line) return lines;
-	const free = room(lines, line, videoEnd);
-	return swap(
-		lines,
-		edge === "start"
-			? { ...line, start: between(tenth(to), free.from, line.end - MIN_LENGTH) }
-			: { ...line, end: between(tenth(to), line.start + MIN_LENGTH, free.to) },
-	);
+/**
+ * Gives a line the end someone chose, or the start of the next line when that comes first. Null
+ * when that's before the line starts.
+ */
+export function endLineAt(lines: Line[], key: number, at: number, videoEnd: number): Line[] | null {
+	const i = lines.findIndex((l) => l.key === key);
+	const line = lines[i];
+	if (!line || at <= line.start) return null;
+	// Lines that overlap already stay as they are.
+	const last = Math.max(lines[i + 1]?.start ?? videoEnd, line.end);
+	const end = Math.min(Math.max(tenth(at), exact(line.start + MIN_LENGTH)), last);
+	return lines.with(i, { ...line, end });
 }
 
 /**
  * Gives a line the start someone chose, anywhere in the video. It keeps its end when that still
- * fits, else its length. Null when another line starts there.
+ * fits, else its length. A line without words yet moves as a whole. Null when another line starts
+ * there.
  */
 export function startLineAt(
 	lines: Line[],
@@ -160,7 +123,8 @@ export function startLineAt(
 	const others = removeLine(lines, key);
 	if (others.some((l) => Math.abs(l.start - start) < MIN_LENGTH)) return null;
 	const next = others.find((l) => l.start > start);
-	const stays = start <= line.end - MIN_LENGTH && (!next || next.start >= line.end);
+	const stays =
+		line.text.trim() && start <= line.end - MIN_LENGTH && (!next || next.start >= line.end);
 	const end = Math.min(
 		stays ? line.end : exact(start + (line.end - line.start)),
 		next?.start ?? videoEnd,

@@ -22,7 +22,7 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 
 - **Add video** takes a single MP4 as well as a folder. The browser makes its cover and scrub pictures, and the academy makes captions from its sound with Workers AI (a new `AI` binding, on your own Cloudflare account). Folders work as before, and one without original captions gets them the same way.
 - The review page has a caption editor: click a time to hear a line, fix its words, add or remove lines, or use a .vtt or .srt file. It works for published videos too, and learners get the change at once.
-- The caption editor has its own play bar and a timeline. A new line goes where the video is, also where another line is showing. Lines can be dragged, stretched, or given an exact start and end.
+- The caption editor has its own play bar. A new line goes where the video is, also where another line is showing. Every line's start and end can be typed over.
 - One language switch for the whole page, so the preview always plays the language you're working on, and says which one that is. The video stays in view while you scroll.
 - A language's audio shows its file name and length, how far an upload is, and why one failed, with a button to try again.
 - **Edit video**, in a video's menu, changes everything about it without uploading it again: add or remove a language, its audio and its captions; titles and descriptions in every language; the cover; chapters and their pictures. Audio can be an .m4a, or another audio file or dubbed .mp4 that the browser turns into one. Editing a published video never takes it offline.

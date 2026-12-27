@@ -10,7 +10,6 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useRevalidator } from "react-router";
 import { toast } from "sonner";
 import { buttonClass } from "@/components/admin/bits";
-import { CaptionTimeline } from "@/components/admin/caption-timeline";
 import { PlayerBar, type PreviewPlayer, useVideoTime } from "@/components/admin/preview-player";
 import { LanguageTabs } from "@/components/admin/video-files";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -19,11 +18,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { ApiError, api } from "@/lib/api";
 import {
 	addLine,
+	endLineAt,
 	formatTenths,
 	type Line,
+	MIN_LENGTH,
 	putLine,
 	removeLine,
-	resizeLine,
 	startLineAt,
 	withoutEmpty,
 } from "@/lib/caption-lines";
@@ -216,106 +216,116 @@ export function useCaptions(input: {
 	};
 }
 
+/** When a line starts or ends. Typing "15", "0:15" or "0:15.5" all work. */
+function TimeField(props: {
+	label: string;
+	value: number;
+	/** False when the line can't be there. */
+	onSet: (at: number) => boolean;
+	/** After Enter took the time. */
+	onEnter: (field: HTMLInputElement) => void;
+}) {
+	const [typed, setTyped] = useState<string | null>(null);
+	/** What was tried already, so leaving the field after Enter doesn't try it again. */
+	const tried = useRef<string | null>(null);
+	const at = typed?.trim() ? parseClock(typed) : typed === null ? props.value : null;
+	const text = typed ?? formatTenths(props.value);
+	function commit(): boolean {
+		if (typed === null) return true;
+		if (at === null || typed === tried.current) return false;
+		tried.current = typed;
+		return props.onSet(at);
+	}
+	return (
+		<Input
+			aria-label={props.label}
+			aria-invalid={at === null || undefined}
+			autoComplete="off"
+			value={text}
+			style={{ width: `calc(${Math.max(7, text.length)}ch + 14px)` }}
+			onFocus={(e) => e.target.select()}
+			onChange={(e) => setTyped(e.target.value)}
+			onBlur={() => {
+				commit();
+				tried.current = null;
+				setTyped(null);
+			}}
+			onKeyDown={(e) => {
+				if (e.key === "Escape") setTyped(null);
+				if (e.key !== "Enter") return;
+				// Else the key also lands in the text that gets the focus.
+				e.preventDefault();
+				if (commit()) props.onEnter(e.currentTarget);
+			}}
+			className="h-8 px-1.5 text-center font-mono text-xs text-foreground md:text-xs"
+		/>
+	);
+}
+
 const Row = memo(function Row(props: {
 	line: Line;
 	active: boolean;
-	selected: boolean;
 	dir: "ltr" | "rtl";
 	onPlay: (line: Line) => void;
-	onSelect: (key: number) => void;
+	onTime: (key: number, edge: "start" | "end", at: number) => boolean;
 	onText: (key: number, text: string) => void;
 	onRemove: (key: number) => void;
 }) {
 	const { line } = props;
 	const at = formatTenths(line.start);
+	const toText = (field: HTMLInputElement) =>
+		field.closest("li")?.querySelector("textarea")?.focus({ preventScroll: true });
 	return (
 		<li
 			data-key={line.key}
 			className={cn(
-				"flex items-start gap-2 rounded-lg border border-transparent px-2 py-1 [content-visibility:auto] [contain-intrinsic-size:auto_42px]",
+				"flex flex-wrap items-start gap-2 rounded-lg px-2 py-1 sm:flex-nowrap [content-visibility:auto] [contain-intrinsic-size:auto_42px]",
 				props.active && "bg-zinc-100",
-				props.selected && "border-zinc-400",
 			)}
 		>
 			<button
 				type="button"
 				aria-label={`Play from ${at}`}
 				onClick={() => props.onPlay(line)}
-				className="mt-1 flex w-[72px] shrink-0 items-center gap-1 rounded-md px-1.5 py-1 font-mono text-xs text-zinc-600 hover:bg-zinc-200"
+				className="flex size-8 shrink-0 items-center justify-center rounded-md text-zinc-600 hover:bg-zinc-200"
 			>
-				<Play className="size-3" aria-hidden="true" />
-				{at}
+				<Play className="size-3.5" aria-hidden="true" />
 			</button>
+			<span dir="ltr" className="flex shrink-0 items-center gap-1 text-xs text-zinc-500">
+				<TimeField
+					label="Start time"
+					value={line.start}
+					onSet={(t) => props.onTime(line.key, "start", t)}
+					onEnter={toText}
+				/>
+				<span aria-hidden="true">–</span>
+				<TimeField
+					label="End time"
+					value={line.end}
+					onSet={(t) => props.onTime(line.key, "end", t)}
+					onEnter={toText}
+				/>
+			</span>
 			<Textarea
 				aria-label={`Caption at ${at}`}
 				dir={props.dir}
 				rows={1}
 				value={line.text}
-				onFocus={() => props.onSelect(line.key)}
 				onChange={(e) => props.onText(line.key, e.target.value.replace(/\n/g, " "))}
-				className="min-h-8 flex-1 resize-none px-2.5 py-1.5 [field-sizing:content]"
+				className="min-h-8 flex-1 resize-none px-2.5 py-1.5 [field-sizing:content] max-sm:order-last max-sm:basis-full"
 			/>
 			<button
 				type="button"
 				data-remove
 				aria-label={`Remove the caption at ${at}`}
 				onClick={() => props.onRemove(line.key)}
-				className="mt-1.5 rounded p-1 text-zinc-500 hover:bg-zinc-200"
+				className="mt-1 rounded p-1 text-zinc-500 hover:bg-zinc-200 max-sm:ms-auto"
 			>
 				<Trash2 className="size-3.5" aria-hidden="true" />
 			</button>
 		</li>
 	);
 });
-
-/** One end of the chosen line: typed, or taken from where the video is. */
-function TimeField(props: {
-	label: string;
-	value: number;
-	now: () => number;
-	/** False when the line can't be there. */
-	onSet: (at: number) => boolean;
-}) {
-	const [typed, setTyped] = useState<string | null>(null);
-	const at = typed === null ? props.value : parseClock(typed);
-	/** What Enter was refused for, so leaving the field doesn't say it again. */
-	const refused = useRef<string | null>(null);
-	function commit() {
-		if (typed === null || typed === refused.current) return;
-		if (at !== null && props.onSet(at)) setTyped(null);
-		else refused.current = typed;
-	}
-	return (
-		<span className="flex items-center gap-1.5">
-			<label className="flex items-center gap-1.5 font-medium">
-				{props.label}
-				<Input
-					value={typed ?? formatTenths(props.value)}
-					aria-invalid={at === null || undefined}
-					onChange={(e) => setTyped(e.target.value)}
-					onBlur={() => {
-						commit();
-						refused.current = null;
-						setTyped(null);
-					}}
-					onKeyDown={(e) => {
-						if (e.key === "Enter") commit();
-						if (e.key === "Escape") setTyped(null);
-					}}
-					className="h-7 w-[72px] px-2 font-mono text-xs md:text-xs"
-				/>
-			</label>
-			<button
-				type="button"
-				aria-label={`Set to now: ${props.label.toLowerCase()}`}
-				onClick={() => props.onSet(props.now())}
-				className={cn(buttonClass.outline, "h-7 px-2 text-xs")}
-			>
-				Set to now
-			</button>
-		</span>
-	);
-}
 
 export function CaptionEditor(props: {
 	captions: CaptionsState;
@@ -332,16 +342,13 @@ export function CaptionEditor(props: {
 	const { captions, locale, original, player, durationSec } = props;
 	const { progress, making, lines, setLines } = captions;
 	const [active, setActive] = useState<number | undefined>();
-	const [selected, setSelected] = useState<number | null>(null);
 	const fileRef = useRef<HTMLInputElement>(null);
 	const listRef = useRef<HTMLOListElement>(null);
-	/** What to focus once the lines are drawn again: a new line's text, or the next bin. */
-	const focusNext = useRef<{ key: number; on: "textarea" | "[data-remove]" } | null>(null);
+	/** The line to show once they're drawn again, and what to focus in it: its start, or its bin. */
+	const showNext = useRef<{ key: number; focus?: "input" | "[data-remove]" } | null>(null);
 	const isOriginal = locale === original;
 	const waiting = isOriginal && making;
 	const dir = localeDir(locale as Locale);
-	const chosen = lines?.find((l) => l.key === selected);
-	const now = () => player.video.current?.currentTime ?? 0;
 
 	/** Scrolls the list to a line. The page stays where it is. */
 	const reveal = useCallback((key: number) => {
@@ -364,25 +371,18 @@ export function CaptionEditor(props: {
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: after the lines have changed
 	useEffect(() => {
-		const next = focusNext.current;
+		const next = showNext.current;
 		if (!next) return;
-		focusNext.current = null;
+		showNext.current = null;
 		reveal(next.key);
-		listRef.current
-			?.querySelector<HTMLElement>(`[data-key="${next.key}"] ${next.on}`)
-			?.focus({ preventScroll: true });
+		if (next.focus)
+			listRef.current
+				?.querySelector<HTMLElement>(`[data-key="${next.key}"] ${next.focus}`)
+				?.focus({ preventScroll: true });
 	}, [lines, reveal]);
 
-	const select = useCallback(
-		(key: number) => {
-			setSelected(key);
-			reveal(key);
-		},
-		[reveal],
-	);
 	const play = useCallback(
 		(line: Line) => {
-			setSelected(line.key);
 			player.seek(line.start);
 			player.play();
 		},
@@ -402,7 +402,7 @@ export function CaptionEditor(props: {
 			const line = all[i];
 			if (!line) return;
 			const near = all[i + 1] ?? all[i - 1];
-			if (near) focusNext.current = { key: near.key, on: "[data-remove]" };
+			if (near) showNext.current = { key: near.key, focus: "[data-remove]" };
 			setLines((now) => removeLine(now, key));
 			if (line.text.trim())
 				toast("Caption removed", {
@@ -417,45 +417,44 @@ export function CaptionEditor(props: {
 
 	function add() {
 		const key = ++lastKey;
-		const next = addLine(lines ?? [], now(), key, durationSec || Number.POSITIVE_INFINITY);
+		const now = player.video.current?.currentTime ?? 0;
+		const next = addLine(lines ?? [], now, key, durationSec || Number.POSITIVE_INFINITY);
 		if (!next) {
 			toast.error("There's no room for another line here. Move back in the video.");
 			return;
 		}
 		player.video.current?.pause();
-		focusNext.current = { key, on: "textarea" };
+		showNext.current = { key, focus: "input" };
 		setLines(() => next);
-		setSelected(key);
 	}
 
-	/** Moves the chosen line to a new start. False when it can't be there. */
-	function setStart(at: number): boolean {
-		const next = chosen && lines && startLineAt(lines, chosen.key, at, durationSec);
-		if (!next) {
-			toast.error(
-				at > durationSec
-					? "That's after the end of the video."
-					: "Another line starts there. Choose a time a little before or after it.",
-			);
-			return false;
-		}
-		setLines(() => next);
-		return true;
-	}
-
-	function setEnd(at: number): boolean {
-		if (!chosen || !lines) return false;
-		const next = resizeLine(lines, chosen.key, "end", at, durationSec);
-		const end = next.find((l) => l.key === chosen.key)!.end;
-		if (at < end - 0.05) {
-			toast.error("A line has to end after it starts.");
-			return false;
-		}
-		setLines(() => next);
-		if (at > end + 0.05)
-			toast(`It ends at ${formatTenths(end)}, where the next line or the video's end is.`);
-		return true;
-	}
+	/** Sets when a line starts or ends. False when it can't be then. */
+	const changeTime = useCallback(
+		(key: number, edge: "start" | "end", at: number): boolean => {
+			const all = linesRef.current ?? [];
+			const videoEnd = durationSec || Number.POSITIVE_INFINITY;
+			const next = (edge === "start" ? startLineAt : endLineAt)(all, key, at, videoEnd);
+			if (!next) {
+				toast.error(
+					edge === "end"
+						? "A line has to end after it starts."
+						: at > videoEnd - MIN_LENGTH
+							? "That's after the end of the video."
+							: "Another line starts there. Choose a time a little before or after it.",
+				);
+				return false;
+			}
+			const { end } = next.find((l) => l.key === key)!;
+			if (edge === "end" && at > end + 0.05)
+				toast(
+					`It ends at ${formatTenths(end)}, where the next line or the video's end is.`,
+				);
+			showNext.current = { key };
+			setLines(() => next);
+			return true;
+		},
+		[setLines, durationSec],
+	);
 
 	async function takeFile(file: File) {
 		const all = parseVtt(await file.text());
@@ -473,7 +472,6 @@ export function CaptionEditor(props: {
 			!confirm(`Replace these ${lines.length} lines with the ${cues.length} in the file?`)
 		)
 			return;
-		setSelected(null);
 		setLines(() => withKeys(cues));
 		const late = all.length - cues.length;
 		if (late)
@@ -496,7 +494,7 @@ export function CaptionEditor(props: {
 					<span className="text-[13px] text-muted-foreground">
 						{waiting
 							? "Learners read these, and the tutor answers from them."
-							: `${progress.status === "done" && isOriginal ? "Made from the video's sound, so check names and special words. " : ""}Press a line's time to hear it. Drag it on the timeline to change when it shows.`}
+							: `${progress.status === "done" && isOriginal ? "Made from the video's sound, so check names and special words. " : ""}Press play to hear a line. Click its times to change when it shows.`}
 					</span>
 				</div>
 				<LanguageTabs
@@ -570,44 +568,7 @@ export function CaptionEditor(props: {
 
 			{!waiting && lines ? (
 				<>
-					<div className="flex flex-col gap-2">
-						<PlayerBar player={player} durationSec={durationSec} />
-						<CaptionTimeline
-							lines={lines}
-							dir={dir}
-							durationSec={durationSec}
-							player={player}
-							selected={selected}
-							onSelect={select}
-							onChange={setLines}
-						/>
-						<div className="flex min-h-7 flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-							{chosen ? (
-								<>
-									<TimeField
-										key={`start-${chosen.key}`}
-										label="Starts"
-										value={chosen.start}
-										now={now}
-										onSet={setStart}
-									/>
-									<TimeField
-										key={`end-${chosen.key}`}
-										label="Ends"
-										value={chosen.end}
-										now={now}
-										onSet={setEnd}
-									/>
-								</>
-							) : (
-								<span className="text-muted-foreground">
-									{lines.length
-										? "Choose a line to see and set its exact times."
-										: "Go to where the words start, then press Add line."}
-								</span>
-							)}
-						</div>
-					</div>
+					<PlayerBar player={player} durationSec={durationSec} />
 					<div className="flex flex-wrap items-center gap-2 border-t pt-3">
 						<button
 							type="button"
@@ -683,10 +644,9 @@ export function CaptionEditor(props: {
 							key={line.key}
 							line={line}
 							active={line.key === active}
-							selected={line.key === selected}
 							dir={dir}
 							onPlay={play}
-							onSelect={select}
+							onTime={changeTime}
 							onText={changeText}
 							onRemove={remove}
 						/>

@@ -199,57 +199,52 @@ test("a published video's languages, audio, cover and chapters can be changed", 
 	await admin.close();
 });
 
-test("caption lines are added and timed on the timeline, without leaving the section", async ({
-	browser,
-}) => {
+test("a caption line is added, and its times are typed on the line", async ({ browser }) => {
 	const admin = await browser.newContext({ storageState: adminState() });
 	const page = await admin.newPage();
 	await open(page, courseUrl);
 	await page.getByRole("button", { name: "More for Academy sample" }).click();
 	await page.getByRole("menuitem", { name: "Edit video", exact: true }).click();
 	const captions = page.getByRole("region", { name: "Captions" });
-	const timeline = captions.getByTestId("timeline");
-	const bar = captions.getByLabel("Time in the video");
-	const starts = captions.getByLabel("Starts", { exact: true });
-	await expect(timeline.getByRole("button")).toHaveCount(1);
-	const first = await timeline.getByRole("button").getAttribute("aria-label");
+	const lines = captions.getByRole("listitem");
+	const start = (i: number) => lines.nth(i).getByLabel("Start time");
+	const end = (i: number) => lines.nth(i).getByLabel("End time");
+	await expect(lines).toHaveCount(1);
+	const before = await end(0).inputValue();
 
-	// Where a line is showing already, it makes room.
-	await bar.fill("2");
+	// Where a line is showing already, it makes room. The start is ready to type over.
+	await captions.getByLabel("Time in the video").fill("2");
 	await captions.getByRole("button", { name: "Add line" }).click();
+	await expect(start(1)).toBeFocused();
+	await expect(start(1)).toHaveValue("0:02.0");
+	await expect(end(0)).toHaveValue("0:02.0");
+	await page.keyboard.type("7");
+	await page.keyboard.press("Enter");
+	await expect(start(1)).toHaveValue("0:07.0");
+	await expect(end(0)).toHaveValue(before);
+	// Enter goes on to the words.
 	await page.keyboard.type("And hello");
-	const mine = timeline.getByRole("button", { name: /^And hello/ });
-	await expect(mine).toHaveAttribute("aria-label", /, 0:02\.0 to /);
-	await expect(timeline.getByRole("button").first()).toHaveAttribute("aria-label", /to 0:02\.0$/);
+	await expect(lines.nth(1).getByRole("textbox", { name: "Caption at 0:07" })).toHaveValue(
+		"And hello",
+	);
 
-	// A time that's typed, taken from the video, nudged, and dragged.
-	await starts.fill("0:07");
-	await starts.press("Enter");
-	await expect(mine).toHaveAttribute("aria-label", /, 0:07\.0 to /);
-	await expect(timeline.getByRole("button").first()).toHaveAttribute("aria-label", first!);
-	await bar.fill("8");
-	await captions.getByRole("button", { name: "Set to now: starts" }).click();
-	await expect(starts).toHaveValue("0:08.0");
-	await mine.press("ArrowRight");
-	await expect(starts).toHaveValue("0:08.1");
-	await mine.scrollIntoViewIfNeeded();
-	const box = (await mine.boundingBox())!;
-	const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
-	await page.mouse.move(x, y);
-	await page.mouse.down();
-	await page.mouse.move(x - 60, y, { steps: 4 });
-	await page.mouse.up();
-	await expect(starts).toHaveValue("0:07.1");
+	await end(1).fill("0:09.5");
+	await end(1).press("Tab");
+	await expect(end(1)).toHaveValue("0:09.5");
+	await start(1).fill("nonsense");
+	await start(1).press("Tab");
+	await expect(start(1)).toHaveValue("0:07.0");
 
 	await captions.getByRole("button", { name: "Remove the caption at 0:07" }).click();
-	await expect(mine).toHaveCount(0);
+	await expect(lines).toHaveCount(1);
 	await page.getByRole("button", { name: "Undo" }).click();
-	await expect(mine).toHaveCount(1);
+	await expect(lines).toHaveCount(2);
 	await expect(captions).toContainText("Not saved yet: English");
 	await captions.getByRole("button", { name: "Save captions" }).click();
 	await expect(page.getByText("Captions saved")).toBeVisible();
 	await reload(page);
-	await expect(mine).toHaveAttribute("aria-label", /, 0:07\.1 to /);
+	await expect(start(1)).toHaveValue("0:07.0");
+	await expect(end(1)).toHaveValue("0:09.5");
 	await admin.close();
 });
 
