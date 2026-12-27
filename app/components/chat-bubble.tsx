@@ -97,13 +97,21 @@ function ChatPopup({
 		() => ({
 			courses,
 			content: () => {
-				// biome-ignore lint/performance/useDomNodeTextContent: only what the learner can see, line by line
-				const text = (document.querySelector("main") ?? document.body).innerText;
+				const main = document.querySelector("main") ?? document.body;
+				/** Only what the learner can see, line by line, without their own address. */
+				const textOf = (el: HTMLElement) =>
+					// biome-ignore lint/performance/useDomNodeTextContent: textContent has the hidden text too
+					(email ? el.innerText.replaceAll(email, "") : el.innerText).replace(
+						/\n{2,}/g,
+						"\n",
+					);
 				return {
 					title: document.title,
 					url: window.location.href,
-					// The chatbot doesn't need the learner's address, which My learning shows.
-					text: (email ? text.replaceAll(email, "") : text).replace(/\n{2,}/g, "\n"),
+					text: textOf(main),
+					links: [...main.querySelectorAll<HTMLAnchorElement>("a[href]")]
+						.filter((a) => a.getClientRects().length)
+						.map((a) => ({ text: textOf(a), url: a.href })),
 				};
 			},
 		}),

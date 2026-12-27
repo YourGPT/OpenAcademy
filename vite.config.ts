@@ -25,6 +25,11 @@ export default defineConfig({
 		__APP_VERSION__: JSON.stringify(readPackageVersion()),
 		__MIGRATIONS__: JSON.stringify(countMigrations()),
 	},
+	// Finds every package at the start. Found later, one makes the page reload, which loses what was
+	// typed, such as in the setup wizard on a fresh copy.
+	optimizeDeps: {
+		entries: ["app/**/*.{ts,tsx}"],
+	},
 	server: {
 		port: 5173,
 	},

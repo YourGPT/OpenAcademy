@@ -294,7 +294,7 @@ test("a learner watches it in Español with captions, resumes, and asks the tuto
 	// The chatbot is told of the new page without asking, and no longer has the last video.
 	await expect.poll(known).toMatchObject({
 		academy_now: expect.stringMatching(
-			/^The page \[Getting started.*\]\(.+\)\. It has no video\.\nWhat it shows: [\s\S]*Continuar/,
+			/^The page \[Getting started.*\]\(.+\)\. It has no video\.\nWhat it shows: [\s\S]*Continuar[\s\S]*\nLinks on it:[\s\S]*\n- 1 · Welcome to the academy .*: http.+\/es\/courses\/getting-started\/./,
 		),
 		academy_url: page.url(),
 		academy_lesson: "",

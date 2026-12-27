@@ -30,6 +30,20 @@ const short: TutorVideo = {
 		{ title: "Next", url: "https://a.test/courses/start/next", watched: false, open: false },
 	],
 };
+const lesson = (
+	name: string,
+	more: Partial<TutorCourse["lessons"][number]> = {},
+): TutorCourse["lessons"][number] => ({
+	slug: name,
+	title: `Lesson ${name}`,
+	url: `https://a.test/courses/c${name}/l${name}`,
+	durationSec: 95,
+	watched: false,
+	positionSec: 0,
+	audio: ["English"],
+	captions: [],
+	...more,
+});
 const course = (n: number, summary = "", more: Partial<TutorCourse> = {}): TutorCourse => ({
 	slug: `c${n}`,
 	title: `Course ${n}`,
@@ -38,18 +52,7 @@ const course = (n: number, summary = "", more: Partial<TutorCourse> = {}): Tutor
 	open: false,
 	path: null,
 	durationSec: 95,
-	audio: ["English"],
-	captions: [],
-	lessons: [
-		{
-			slug: `l${n}`,
-			title: `Lesson ${n}`,
-			url: `https://a.test/courses/c${n}/l${n}`,
-			durationSec: 95,
-			watched: false,
-			positionSec: 0,
-		},
-	],
+	lessons: [lesson(String(n))],
 	exam: null,
 	...more,
 });
@@ -101,9 +104,9 @@ describe("get_current_page in a lesson", () => {
 				"This course: 1 lesson, 1:35 in all. Audio: English.",
 				"Certificate: yes, for watching every lesson and passing the exam (12 questions, 9 right to pass, 3 tries, 24 hours between tries, in English). The exam opens after every lesson is watched. The learner has watched 1 of 4.",
 				"",
-				"Other courses:",
-				"- [Course 2](https://a.test/courses/c2) (has a certificate)",
-				"- [Course 3](https://a.test/courses/c3)",
+				"Other courses and their lessons:",
+				"- [Course 2](https://a.test/courses/c2) (has a certificate): [Lesson 2](https://a.test/courses/c2/l2)",
+				"- [Course 3](https://a.test/courses/c3): [Lesson 3](https://a.test/courses/c3/l3)",
 				"",
 				"Chapters:",
 				"0:00 Intro",
@@ -128,11 +131,11 @@ describe("get_current_page in a lesson", () => {
 		expect(start).toContain("Transcript, from 0:00 to ");
 		expect(start).toContain("[0:00] Line 0 ");
 		expect(start).not.toContain("[50:00]");
-		expect(start).toContain("Other courses:");
+		expect(start).toContain("Other courses and their lessons:");
 		// A later part comes without the lists again.
 		const later = await runTutorAction("get_current_page", '{"from_seconds":600}', page(long));
 		expect(later).toContain("[10:00] Line 120 ");
-		expect(later).not.toContain("Other courses:");
+		expect(later).not.toContain("Other courses and their lessons:");
 
 		// YourGPT always sends the parameter: -1 is the part around the learner.
 		expect(await runTutorAction("get_current_page", '{"from_seconds":-1}', page(long))).toBe(
@@ -153,6 +156,33 @@ describe("get_current_page in a lesson", () => {
 			from = (Number(times.at(-1)?.[2]) + 1) * 5;
 		}
 		expect(seen.size).toBe(1080);
+	});
+
+	it("names the other courses' lessons while there's room, and then only the courses", async () => {
+		const many = Array.from({ length: 80 }, (_, i) =>
+			course(i, "", { lessons: [lesson(`${i}a`), lesson(`${i}b`)] }),
+		);
+		const text = await runTutorAction("get_current_page", "{}", {
+			...page(short),
+			courses: async () => many,
+		});
+		expect(text).toContain(
+			"- [Course 0](https://a.test/courses/c0): [Lesson 0a](https://a.test/courses/c0a/l0a), [Lesson 0b]",
+		);
+		expect(text).toContain("\n- [Course 79](https://a.test/courses/c79)\n");
+		expect(text).not.toContain("Lesson 79a");
+		expect(text.length).toBeLessThan(13_000);
+
+		// One with too many lessons keeps the others' in.
+		const huge = course(1, "", {
+			lessons: Array.from({ length: 300 }, (_, i) => lesson(`${i}x`)),
+		});
+		const rest = await runTutorAction("get_current_page", "{}", {
+			...page(short),
+			courses: async () => [huge, course(2)],
+		});
+		expect(rest).toContain("\n- [Course 1](https://a.test/courses/c1)\n- [Course 2]");
+		expect(rest).toContain("[Lesson 2](https://a.test/courses/c2/l2)");
 	});
 
 	it("says so when there's no transcript", async () => {
@@ -196,7 +226,12 @@ describe("go_to_time", () => {
 describe("a page without a video", () => {
 	const on = (courses: TutorCourse[], text = "All courses\nPick one."): TutorPage => ({
 		courses: async () => courses,
-		content: () => ({ title: "Courses · Academy", url: "https://a.test/courses", text }),
+		content: () => ({
+			title: "Courses · Academy",
+			url: "https://a.test/courses",
+			text,
+			links: [],
+		}),
 	});
 
 	it("gives what the page says, and the courses to choose from with links", async () => {
@@ -220,6 +255,22 @@ describe("a page without a video", () => {
 		// An empty page, and a course list that couldn't be read.
 		const bare = await runTutorAction("get_current_page", "{}", on([], " "));
 		expect(bare.split("\n")).toHaveLength(2);
+	});
+
+	it("says which lessons have a language that the others don't", async () => {
+		const facts = async (lessons: TutorCourse["lessons"]) =>
+			(
+				await runTutorAction("get_current_page", "{}", on([course(1, "", { lessons })]))
+			).match(/^\d+ lessons?.*$/m)?.[0];
+		const both = { audio: ["Hindi", "English"], captions: ["Hindi"] };
+		expect(await facts([lesson("a", both), lesson("b"), lesson("c")])).toBe(
+			'3 lessons, 1:35 in all. Audio: English, Hindi (only in "Lesson a"). Captions: Hindi (only in "Lesson a").',
+		);
+		expect(await facts([lesson("a", both), lesson("b", both)])).toBe(
+			"2 lessons, 1:35 in all. Audio: Hindi, English. Captions: Hindi.",
+		);
+		const most = Array.from({ length: 8 }, (_, i) => lesson(String(i), i ? both : {}));
+		expect(await facts(most)).toContain("Audio: English, Hindi (in 7 of 8 lessons).");
 	});
 
 	it("says which courses give a certificate, and where the learner stands", async () => {
@@ -289,7 +340,8 @@ describe("what comes with every message", () => {
 				'The lesson [Set up](https://a.test/courses/start/up), in the course "Getting started".',
 				"About it: Your first workspace.",
 				'The video is at 0:42 of 1:35, in the chapter "Invite".',
-				"Said around there: Invite your team.",
+				"Just said in it:",
+				"[0:41] Invite your team.",
 			].join("\n"),
 			academy_page: "Set up · Academy",
 			academy_url: "https://a.test/courses/start/up",
@@ -302,10 +354,21 @@ describe("what comes with every message", () => {
 		expect(String(pageData(page(long), at).academy_now).length).toBeLessThan(1_100);
 	});
 
+	it("keeps what was said last when there's a lot of it, and nothing that comes later", () => {
+		const fast = {
+			...long,
+			transcript: long.transcript.map((l) => ({ ...l, t: `${l.t} ${"word ".repeat(40)}` })),
+		};
+		const now = String(pageData(page(fast), at).academy_now);
+		expect(now).toContain("[50:00] Line 600 ");
+		expect(now).not.toContain("[49:30]");
+		expect(now).not.toContain("[50:05]");
+	});
+
 	it("says which other page is open and what it shows, and clears the last video", () => {
 		const home = (text: string): TutorPage => ({
 			courses: async () => [],
-			content: () => ({ title: "Academy", url: "https://a.test/", text }),
+			content: () => ({ title: "Academy", url: "https://a.test/", text, links: [] }),
 		});
 		expect(pageData(home("Learn it.\nStart here."), at)).toMatchObject({
 			academy_now:
@@ -319,6 +382,46 @@ describe("what comes with every message", () => {
 			1_600,
 		);
 	});
+});
+
+it("a page's links come with every message, each once and with what it says", () => {
+	const now = (links: { text: string; url: string }[]) =>
+		String(
+			pageData(
+				{
+					courses: async () => [],
+					content: () => ({
+						title: "Start",
+						url: "https://a.test/c/start",
+						text: "",
+						links,
+					}),
+				},
+				{ title: "", url: "", language: "" },
+			).academy_now,
+		);
+	expect(
+		now([
+			{ text: "Continue", url: "https://a.test/c/start/one" },
+			{ text: "1\nWelcome\n0:33", url: "https://a.test/c/start/one" },
+			{ text: "Ask the tutor", url: "https://a.test/c/start/one" },
+			{ text: `Guide\n${"Long ".repeat(40)}`, url: "https://docs.test/guide" },
+			// Nothing to say, the page itself, and not a page.
+			{ text: " ", url: "https://a.test/c/empty" },
+			{ text: "Lessons", url: "https://a.test/c/start#lessons" },
+			{ text: "Write to us", url: "mailto:hi@a.test" },
+		]).split("\n"),
+	).toEqual([
+		"The page [Start](https://a.test/c/start). It has no video.",
+		"Links on it:",
+		"- 1 · Welcome · 0:33: https://a.test/c/start/one",
+		expect.stringMatching(/^- Guide · Long .{60,75}…: https:\/\/docs\.test\/guide$/),
+	]);
+	const many = now(
+		Array.from({ length: 90 }, (_, i) => ({ text: `Lesson ${i}`, url: `https://a.test/${i}` })),
+	);
+	expect(many.length).toBeLessThan(1_900);
+	expect(many).toMatch(/\nIt has more\. get_current_page gives the link of every course/);
 });
 
 it("the persona names the academy, what's open and every action", () => {

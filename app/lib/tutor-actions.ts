@@ -64,16 +64,20 @@ export function tutorPersona(academyName: string): string {
 What the learner has open right now:
 {{VISITOR_DATA.academy_now}}
 
+What you know:
+- The part above is new with every message, because learners move around. Your earlier answers were right for what was open then: don't correct them, apologize for them or bring them up, unless the learner does.
+- When the part above is enough, answer from it, such as when they ask which page this is.
+- For anything more, call get_current_page first: what a video says, the courses and lessons, their languages and certificates, the learner's progress in any course, or a link that isn't above. Call it too when the part above is empty. Never say that you can't see or tell something before you've called it.
+
 How to answer:
-- The part above is up to date for this message. Earlier messages can be about another page. When it's enough, answer from it, such as when they ask which page this is.
-- For anything more, call get_current_page first: what a video says, the courses and lessons, certificates, the learner's progress, or a link that isn't above. Call it too when the part above is empty. Don't say that you're checking or looking something up. Just answer.
-- In a lesson, answer from the video's details and transcript, in your own words. Use the same names for things as the video does.
-- When the learner says "this", "here" or "that part" in a lesson, they mean the part of the video around where they are. On another page, they mean what the page shows.
+- Begin with the answer itself. Never write what the learner wants, what you have to go on or what you're about to do, such as "The learner wants" or "Let me check".
+- Answer in the language and alphabet of the learner's last message, even when the page or the video is in another one. A question in हिन्दी gets an answer in हिन्दी, and one in Hindi with English letters gets the same back.
+- In a lesson, "this", "here", "this part" and "what they just said" mean only what was just said in the video, which is above. Explain that part alone. Sum up the whole video only when they ask about the whole video. On another page, they mean what the page shows.
+- Answer about a video from its details and transcript, in your own words. Use the same names for things as the video does.
 - Say when the video covers it, such as "at 2:15". When the learner wants to see or hear it, call go_to_time.
 - On a page without a video, help with what the page shows or with choosing a course or lesson. Don't mention that no video is open.
-- When you name a course or lesson, make its name a link. In a list, give each one a short line.
+- When you name a course or lesson, make its name a link to the address given for that same course or lesson, and no other. The address of the open page is only for that page. In a list, give each one a short line.
 - Keep it short: two or three sentences. Give more when they ask for steps, an example, a list or a summary.
-- Answer in the language the learner writes in.
 - Be warm, patient and clear, like a good teacher. If something is hard, explain it in a simpler way.
 - Talk about "the video" and "the page", not about transcripts, tools or data.`;
 }
@@ -116,6 +120,8 @@ const BEFORE = 0.25;
 /** The rest of what's sent, in characters: a page's own text, and the list of courses. */
 const MAX_PAGE_TEXT = 8_000;
 const MAX_COURSES = 12_000;
+/** In a lesson, another course comes without its lessons when they'd go past this. */
+const MAX_BRIEF_LESSONS = 6_000;
 
 /** The transcript lines to send, by index: all of them, or a part that fits. */
 function pickLines(lines: string[], video: TutorVideo, from: number | null): [number, number] {
@@ -191,12 +197,33 @@ function describeLesson(l: TutorCourse["lessons"][number]): string {
 	return `- ${link(l)}${notes.length ? ` (${notes.join(", ")})` : ""}`;
 }
 
+/** Past this many, only how many lessons have a language is said, not which. */
+const MAX_NAMED = 5;
+
+/** What a course can be heard and read in. A language that only some lessons have says which. */
+function describeLanguages({ lessons }: TutorCourse): string[] {
+	return (["audio", "captions"] as const).flatMap((kind) => {
+		const languages = [...new Set(lessons.flatMap((l) => l[kind]))]
+			.map((name) => ({ name, in: lessons.filter((l) => l[kind].includes(name)) }))
+			.sort((a, b) => b.in.length - a.in.length)
+			.map((language) => {
+				if (language.in.length === lessons.length) return language.name;
+				const which =
+					language.in.length > MAX_NAMED
+						? `in ${language.in.length} of ${lessons.length} lessons`
+						: `only in ${language.in.map((l) => `"${l.title}"`).join(", ")}`;
+				return `${language.name} (${which})`;
+			});
+		if (!languages.length) return [];
+		return [`${kind === "audio" ? "Audio" : "Captions"}: ${languages.join(", ")}.`];
+	});
+}
+
 /** A course's length, languages and learning path, on one line. */
 function describeFacts(c: TutorCourse): string {
 	return [
 		`${count(c.lessons.length, "lesson")}${c.durationSec ? `, ${formatClock(c.durationSec)} in all` : ""}.`,
-		...(c.audio.length ? [`Audio: ${c.audio.join(", ")}.`] : []),
-		...(c.captions.length ? [`Captions: ${c.captions.join(", ")}.`] : []),
+		...describeLanguages(c),
 		...(c.path ? [`Learning path: ${c.path}.`] : []),
 	].join(" ");
 }
@@ -210,15 +237,20 @@ function describeCourse(c: TutorCourse): string[] {
 	];
 }
 
-/** The courses as lines, with their summaries and lessons or only by name. */
-function listCourses(courses: TutorCourse[], detail: "full" | "names"): string[] {
+/** A course on one line: its name, and its lessons when they fit in `room`. */
+function describeBriefly(c: TutorCourse, room: number): string {
+	const name = `- ${link(c)}${c.exam ? " (has a certificate)" : ""}`;
+	const full = `${name}: ${c.lessons.map(link).join(", ")}`;
+	return c.lessons.length && full.length <= room ? full : name;
+}
+
+/** The courses as lines, with everything about them or only their names and lessons. */
+function listCourses(courses: TutorCourse[], detail: "full" | "brief"): string[] {
 	const out: string[] = [];
 	let used = 0;
 	for (const [i, c] of courses.entries()) {
 		const lines =
-			detail === "names"
-				? [`- ${link(c)}${c.exam ? " (has a certificate)" : ""}`]
-				: describeCourse(c);
+			detail === "full" ? describeCourse(c) : [describeBriefly(c, MAX_BRIEF_LESSONS - used)];
 		used += lines.join("\n").length;
 		if (used > MAX_COURSES) {
 			out.push(`There are ${courses.length - i} more on the page with all courses.`);
@@ -252,7 +284,8 @@ function describeVideo(video: TutorVideo, from: number | null, courses: TutorCou
 		const current = courses.find((c) => c.open);
 		if (current) out.push("", `This course: ${describeFacts(current)}`, describeExam(current));
 		const others = courses.filter((c) => !c.open);
-		if (others.length) out.push("", "Other courses:", ...listCourses(others, "names"));
+		if (others.length)
+			out.push("", "Other courses and their lessons:", ...listCourses(others, "brief"));
 	}
 	if (video.chapters.length)
 		out.push(
@@ -292,14 +325,19 @@ export type TutorPage = {
 			seek: (seconds: number) => boolean;
 	  }
 	/** A page without a video: whatever it says, so new kinds of pages need nothing here. */
-	| { content: () => { title: string; url: string; text: string } }
+	| { content: () => TutorPageContent }
 );
 
+export interface TutorPageContent {
+	title: string;
+	url: string;
+	text: string;
+	/** Every link the learner sees on it, with all of its text. */
+	links: { text: string; url: string }[];
+}
+
 /** The answer to get_current_page where there's no video. */
-function describeContent(
-	page: { title: string; url: string; text: string },
-	courses: TutorCourse[],
-): string {
+function describeContent(page: TutorPageContent, courses: TutorCourse[]): string {
 	const text = page.text.trim();
 	return [
 		`The learner is on this page: ${link(page)}`,
@@ -319,6 +357,8 @@ function describeContent(
 
 /** How much of a page, and of what's being said in the video, comes with every message. */
 const MAX_NOW_PAGE = 1_500;
+const MAX_NOW_LINKS = 1_600;
+const MAX_LINK_TEXT = 80;
 const MAX_NOW_SPEECH = 800;
 
 /**
@@ -348,23 +388,56 @@ const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0,
 
 function describeMoment(video: TutorVideo, url: string): string {
 	const chapter = video.chapters.findLast((c) => c.startSec <= video.timeSec);
-	const speech = video.transcript
-		.filter((l) => l.s >= video.timeSec - 30 && l.s <= video.timeSec + 10)
-		.map((l) => l.t)
-		.join(" ");
+	// The line that has just begun counts too: the time is a moment behind.
+	const said = video.transcript
+		.filter((l) => l.s >= video.timeSec - 30 && l.s <= video.timeSec + 3)
+		.map((l) => `[${formatClock(l.s)}] ${l.t}`);
+	// The newest lines are what "this" is about, so the oldest go first.
+	while (said.length > 1 && said.join("\n").length > MAX_NOW_SPEECH) said.shift();
 	return [
 		`The lesson ${link({ title: video.lessonTitle, url })}, in the course "${video.courseTitle}".`,
 		...(video.description ? [`About it: ${video.description}`] : []),
 		`The video is at ${formatClock(video.timeSec)}${video.durationSec ? ` of ${formatClock(video.durationSec)}` : ""}${chapter ? `, in the chapter "${chapter.title}"` : ""}.`,
-		...(speech ? [`Said around there: ${cut(speech, MAX_NOW_SPEECH)}`] : []),
+		...(said.length ? ["Just said in it:", cut(said.join("\n"), MAX_NOW_SPEECH)] : []),
 	].join("\n");
 }
 
-function describeOpen(page: Extract<TutorPage, { content: unknown }>): string {
-	const { title, url, text } = page.content();
+/**
+ * Where the page's links go, so the chatbot can link to a course or lesson that's on it. A card is
+ * one link with several lines, and a page can link to a lesson more than once: the fullest text says
+ * best what it is.
+ */
+function describeLinks({ url, links }: TutorPageContent): string[] {
+	const here = url.split("#")[0];
+	const found = new Map<string, string>();
+	for (const l of links) {
+		const text = l.text.trim().replace(/\s*\n\s*/g, " · ");
+		if (!text || !/^https?:/.test(l.url) || l.url.split("#")[0] === here) continue;
+		if (text.length > (found.get(l.url)?.length ?? 0)) found.set(l.url, text);
+	}
+	const lines = [...found].map(([to, text]) => `- ${cut(text, MAX_LINK_TEXT)}: ${to}`);
+	const fit: string[] = [];
+	for (const line of lines) {
+		if (fit.join("\n").length + line.length > MAX_NOW_LINKS) break;
+		fit.push(line);
+	}
+	if (!fit.length) return [];
 	return [
-		`The page ${link({ title, url })}. It has no video.`,
-		...(text.trim() ? [`What it shows: ${cut(text.trim(), MAX_NOW_PAGE)}`] : []),
+		"Links on it:",
+		...fit,
+		...(fit.length < lines.length
+			? ["It has more. get_current_page gives the link of every course and lesson."]
+			: []),
+	];
+}
+
+function describeOpen(page: Extract<TutorPage, { content: unknown }>): string {
+	const content = page.content();
+	const text = content.text.trim();
+	return [
+		`The page ${link(content)}. It has no video.`,
+		...(text ? [`What it shows: ${cut(text, MAX_NOW_PAGE)}`] : []),
+		...describeLinks(content),
 	].join("\n");
 }
 

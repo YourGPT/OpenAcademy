@@ -1,12 +1,13 @@
 import { createMessageBatch } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
 	courses,
 	courseTranslations,
 	examAttempts,
 	examQuestions,
+	lessonMedia,
 	lessons,
 	progress,
 } from "../db/schema";
@@ -283,13 +284,36 @@ describe("exam and certificate", () => {
 	});
 
 	it("tells the tutor about the exam, and never its questions", async () => {
-		expect(await tutorKnows(learner)).toMatchObject({
+		// Only one lesson has Hindi, and the tutor hears of it.
+		const added = await db
+			.insert(lessonMedia)
+			.values(
+				(["audio", "captions"] as const).map((kind) => ({
+					lessonId: lessonIds[0],
+					locale: "hi",
+					kind,
+					key: `lessons/x/${kind}.hi`,
+				})),
+			)
+			.returning();
+		const known = await tutorKnows(learner);
+		await db.delete(lessonMedia).where(
+			inArray(
+				lessonMedia.id,
+				added.map((m) => m.id),
+			),
+		);
+		expect(known).toMatchObject({
 			title: "Launch your first AI agent",
 			durationSec: 1200,
-			audio: ["English"],
 			lessons: [
-				{ slug: "lesson-1", watched: true },
-				{ slug: "lesson-2", watched: true },
+				{
+					slug: "lesson-1",
+					watched: true,
+					audio: ["English", "हिन्दी"],
+					captions: ["हिन्दी"],
+				},
+				{ slug: "lesson-2", watched: true, audio: ["English"], captions: [] },
 			],
 			exam: {
 				status: "ready",

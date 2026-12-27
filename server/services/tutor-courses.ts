@@ -36,6 +36,9 @@ export interface TutorLessonInfo {
 	watched: boolean;
 	/** Where the learner stopped, or 0. */
 	positionSec: number;
+	/** Names of the languages it can be heard and read in. */
+	audio: string[];
+	captions: string[];
 }
 
 export interface TutorExamInfo
@@ -63,9 +66,6 @@ export interface TutorCourseInfo {
 	/** The learning path it's in. */
 	path: string | null;
 	durationSec: number;
-	/** Names of the languages every lesson can be heard or read in. */
-	audio: string[];
-	captions: string[];
 	lessons: TutorLessonInfo[];
 	/** The exam that gives the certificate, when learners can take one. */
 	exam: TutorExamInfo | null;
@@ -184,18 +184,6 @@ export async function tutorCourses(
 					mode,
 				).hidden,
 		);
-		const everyLesson = (has: (l: (typeof own)[number], code: string) => boolean) =>
-			names(
-				[
-					...new Set(
-						own.flatMap((l) => [
-							l.originalLocale,
-							...media.get(l.id)!.audio,
-							...media.get(l.id)!.captions,
-						]),
-					),
-				].filter((code) => own.every((l) => has(l, code))),
-			);
 		const exam = examRows.find((e) => e.courseId === c.id);
 		const cert = certs.find((x) => x.courseId === c.id);
 		const state = examStanding(
@@ -219,10 +207,6 @@ export async function tutorCourses(
 			summary: c.summary ?? "",
 			path: paths.find((p) => p.slug === c.pathSlug)?.title ?? null,
 			durationSec: own.reduce((sum, l) => sum + (l.durationSec ?? 0), 0),
-			audio: everyLesson(
-				(l, code) => code === l.originalLocale || media.get(l.id)!.audio.includes(code),
-			),
-			captions: everyLesson((l, code) => media.get(l.id)!.captions.includes(code)),
 			lessons: own.map((l) => {
 				const p = watched.get(l.id);
 				return {
@@ -238,6 +222,8 @@ export async function tutorCourses(
 					durationSec: l.durationSec,
 					watched: Boolean(p?.completedAt),
 					positionSec: p && !p.completedAt ? p.positionSec : 0,
+					audio: names([...new Set([l.originalLocale, ...media.get(l.id)!.audio])]),
+					captions: names(media.get(l.id)!.captions),
 				};
 			}),
 			exam:
