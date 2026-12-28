@@ -38,7 +38,9 @@ import {
 	getUpload,
 	isLost,
 	isMaking,
+	isRetired,
 	publishUpload,
+	renewLink,
 	type SpeechInput,
 	slugify,
 	startUpload,
@@ -64,6 +66,12 @@ content.use("/lessons/:id", lessonParam);
 content.use("/lessons/:id/*", lessonParam);
 content.use("/uploads/:id", uploadParam);
 content.use("/uploads/:id/*", uploadParam);
+// An old tab can still have a replaced video open: what it sends would be lost.
+content.use("/uploads/:id/*", async (c, next) => {
+	if (c.req.method !== "GET" && (await isRetired(c.get("db"), c.req.param("id"))))
+		return apiError(c, 409, "upload_replaced");
+	await next();
+});
 
 const VISIBILITIES = ["public", "link", "hidden"] as const;
 const STATUSES = ["draft", "review", "published"] as const;
@@ -385,6 +393,16 @@ content.put("/uploads/:id/file", requirePermission("videos.publish"), async (c) 
 	return c.json({ ok: true });
 });
 
+/** A new link for a file or part that's still to be sent, because the first ones run out. */
+content.post("/uploads/:id/link", requirePermission("videos.publish"), async (c) => {
+	const upload = await getUpload(c.get("db"), c.req.param("id"));
+	if (!upload) return apiError(c, 404, "not_found");
+	const body = await readJson<{ path: string; part: number | null }>(c);
+	const part = body?.part == null ? null : Number(body.part);
+	const url = await renewLink(c.env, upload, String(body?.path ?? ""), part);
+	return url ? c.json({ ok: true, url }) : apiError(c, 400, "unknown_file");
+});
+
 content.post("/uploads/:id/complete", requirePermission("videos.publish"), async (c) => {
 	const db = c.get("db");
 	const id = c.req.param("id");
@@ -604,8 +622,11 @@ content.post("/uploads/:id/publish", requirePermission("videos.publish"), async 
 		replaceLessonId: body.replaceLessonId ? String(body.replaceLessonId) : null,
 		noSpeech: body.noSpeech === true,
 	});
-	if (!result.ok)
-		return apiError(c, result.error.endsWith("not_found") ? 404 : 400, result.error);
+	if (!result.ok) {
+		const conflict = result.error === "upload_replaced" || result.error === "lesson_changed";
+		const code = result.error.endsWith("not_found") ? 404 : conflict ? 409 : 400;
+		return apiError(c, code, result.error);
+	}
 	const { status } = result;
 	if (result.firstPublish) await announceVideo(c.env, result.lessonId);
 	// With Stream on, the published video is copied there; it plays from R2 until it's ready.

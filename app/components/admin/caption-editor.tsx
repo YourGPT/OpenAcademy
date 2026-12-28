@@ -146,7 +146,9 @@ export function useCaptions(input: {
 			toast.error(
 				error instanceof ApiError && error.code === "captions_in_progress"
 					? "The captions are still being made."
-					: "Couldn't save the captions.",
+					: error instanceof ApiError && error.code === "upload_replaced"
+						? "This video was replaced or deleted in the meantime, so nothing was saved. Open it again from its course."
+						: "Couldn't save the captions.",
 			);
 			return false;
 		} finally {

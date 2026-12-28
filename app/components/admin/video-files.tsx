@@ -42,6 +42,8 @@ const FILE_ERRORS: Record<string, string> = {
 	files_missing: "The file didn't arrive. Try again.",
 	not_found: "This has changed in the meantime. Reload the page.",
 	captions_in_progress: "The captions are still being made.",
+	upload_replaced:
+		"This video was replaced or deleted in the meantime. Open it again from its course.",
 };
 
 /** Something the admin should read as it is. */
@@ -111,6 +113,7 @@ export function useVideoFiles(uploadId: string): VideoFiles {
 				body: { ...input, name: file.name, size: file.size, label, durationSec },
 			});
 			const parts = await sendFiles(
+				uploadId,
 				[target],
 				() => file,
 				(sent) => report(sent / file.size),

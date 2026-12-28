@@ -7,7 +7,7 @@ import { can } from "@server/lib/permissions";
 import { formatClock, parseClock } from "@server/lib/vtt";
 import { captionProgress } from "@server/services/captions";
 import { getCourse, getLesson, listCourses } from "@server/services/catalog";
-import { fileKey, getUpload, readDetails } from "@server/services/uploads";
+import { fileKey, getUpload, isRetired, lessonUpload, readDetails } from "@server/services/uploads";
 import {
 	ArrowDown,
 	ArrowUp,
@@ -21,7 +21,7 @@ import {
 	TriangleAlert,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { data, Link, useNavigate } from "react-router";
+import { data, Link, redirect, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { buttonClass, PageTitle, Pill } from "@/components/admin/bits";
 import { CaptionEditor, useCaptions } from "@/components/admin/caption-editor";
@@ -44,6 +44,14 @@ import { cn } from "@/lib/utils";
 import type { Route } from "./+types/review";
 import { Steps } from "./upload";
 
+const PUBLISH_ERRORS: Record<string, string> = {
+	captions_needed: "Add the captions first, or say that nobody speaks in this video.",
+	upload_replaced:
+		"This video was replaced or deleted in the meantime, so nothing was saved. Open it again from its course.",
+	lesson_changed:
+		"The video you're replacing changed in the meantime, so nothing was saved. Reload the page and try again.",
+};
+
 /** How long the links in a copied prompt work. */
 const PROMPT_HOURS = 24;
 
@@ -56,6 +64,11 @@ export async function loader({ params, request, context }: Route.LoaderArgs) {
 	const m = upload.manifest;
 	if (upload.courseId && !canReachCourse(session?.user, upload.courseId))
 		throw data(null, { status: 403 });
+	// An old link to a video that was replaced opens the one the lesson has now.
+	if (await isRetired(db, upload.id)) {
+		const now = upload.lessonId ? await lessonUpload(db, upload.lessonId) : null;
+		throw now ? redirect(`/admin/uploads/${now}`) : data(null, { status: 404 });
+	}
 	const courses = inScope(session?.user, await listCourses(db, "en"), (c) => c.id);
 	const replaceId = new URL(request.url).searchParams.get("replace");
 	const course = upload.courseId ? await getCourse(db, { id: upload.courseId }, "en") : null;
@@ -440,11 +453,9 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 			navigate(`/admin/courses/${courseId}?saved=${res.lessonId}`);
 		} catch (error) {
 			toast.error(
-				error instanceof ApiError && error.code === "captions_needed"
-					? "Add the captions first, or say that nobody speaks in this video."
-					: error instanceof ApiError
-						? `Couldn't publish (${error.code}).`
-						: "Couldn't publish.",
+				error instanceof ApiError
+					? (PUBLISH_ERRORS[error.code] ?? `Couldn't publish (${error.code}).`)
+					: "Couldn't publish.",
 			);
 			setBusy(false);
 		}

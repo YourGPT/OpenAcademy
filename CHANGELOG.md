@@ -143,6 +143,13 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - The list of issued certificates has pages and a total, and its CSV has every certificate. Both stopped at 500 ([#21](https://github.com/YourGPT/OpenAcademy/issues/21)).
 - Language addresses and the way back after signing in always stay on the academy's own site ([#19](https://github.com/YourGPT/OpenAcademy/issues/19)).
 
+### Fixes from the code review
+
+- A tab that still has a replaced or deleted video open can't save it any more. It used to put the lesson back on files that were gone, and delete the new video's too. The page says what happened, and an old link opens the video the lesson has now.
+- Uploads can take longer than 15 minutes: each file, and each part of a large one, gets a new link when it needs one. One that doesn't arrive is sent again, up to five times, so a short break in the connection doesn't end the upload.
+- When Email Sending's daily limit is reached, the emails that are left wait and go out once the limit allows more, instead of failing for good. The hourly job now sends up to 1,000 waiting emails at a time.
+- Cloudflare's build no longer stops at `package-lock.json` after an update, or after `npm install` with npm 11. An unused package is gone, and `package.json` names the npm version to build with.
+
 ## 1.2.1 (unreleased): fixes from the UI test pass
 
 - Switching language from the account menu after signing in on the home page went to `/es/_` and an error page. Data requests for `/` and other paths ending in a slash (`/_.data`) are now read correctly, and the switch uses the address bar.

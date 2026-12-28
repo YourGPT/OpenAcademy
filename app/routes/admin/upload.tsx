@@ -197,6 +197,7 @@ export default function Upload({ loaderData }: Route.ComponentProps) {
 			setToSend(started.targets.reduce((sum, t) => sum + t.size, 0));
 			setPhase("uploading");
 			const parts = await sendFiles(
+				started.uploadId,
 				started.targets,
 				(path) => byPath.get(path),
 				setSent,

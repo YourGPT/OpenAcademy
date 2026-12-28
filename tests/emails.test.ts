@@ -65,6 +65,8 @@ function mailbox(
 ) {
 	const sent: Sent[] = [];
 	const jobs: { kind: string; emailId?: string; lessonId?: string }[] = [];
+	/** The size of each batch. A real queue takes 100 messages at most. */
+	const batches: number[] = [];
 	const box = {
 		...env,
 		SITE_URL: siteUrl,
@@ -77,8 +79,10 @@ function mailbox(
 		},
 		JOBS: {
 			send: async (m: (typeof jobs)[0]) => void jobs.push(m),
-			sendBatch: async (list: { body: (typeof jobs)[0] }[]) =>
-				void jobs.push(...list.map((m) => m.body)),
+			sendBatch: async (list: { body: (typeof jobs)[0] }[]) => {
+				batches.push(list.length);
+				jobs.push(...list.map((m) => m.body));
+			},
 		},
 	} as unknown as AppEnv;
 	/** Runs what's queued, and returns the message ids to try again. */
@@ -98,7 +102,7 @@ function mailbox(
 		await queue(batch, box);
 		return retried;
 	};
-	return { env: box, sent, jobs, run };
+	return { env: box, sent, jobs, batches, run };
 }
 
 function render(
@@ -464,6 +468,62 @@ describe("the email module", () => {
 		);
 		await welcomeLearner(blocked.env, db, await person("blocked@academy.test"));
 		expect(await deliver(blocked.env, db, blocked.jobs[0].emailId!)).toBe("failed");
+	});
+
+	it("at the daily limit the rest wait, and go out when there's room again", async () => {
+		let room = 2;
+		const full = Object.assign(new Error("Daily limit exceeded"), {
+			code: "E_DAILY_LIMIT_EXCEEDED",
+		});
+		const box = mailbox(() => (room-- > 0 ? null : full));
+		for (let i = 0; i < 5; i++)
+			await welcomeLearner(box.env, db, await person(`limit${i}@academy.test`));
+		// Trying again in a minute can't help, so the queue isn't asked to.
+		expect(await box.run()).toEqual([]);
+		expect(box.sent).toHaveLength(2);
+		const waiting = async () =>
+			(await rowsOf("welcome")).filter((r) => r.status === "queued" && r.vars);
+		expect(await waiting()).toHaveLength(3);
+		expect((await waiting())[0].error).toContain("daily email limit");
+
+		// Still full, for longer than an email's four tries.
+		const later = async (hours: number) => {
+			await sweepEmails(box.env, db, Date.now() + hours * 3600_000);
+			return box.run();
+		};
+		for (let hour = 1; hour <= 6; hour++) expect(await later(hour)).toEqual([]);
+		expect((await waiting()).map((r) => r.attempts)).toEqual([0, 0, 0]);
+
+		room = 10;
+		await later(7);
+		expect(new Set(box.sent.map((m) => m.to)).size).toBe(5);
+		expect(box.sent).toHaveLength(5);
+		expect(await waiting()).toHaveLength(0);
+	});
+
+	it("sending too fast is tried again soon, and doesn't use up an email's tries", async () => {
+		let busy = true;
+		const box = mailbox(() => (busy ? new Error("E_RATE_LIMIT_EXCEEDED") : null));
+		await welcomeLearner(box.env, db, await person("fast@academy.test"));
+		const id = box.jobs[0].emailId!;
+		for (let i = 0; i < 6; i++) expect(await deliver(box.env, db, id)).toBe("queued");
+		busy = false;
+		expect(await deliver(box.env, db, id)).toBe("sent");
+	});
+
+	it("the hourly job takes more than one batch of waiting emails", async () => {
+		const box = mailbox();
+		const rows = Array.from({ length: 230 }, (_, i) => ({
+			kind: "welcome",
+			dedupeKey: `backlog:${i}`,
+			email: `backlog${i}@academy.test`,
+			vars: {},
+		}));
+		for (let i = 0; i < rows.length; i += 10)
+			await db.insert(emailSends).values(rows.slice(i, i + 10));
+		await sweepEmails(box.env, db, Date.now() + 3600_000);
+		expect(new Set(box.jobs.map((j) => j.emailId)).size).toBe(230);
+		expect(Math.max(...box.batches)).toBeLessThanOrEqual(100);
 	});
 
 	it("the hourly job picks up lost messages, and never resends a half-sent one", async () => {
