@@ -421,16 +421,7 @@ content.post("/uploads/:id/publish", requirePermission("videos.publish"), async 
 	});
 	if (!result.ok)
 		return apiError(c, result.error.endsWith("not_found") ? 404 : 400, result.error);
-	const tutor = await getSetting(db, "tutor");
 	if (result.firstPublish) await announceVideo(c.env, result.lessonId);
-	if (status === "published" && tutor.syncCaptions && c.env.YOURGPT_API_KEY && tutor.projectUid) {
-		await c.env.JOBS.send({
-			kind: "caption-sync",
-			lessonId: result.lessonId,
-			runId: crypto.randomUUID(),
-			queuedAt: Date.now(),
-		});
-	}
 	// With Stream on, the published video is copied there; it plays from R2 until it's ready.
 	await copyToStreamIfOn(c.env, db, result.lessonId, siteOrigin(c.env, c.req.raw));
 	await audit(db, c.get("session")!.user.id, "lesson.publish", result.lessonId, { status });

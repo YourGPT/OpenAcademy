@@ -125,3 +125,10 @@
 		cursor: pointer;
 	}
 }
+
+/* Room under the footer, so the chat bubble doesn't cover its last line. Wider screens have it beside. */
+@media (max-width: 1400px) {
+	footer:has(+ .site-chat) {
+		padding-bottom: 4.5rem;
+	}
+}

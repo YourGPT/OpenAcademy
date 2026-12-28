@@ -34,6 +34,11 @@ export default defineConfig({
 		__GITHUB_REPO__: JSON.stringify(readGitHubRepo()),
 		__MISSING_WORKFLOW__: JSON.stringify(readMissingWorkflow()),
 	},
+	// Finds every package at the start. Found later, one makes the page reload, which loses what was
+	// typed, such as in the setup wizard on a fresh copy.
+	optimizeDeps: {
+		entries: ["app/**/*.{ts,tsx}"],
+	},
 	server: {
 		port: 5173,
 	},

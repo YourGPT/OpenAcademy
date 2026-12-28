@@ -342,13 +342,13 @@ describe("the email module", () => {
 	});
 
 	it("shares its switches with the older settings", async () => {
-		expect((await set("tutor-handoff", false)).status).toBe(200);
-		expect((await getSetting(db, "notifications")).handoff).toBe(false);
+		expect((await set("upload-ready", false)).status).toBe(200);
+		expect((await getSetting(db, "notifications")).upload).toBe(false);
 		expect((await set("call-booked", false)).status).toBe(200);
 		expect((await getSetting(db, "booking")).emailInvitees).toBe(false);
-		await set("tutor-handoff", true);
+		await set("upload-ready", true);
 		await set("call-booked", true);
-		expect((await getSetting(db, "notifications")).handoff).toBe(true);
+		expect((await getSetting(db, "notifications")).upload).toBe(true);
 	});
 
 	it("sends an edited template in the learner's language, then the default after a reset", async () => {
@@ -646,24 +646,6 @@ describe("the email module", () => {
 		expect(box.sent[1].text).toContain("video.mp4 is missing");
 	});
 
-	it("a handoff is still recorded when its email is off", async () => {
-		await set("tutor-handoff", false);
-		const learner = await signIn("asks@academy.test");
-		const ask = () =>
-			call("/tutor/handoff", { cookie: learner, body: { question: "Is anyone there?" } });
-		expect(await json(await ask())).toMatchObject({ ok: true, delivered: false });
-		expect(await rowsOf("tutor-handoff")).toHaveLength(0);
-		await set("tutor-handoff", true);
-		await ask();
-		await ask();
-		const rows = await rowsOf("tutor-handoff");
-		expect(rows).toHaveLength(1);
-		expect(rows[0]).toMatchObject({
-			email: "team@academy.test",
-			replyTo: "asks@academy.test",
-		});
-	});
-
 	it("refuses content over a limit instead of cutting it", async () => {
 		const save = (doc: EmailDoc) =>
 			call("/admin/emails/welcome/template", { method: "PUT", cookie: owner, body: { doc } });
@@ -702,30 +684,6 @@ describe("the email module", () => {
 		});
 		expect(res.status).toBe(422);
 		expect(await getSetting(db, "emails.brand")).toEqual(before);
-	});
-
-	it("a handoff says it was delivered only when its email went out", async () => {
-		const cookie = await signIn("handoff@academy.test");
-		const ask = async (box: ReturnType<typeof mailbox>, question: string) => {
-			const res = await worker.fetch(
-				new Request(`${ORIGIN}/api/tutor/handoff`, {
-					method: "POST",
-					headers: { "content-type": "application/json", cookie, origin: ORIGIN },
-					body: JSON.stringify({ question }),
-				}) as Request<unknown, IncomingRequestCfProperties>,
-				box.env,
-				createExecutionContext(),
-			);
-			expect(res.status).toBe(200);
-			return (await json<{ delivered: boolean }>(res)).delivered;
-		};
-		const down = mailbox(() => new Error("E_RECIPIENT_SUPPRESSED"));
-		expect(await ask(down, "First?")).toBe(false);
-		expect(await ask(down, "First?")).toBe(false);
-		const up = mailbox();
-		expect(await ask(up, "Second?")).toBe(true);
-		expect(await ask(up, "Second?")).toBe(true);
-		expect(up.sent).toHaveLength(1);
 	});
 
 	it("says which team invites didn't go out", async () => {

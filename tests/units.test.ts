@@ -98,8 +98,8 @@ describe("languages", () => {
 	});
 });
 
-describe("tutor widget code", () => {
-	it("finds the widget ID in the pasted code", () => {
+describe("tutor widget ID", () => {
+	it("takes the ID alone or finds it in the pasted install code", () => {
 		expect(
 			parseWidgetId(
 				'<script src="https://widget.yourgpt.ai/script.js" id="yourgpt-chatbot" data-widget="w-123"></script>',

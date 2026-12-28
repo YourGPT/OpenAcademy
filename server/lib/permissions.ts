@@ -17,7 +17,7 @@ export const ROLE_DESCRIPTIONS: Record<Role, string> = {
 	owner: "Everything.",
 	admin: "Everything except ownership and deploy settings.",
 	editor: "Videos, chapters, languages and exams. All courses or some.",
-	support: "Learners, tutor handoffs and certificates.",
+	support: "Learners, what they ask the tutor, and certificates.",
 	viewer: "Reports and exports. Can't change anything.",
 };
 
@@ -41,7 +41,8 @@ export const PERMISSIONS = {
 	"certificates.revoke": ["owner", "admin", "support"],
 	/** See learners and their progress (editors: their courses). */
 	"learners.view": ALL,
-	"tutor.handoffs": ["owner", "admin", "support"],
+	/** The Course tutor page, with what learners asked (editors: their courses). */
+	"tutor.view": ["owner", "admin", "editor", "support"],
 	"tutor.edit": CONTENT,
 	"audiences.manage": MANAGERS,
 	"share.manage": MANAGERS,
