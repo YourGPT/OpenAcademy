@@ -97,28 +97,14 @@ setup.post("/logo", async (c) => {
 
 setup.post("/chatbot", async (c) => {
 	if (!canConfigure(c)) return apiError(c, 403, "forbidden");
-	const body = await readJson<{ widgetCode: string | null }>(c);
+	const body = await readJson<{ widgetId: string | null }>(c);
 	if (!body) return apiError(c, 400, "invalid_body");
-	const code = body.widgetCode ? String(body.widgetCode).slice(0, 5000) : "";
+	const typed = String(body.widgetId ?? "").slice(0, 5000);
+	const widgetId = parseWidgetId(typed);
+	if (typed.trim() && !widgetId) return apiError(c, 422, "widget_id_not_found");
 	const db = c.get("db");
 	const current = await getSetting(db, "tutor");
-	if (!code.trim()) {
-		await setSetting(
-			db,
-			"tutor",
-			{ ...current, widgetId: null, widgetCode: null },
-			c.get("session")!.user.id,
-		);
-		return c.json({ ok: true, widgetId: null });
-	}
-	const widgetId = parseWidgetId(code);
-	if (!widgetId) return apiError(c, 422, "widget_id_not_found");
-	await setSetting(
-		db,
-		"tutor",
-		{ ...current, widgetId, widgetCode: code },
-		c.get("session")!.user.id,
-	);
+	await setSetting(db, "tutor", { ...current, widgetId }, c.get("session")!.user.id);
 	return c.json({ ok: true, widgetId });
 });
 

@@ -52,7 +52,7 @@ export async function loader({ context }: Route.LoaderArgs) {
 const INVITE_ROLES: { id: Role; body: string }[] = [
 	{ id: "admin", body: "Everything except ownership and deploy settings." },
 	{ id: "editor", body: "Videos, chapters, languages and exams. All courses or some." },
-	{ id: "support", body: "Learners, tutor handoffs and certificates." },
+	{ id: "support", body: "Learners, what they ask the tutor, and certificates." },
 	{ id: "viewer", body: "Reports and exports. Can't change anything." },
 ];
 
@@ -67,7 +67,7 @@ const GRID: [string, Cell[]][] = [
 	["Exams and certificate design", [Y(), Y(), Y("Their courses"), N, N]],
 	["Revoke certificates", [Y(), Y(), N, Y(), N]],
 	["See learners and their progress", [Y(), Y(), Y(), Y(), Y()]],
-	["Answer tutor handoffs", [Y(), Y(), N, Y(), N]],
+	["See what learners ask the tutor", [Y(), Y(), Y("Their courses"), Y(), N]],
 	["Audiences, exports and share links", [Y(), Y(), N, N, Y("Export only")]],
 	["Pages, sections and assets", [Y(), Y(), Y(), N, N]],
 	["Code components and custom code", [Y(), Y(), N, N, N]],
@@ -157,7 +157,7 @@ export default function TeamSettings({ loaderData: d }: Route.ComponentProps) {
 							"No courses"
 					: "All courses";
 			case "support":
-				return "Learners and tutor handoffs";
+				return "Learners, tutor questions and certificates";
 			default:
 				return "Reports only";
 		}

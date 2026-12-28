@@ -11,7 +11,6 @@ export type AppEnv = Omit<Env, "SESSION_SECRET" | "R2_ACCOUNT_ID" | "TURNSTILE_S
 	R2_SECRET_ACCESS_KEY?: string;
 	/** smtp://user:pass@host:587 (STARTTLS) or smtps://user:pass@host:465 (TLS). */
 	SMTP_URL?: string;
-	YOURGPT_API_KEY?: string;
 	STREAM_API_TOKEN?: string;
 	TURNSTILE_SITE_KEY?: string;
 	TURNSTILE_SECRET?: string;

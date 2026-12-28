@@ -63,7 +63,7 @@ export interface CourseSummary {
 	translatedLocales: string[];
 }
 
-const mediaColumns = {
+export const mediaColumns = {
 	lessonId: lessonMedia.lessonId,
 	kind: lessonMedia.kind,
 	locale: lessonMedia.locale,
@@ -76,7 +76,7 @@ async function mediaByLesson(db: Db, lessonIds: string[]) {
 	return groupMedia(lessonIds, rows);
 }
 
-function groupMedia(
+export function groupMedia(
 	lessonIds: string[],
 	rows: Pick<typeof lessonMedia.$inferSelect, "lessonId" | "kind" | "locale">[],
 ) {
@@ -354,9 +354,6 @@ export async function getLesson(db: Db, lessonId: string, locale: string) {
 		})),
 		transcripts: Object.fromEntries(
 			tr.filter((x) => x.transcript).map((x) => [x.locale, x.transcript!]),
-		),
-		questions: Object.fromEntries(
-			tr.filter((x) => x.questions?.length).map((x) => [x.locale, x.questions!]),
 		),
 	};
 }

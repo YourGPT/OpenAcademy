@@ -13,6 +13,8 @@ export interface SiteInfo {
 	/** For dark backgrounds; falls back to the logo. */
 	logoDarkUrl: string | null;
 	faviconUrl: string | null;
+	/** The YourGPT chatbot that is the tutor, and whether it gets session data. */
+	tutor: { widgetId: string | null; sendContext: boolean };
 	/** Languages learners can pick, default first. */
 	locales: Locale[];
 	defaultLocale: Locale;
@@ -28,6 +30,7 @@ export async function getSiteInfo(db: Db): Promise<SiteInfo> {
 			"branding.logoKey",
 			"branding.logoDarkKey",
 			"branding.faviconKey",
+			"tutor",
 		]),
 		db.select().from(languages).orderBy(asc(languages.position)).all(),
 	]);
@@ -55,6 +58,10 @@ export async function getSiteInfo(db: Db): Promise<SiteInfo> {
 		faviconUrl: stored["branding.faviconKey"]
 			? `/files/${stored["branding.faviconKey"]}`
 			: null,
+		tutor: {
+			widgetId: stored.tutor.widgetId,
+			sendContext: stored.tutor.sendContext,
+		},
 		locales,
 		defaultLocale,
 	};

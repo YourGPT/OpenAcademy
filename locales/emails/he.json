@@ -87,12 +87,6 @@
 			"subject": "לפני השיחה: {guest}",
 			"body": "התקבל טופס \"לפני השיחה\" מ-{guest} ({guestEmail}).\n\nשיחה: {when}\n\nנושאים: {topics}\n\nגודל הצוות: {teamSize}\n\nהערה: {note}"
 		},
-		"tutor-handoff": {
-			"subject": "{academy}: בקשה לדבר עם נציג אנושי",
-			"body": "התקבלה בקשה מ-{learner} לדבר עם נציג אנושי.",
-			"quote": "{question}",
-			"note": "סרטון: {video}\n\nכדי לענות, השיבו לאימייל הזה."
-		},
 		"upload-ready": {
 			"subject": "מוכן לבדיקה: {folder}",
 			"body": "התיקייה {folder} נבדקה ומוכנה לסקירה.\n\nקורס: {course}",

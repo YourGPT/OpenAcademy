@@ -74,11 +74,6 @@ const NOTIFICATIONS = [
 		body: "Such as captions in the original language.",
 	},
 	{
-		id: "handoff",
-		title: "A learner asks to talk to a person",
-		body: "Goes to the tutor's handoff email, or the contact email.",
-	},
-	{
 		id: "weekly",
 		title: "Weekly summary",
 		body: "Learners, videos watched and top questions, on Monday mornings.",

@@ -287,7 +287,7 @@ export function SiteHeader({ wide = false }: { wide?: boolean }) {
 	) : null;
 
 	return (
-		<div className={cn(h.sticky && "sticky top-0 z-40")}>
+		<div data-site-header className={cn(h.sticky && "sticky top-0 z-40")}>
 			{announcement ? (
 				<div className="flex min-h-[38px] items-center justify-center gap-2 bg-primary px-4 py-1.5 text-center text-[13px] font-medium text-primary-foreground">
 					{h.announcementLink ? (

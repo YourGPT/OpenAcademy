@@ -31,7 +31,7 @@ An open-source video academy with an AI tutor beside every lesson. It runs entir
     | `TURNSTILE_SITE_KEY` | Optional. Turnstile's public key, to stop bots on the sign-in form.             |
 
 3. The button creates everything in your account: the Worker, a D1 database, an R2 bucket, a KV namespace, a job queue and its dead-letter queue, and an hourly cron. Its deploy step runs `npm run deploy`, which applies the database migrations, deploys the Worker and makes `SESSION_SECRET` for you.
-4. Open your academy. The setup wizard checks the deploy, emails a code to `ADMIN_EMAIL`, then asks for the academy's name, template, languages and your YourGPT chatbot.
+4. Open your academy. The setup wizard checks the deploy, emails a code to `ADMIN_EMAIL`, then asks for the academy's name, template (with a live preview of each), languages and your YourGPT chatbot's widget ID.
 
 If the code doesn't arrive, open **Workers & Pages › yourgpt-academy › Logs** in the Cloudflare dashboard. While no email sender works, the code is written there.
 
@@ -49,8 +49,8 @@ Cloudflare measures real traffic first, so it can take about 15 minutes to have 
 
 Admins upload videos from their browser straight to R2, through links that work for 15 minutes. The Deploy button can't create the R2 API token this needs, so add it yourself:
 
-1. In the Cloudflare dashboard, open **R2 › Manage API tokens › Create API token**. Choose **Admin Read & Write** so the academy can set the bucket's CORS rule for `SITE_URL` itself. (With **Object Read & Write** on the bucket only, the admin shows the CORS rule for you to paste into the bucket's settings.)
-2. In your Worker's **Settings › Variables and Secrets**, set `R2_ACCOUNT_ID` (a variable) and `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` (secrets).
+1. In the Cloudflare dashboard, open **R2 › Overview**, choose **Manage** next to **API Tokens**, then **Create Account API token**. Choose **Admin Read & Write** so the academy can set the bucket's CORS rule for `SITE_URL` itself. (With **Object Read & Write** on the bucket only, the admin shows the CORS rule for you to paste into the bucket's settings.)
+2. Set `R2_ACCOUNT_ID` (a variable), and `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` (secrets). [Where to set them](#all-variables-and-secrets) is different for the two.
 3. In the admin, open **Settings › System** and choose **Check keys and set CORS**.
 
 Uploads stay off until then.
@@ -69,6 +69,11 @@ Each address can get 6 codes an hour, and up to 20 more when no sender works. A 
 
 ### All variables and secrets
 
+- **Variables** go under `vars` in `wrangler.jsonc`, in your copy of the repo. Commit the change and Cloudflare deploys it. A variable changed in the Cloudflare dashboard goes back to the file's value on the next deploy.
+- **Secrets** go in your Worker's **Settings › Variables and Secrets** in the Cloudflare dashboard, with the type **Secret**. Deploys keep them.
+
+The setup wizard's first step lists every one of them, says which are set, and where to get each value.
+
 | Name                                       | Kind             | Needed       | Used for                                               |
 | ------------------------------------------ | ---------------- | ------------ | ------------------------------------------------------ |
 | `ADMIN_EMAIL`                              | Variable         | Required     | The first admin (Owner)                                |
@@ -78,7 +83,6 @@ Each address can get 6 codes an hour, and up to 20 more when no sender works. A 
 | `SESSION_SECRET`                           | Secret           | Made for you | Signs session cookies. Changing it signs everyone out. |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Secrets          | For uploads  | An R2 API token                                        |
 | `SMTP_URL`                                 | Secret           | Optional     | Any email provider                                     |
-| `YOURGPT_API_KEY`                          | Secret           | Optional     | Sends captions to your chatbot's knowledge (M2)        |
 | `STREAM_API_TOKEN`                         | Secret           | Optional     | Lets lessons play from Cloudflare Stream (see below)   |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET`   | Variable, secret | Optional     | A bot check on the sign-in form                        |
 
@@ -175,9 +179,18 @@ Either way, R2-served video passes through the Worker, so its range requests cou
 
 ## The course tutor
 
-Paste your YourGPT chatbot's widget code in **Course tutor** (or in the setup wizard). Beside each video, learners ask from the tutor panel; the academy sends the chatbot the course, lesson, chapter, time and language as session data. With `YOURGPT_API_KEY` and the chatbot's project UID set, each published video's captions are added to the chatbot's knowledge.
+Enter your YourGPT chatbot's widget ID in **Course tutor** (or in the setup wizard). It's on the chatbot's **Integrations** page in YourGPT. The chat opens inside the lesson page, beside each video. On the other pages a chat bubble in the corner opens the same chat, and the conversation goes on from one to the other. The exam has no chat. Links to your academy in the chat open in the same tab. Learners sign in to chat.
 
-The YourGPT widget SDK has no supported way yet to dock the chat inside the page or hide its floating button, so answers open in the chatbot's own window.
+With every message the chatbot already knows what's open: the page, what it shows and where its links go, or the lesson, chapter, time and what's being said. The academy gives it to the widget as each message is sent (`context:data`), as `academy_now` with the page's language, and the Agent Persona tells the chatbot how to use it. It isn't saved in the learner's YourGPT profile. You can turn it off under **Course tutor**. The chatbot gets this with Agent Mode on, but not from an autonomous agent in a YourGPT Studio flow.
+
+The chatbot isn't trained on your videos. It reads the rest of what the learner has open through two [AI Copilot Actions](https://docs.yourgpt.ai/chatbot/developer-guide/widget/ai-copilot) that the page answers:
+
+- `get_current_page`: in a lesson, the video's chapters, transcript and where the learner is, with the course's lessons and your other courses. A long transcript comes in parts. On any other page, including the ones you build, it gives the page's text and every course and lesson with its link. Either way it says which courses have an exam and certificate, the rules, and how far the learner is, but never an exam's questions.
+- `go_to_time`: plays the video from a moment.
+
+**Course tutor** has the text to copy into YourGPT for both, and the Agent Persona and Restrictions that make the chatbot a tutor. They replace what's there: a support chatbot's own text turns down questions about the video. Use a chatbot that's only for the academy, with Agent Mode on.
+
+The chat's colors, welcome message and layout are set in YourGPT, under **Widget**. The bubble itself is the academy's, in its primary color; to hide it, add `.site-chat { display: none; }` to the custom CSS. The academy uses the widget's embedded mode, as in YourGPT's [web SDK](https://www.npmjs.com/package/@yourgpt/widget-web-sdk).
 
 ## Exams and certificates
 
@@ -241,7 +254,7 @@ Give an audience a webhook URL (any tool that takes JSON, an n8n Webhook node, a
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Learners    | Learner invite, welcome, course completed, exam passed (with the certificate), exam not passed, certificate revoked, before your call                    |
 | Course news | New video, exam open again, inactivity reminder. Only for learners who opted in to course news                                                           |
-| Your team   | Talk to a person, what to cover on a call, folder ready for review, folder missing a file, weekly summary (Mondays from 8:00, off until you turn it on) |
+| Your team   | What to cover on a call, folder ready for review, folder missing a file, weekly summary (Mondays from 8:00, off until you turn it on) |
 | Getting in  | Sign-in code, test code, team invite. Always on, since people can't get in without them                                                                  |
 
 - **The editor** builds an email from blocks (heading, text, button, image, two columns, highlight, divider, space, logo) that you drag into order, with text per language and a live preview at desktop and phone width. Variables such as `{name}` and `{course}` fill in when it's sent; a line whose variable is empty is left out. "Send me a test" sends what's on screen, with sample values, to you only. "Reset to default" brings back the built-in version, which exists in all four languages.
@@ -306,7 +319,7 @@ The server speaks MCP 2026-07-28, 2025-11-25 and 2025-06-18. To add an operation
 | Owner   | Everything, including deploy settings and ownership            |
 | Admin   | Everything except ownership and deploy settings                |
 | Editor  | Videos, chapters, languages and exams, for all courses or some |
-| Support | Learners, tutor handoffs and certificates                      |
+| Support | Learners, tutor questions and certificates                     |
 | Viewer  | Reports and exports. Can't change anything.                    |
 
 Learners have no role and can't open the admin. Invite team members in Settings › Team members: they get an email with a sign-in link (valid 7 days) and their role when they sign in with that address. Editors can be limited to some courses; the API checks it on every course, video, upload, translation and exam change. Team activity lists what the team changed.

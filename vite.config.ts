@@ -38,13 +38,18 @@ export default defineConfig({
 	// The browser tests' server keeps its own copy of the prepared packages: sharing one breaks the
 	// pages of an `npm run dev` that's running at the same time.
 	cacheDir: process.env.ACADEMY_STATE_DIR ? "node_modules/.vite-e2e" : undefined,
-	// Loaded only when a video is uploaded. Found that late, Vite would reload the page mid-upload.
-	optimizeDeps: { include: ["mediabunny"] },
 	define: {
 		// The R2 binding doesn't expose its bucket's name, and presigned URLs and CORS need it.
 		__R2_BUCKET__: JSON.stringify(readBucketName()),
 		__APP_VERSION__: JSON.stringify(readPackageVersion()),
 		__MIGRATIONS__: JSON.stringify(countMigrations()),
+	},
+	// Finds every package at the start. Found later, one makes the page reload, which loses what was
+	// typed, such as in the setup wizard on a fresh copy.
+	optimizeDeps: {
+		entries: ["app/**/*.{ts,tsx}"],
+		// Loaded only when a video is uploaded. Found that late, it would reload the page mid-upload.
+		include: ["mediabunny"],
 	},
 	server: {
 		port: 5173,

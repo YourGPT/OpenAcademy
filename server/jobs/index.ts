@@ -8,9 +8,7 @@ import { type Db, getDb } from "../db";
 import { type AppEnv, siteOrigin } from "../env";
 import { pruneCodes } from "../lib/codes";
 import { pruneRateLimits } from "../lib/rate-limit";
-import { getSetting } from "../lib/settings";
 import { connectedAudiences, sendAudience } from "../services/audiences";
-import { syncLessonCaptions } from "../services/caption-sync";
 import { makeCaptions } from "../services/captions";
 import { courseTitle, emailInactive, emailNewVideo, weeklySummary } from "../services/email-events";
 import {
@@ -37,7 +35,6 @@ export const JOB_KINDS = [
 	"audience-sends",
 	"events-forward",
 	"exam-reminders",
-	"caption-sync",
 	"stream-sync",
 	"email-inactivity",
 	"weekly-summary",
@@ -64,7 +61,7 @@ export interface JobMessage {
 	queuedAt: number;
 	/** For email-send: the row in email_sends. */
 	emailId?: string;
-	/** For email-new-video, and caption-sync: one lesson. Without it, every lesson that isn't synced yet. */
+	/** For email-new-video. */
 	lessonId?: string;
 	/** For captions-make. */
 	uploadId?: string;
@@ -276,30 +273,6 @@ const handlers: Record<
 	/** Hourly: follows copies, releases dead claims, and finds videos deleted on Stream. */
 	async "stream-sync"(env, db) {
 		return syncStreamCopies(env, db);
-	},
-	async "caption-sync"(env, db, msg) {
-		if (!env.YOURGPT_API_KEY) return "YOURGPT_API_KEY isn't set, so captions aren't synced.";
-		const tutor = await getSetting(db, "tutor");
-		if (!tutor.syncCaptions || !tutor.projectUid)
-			return "Caption sync is off or has no project UID.";
-		if (msg.lessonId) {
-			const n = await syncLessonCaptions(env, db, msg.lessonId);
-			return `Synced ${n} caption files.`;
-		}
-		// Hourly: published lessons with captions that were never synced or failed.
-		const pending = await db.$client
-			.prepare(
-				`SELECT DISTINCT m.lesson_id AS id FROM lesson_media m
-				 JOIN lessons l ON l.id = m.lesson_id AND l.status = 'published'
-				 LEFT JOIN caption_syncs s ON s.lesson_id = m.lesson_id AND s.locale = m.locale
-				 WHERE m.kind = 'captions' AND (s.status IS NULL OR s.status != 'synced') LIMIT 20`,
-			)
-			.all<{ id: string }>();
-		let total = 0;
-		for (const row of pending.results) total += await syncLessonCaptions(env, db, row.id);
-		return pending.results.length
-			? `Synced ${total} caption files.`
-			: "No captions waiting to sync.";
 	},
 };
 

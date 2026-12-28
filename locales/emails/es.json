@@ -87,12 +87,6 @@
 			"subject": "Antes de tu llamada: {guest}",
 			"body": "{guest} ({guestEmail}) completó «Antes de tu llamada».\n\nLlamada: {when}\n\nTemas: {topics}\n\nTamaño del equipo: {teamSize}\n\nNota: {note}"
 		},
-		"tutor-handoff": {
-			"subject": "{academy}: un estudiante quiere hablar con una persona",
-			"body": "{learner} pidió hablar con una persona.",
-			"quote": "{question}",
-			"note": "Video: {video}\n\nResponde a este correo para contestarle."
-		},
 		"upload-ready": {
 			"subject": "Lista para revisar: {folder}",
 			"body": "La carpeta {folder} ya está comprobada y lista para revisar.\n\nCurso: {course}",

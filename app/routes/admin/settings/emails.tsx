@@ -153,7 +153,7 @@ export default function EmailsSettings({ loaderData: d }: Route.ComponentProps) 
 							{g.sub}
 							{g.id === "team"
 								? d.contactEmail
-									? ` Notices go to ${d.contactEmail}, handoffs to the tutor's address, and call notes to the host.`
+									? ` Notices go to ${d.contactEmail}, and call notes to the host.`
 									: " Add a contact email under General to get them."
 								: ""}
 						</span>

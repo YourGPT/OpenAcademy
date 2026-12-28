@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { getDb } from "../server/db";
+import { getSetupVariables } from "../server/services/status";
 import { loadTheme } from "../server/services/theme";
 import { call, json, lastCode, sessionCookie, signIn } from "./helpers";
 
@@ -36,6 +37,43 @@ describe("setup wizard API", () => {
 		expect(ids).toEqual(["worker", "d1", "r2", "r2keys", "kv", "email", "stream", "turnstile"]);
 		expect(state.services.find((s: { id: string }) => s.id === "d1").tone).toBe("ok");
 		expect(state.r2Keys.all).toBe(false);
+		expect(state.services.find((s: { id: string }) => s.id === "r2keys").detail).toBe(
+			"R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY not set.",
+		);
+	});
+
+	it("names every variable and whether it's set, and never its value", async () => {
+		const text = await (await call("/setup/status")).text();
+		const { variables } = JSON.parse(text) as {
+			variables: { name: string; need: string; secret: boolean; state: string }[];
+		};
+		expect(variables.map((v) => [v.name, v.need, v.secret ? "secret" : "variable"])).toEqual([
+			["ADMIN_EMAIL", "required", "variable"],
+			["SITE_URL", "required", "variable"],
+			["EMAIL_FROM", "required", "variable"],
+			["R2_ACCOUNT_ID", "uploads", "variable"],
+			["R2_ACCESS_KEY_ID", "uploads", "secret"],
+			["R2_SECRET_ACCESS_KEY", "uploads", "secret"],
+			["SMTP_URL", "optional", "secret"],
+			["STREAM_API_TOKEN", "optional", "secret"],
+			["TURNSTILE_SITE_KEY", "optional", "variable"],
+			["TURNSTILE_SECRET", "optional", "secret"],
+		]);
+		const state = Object.fromEntries(variables.map((v) => [v.name, v.state]));
+		expect(state).toMatchObject({ ADMIN_EMAIL: "set", R2_ACCOUNT_ID: "missing" });
+		expect(text).not.toContain("owner@academy.test");
+
+		const example = getSetupVariables({
+			...env,
+			ADMIN_EMAIL: "you@example.com",
+			SITE_URL: "https://academy.example.com",
+			SMTP_URL: "smtps://me:hunter2@smtp.test:465",
+		} as never);
+		const of = (name: string) => example.find((v) => v.name === name);
+		expect(of("ADMIN_EMAIL")?.state).toBe("example");
+		expect(of("SITE_URL")?.state).toBe("example");
+		expect(of("SMTP_URL")?.state).toBe("set");
+		expect(JSON.stringify(example)).not.toContain("hunter2");
 	});
 
 	it("keeps R2 key checks for the Owner, and reports missing keys", async () => {
@@ -67,18 +105,22 @@ describe("setup wizard API", () => {
 		// The theme follows the template picked here.
 		expect((await loadTheme(env, getDb(env.DB))).template).toBe("editorial");
 
-		const bot = await call("/setup/chatbot", {
-			cookie: owner,
-			body: {
-				widgetCode:
-					'<script src="https://widget.yourgpt.ai/script.js" data-widget="abc-123"></script>',
-			},
-		});
-		expect(await json(bot)).toMatchObject({ ok: true, widgetId: "abc-123" });
+		// The widget ID on its own, or inside the install code people copy from YourGPT.
+		for (const widgetId of [
+			"abc-123",
+			'<script src="https://widget.yourgpt.ai/script.js" data-widget="abc-123"></script>',
+		]) {
+			const bot = await call("/setup/chatbot", { cookie: owner, body: { widgetId } });
+			expect(await json(bot)).toMatchObject({ ok: true, widgetId: "abc-123" });
+		}
 		expect(
-			(await call("/setup/chatbot", { cookie: owner, body: { widgetCode: "<p>hi</p>" } }))
+			(await call("/setup/chatbot", { cookie: owner, body: { widgetId: "<p>hi</p>" } }))
 				.status,
 		).toBe(422);
+		// A refused ID leaves the connected chatbot alone.
+		expect(await json(await call("/setup/status", { cookie: owner }))).toMatchObject({
+			tutor: { widgetId: "abc-123" },
+		});
 
 		expect((await call("/setup/finish", { cookie: learner, body: {} })).status).toBe(403);
 		expect((await call("/setup/finish", { cookie: owner, body: {} })).status).toBe(200);

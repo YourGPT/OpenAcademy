@@ -94,7 +94,6 @@ export async function overview(db: Db, days: number, now = Date.now()) {
 		[watched],
 		[watchedBefore],
 		[questions],
-		[handed],
 		[total],
 		starts,
 		finished,
@@ -105,7 +104,6 @@ export async function overview(db: Db, days: number, now = Date.now()) {
 		top,
 	] = await readTogether<
 		[
-			Count[],
 			Count[],
 			Count[],
 			Count[],
@@ -139,10 +137,6 @@ export async function overview(db: Db, days: number, now = Date.now()) {
 			from,
 		],
 		["SELECT COUNT(*) AS n FROM tutor_questions WHERE created_at >= ?1", from],
-		[
-			"SELECT COUNT(*) AS n FROM tutor_questions WHERE created_at >= ?1 AND handed_off = 1",
-			from,
-		],
 		["SELECT COUNT(*) AS n FROM users WHERE role IS NULL"],
 		[
 			"SELECT DISTINCT user_id, course_id FROM events WHERE type = 'course_started' AND created_at >= ?1 AND user_id IS NOT NULL",
@@ -201,7 +195,7 @@ export async function overview(db: Db, days: number, now = Date.now()) {
 		learners: { value: active.n, total: total.n, change: pctChange(active.n, activeBefore.n) },
 		videos: { value: watched.n, change: pctChange(watched.n, watchedBefore.n) },
 		completion,
-		questions: { value: questions.n, handedOff: handed.n },
+		questions: { value: questions.n },
 		series,
 		languages: langs.map((l) => ({
 			locale: l.locale,

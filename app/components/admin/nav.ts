@@ -74,7 +74,7 @@ export const ADMIN_SECTIONS: AdminSection[] = [
 		to: "/admin/tutor",
 		label: "Course tutor",
 		icon: Sparkle,
-		permissions: ["tutor.edit", "tutor.handoffs"],
+		permissions: ["tutor.view"],
 		group: "Platform",
 	},
 	{

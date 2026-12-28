@@ -40,7 +40,6 @@ const HOUR = 3600_000;
 
 /** These emails had a switch before Settings › Emails. Both places change the same setting. */
 const NOTIFICATION_KEYS = {
-	"tutor-handoff": "handoff",
 	"upload-ready": "upload",
 	"upload-missing": "missing",
 	"weekly-summary": "weekly",
@@ -337,16 +336,6 @@ export async function notify(
 		console.error(`[email] ${event.kind}`, error);
 		return "failed";
 	}
-}
-
-/** What became of an event's email. */
-export async function emailStatus(db: Db, key: string): Promise<EmailSend["status"] | undefined> {
-	const row = await db
-		.select({ status: emailSends.status })
-		.from(emailSends)
-		.where(eq(emailSends.dedupeKey, key))
-		.get();
-	return row?.status;
 }
 
 /** Refusals that another try won't change. */
