@@ -140,11 +140,13 @@ describe("R2 uploads", () => {
 					R2_SECRET_ACCESS_KEY: "SECRET",
 				},
 				"courses/intro/lesson 1/video.mp4",
+				"video/mp4",
 			),
 		);
 		expect(url.host).toBe("acc123.r2.cloudflarestorage.com");
 		expect(url.pathname).toBe("/academy-test-files/courses/intro/lesson%201/video.mp4");
 		expect(url.searchParams.get("X-Amz-Expires")).toBe("900");
+		expect(url.searchParams.get("X-Amz-SignedHeaders")).toBe("content-type;host");
 		expect(url.searchParams.get("X-Amz-Signature")).toMatch(/^[0-9a-f]{64}$/);
 	});
 });

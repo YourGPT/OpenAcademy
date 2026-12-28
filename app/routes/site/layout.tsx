@@ -9,7 +9,7 @@ import { data, Outlet, redirect, useMatches } from "react-router";
 import { ChatBubble } from "@/components/chat-bubble";
 import { SignInProvider } from "@/components/sign-in/sign-in-provider";
 import { SiteFooter } from "@/components/site-footer";
-import { localizedPath, pagePath } from "@/lib/paths";
+import { localizedPath, ownPath, pagePath } from "@/lib/paths";
 import type { Route } from "./+types/layout";
 
 export async function loader({ params, request, context }: Route.LoaderArgs) {
@@ -26,8 +26,8 @@ export async function loader({ params, request, context }: Route.LoaderArgs) {
 		// The default language lives at the root: /en/sign-in → /sign-in.
 		if (lang === site.defaultLocale) {
 			const url = new URL(request.url);
-			const rest = pagePath(url.pathname).slice(lang.length + 1) || "/";
-			throw redirect(`${rest}${url.search}`, 301);
+			const rest = pagePath(url.pathname).slice(lang.length + 1);
+			throw redirect(`${ownPath(rest)}${url.search}`, 301);
 		}
 		if (!(site.locales as string[]).includes(lang)) {
 			// Not a language: maybe a share link, such as /webinar-dec.

@@ -53,13 +53,16 @@ export const customize = new Hono<HonoEnv>();
 // Appearance
 // ---------------------------------------------------------------------------
 
+/** Only the Owner changes the code for <head>. What anyone else sends for it is left out. */
+const headCode = (c: ApiContext) => can(c.get("session")!.user.role, "system.manage");
+
 /** Publishes the editor's changes: the theme, the academy's name and the home page's sections. */
 customize.put("/appearance", requirePermission("settings.edit"), async (c) => {
 	const body = await readJson<{ theme: unknown; name: string; home: unknown }>(c);
 	if (!body?.theme) return apiError(c, 400, "invalid_body");
 	const db = c.get("db");
 	const actor = c.get("session")!.user;
-	const theme = await publishTheme(c.env, db, body.theme, actor.id);
+	const theme = await publishTheme(c.env, db, body.theme, actor.id, { headCode: headCode(c) });
 	const name = typeof body.name === "string" ? body.name.trim().slice(0, 80) : "";
 	if (name) {
 		const academy = await getSetting(db, "academy");
@@ -124,7 +127,9 @@ customize.post("/appearance/import", requirePermission("settings.edit"), async (
 	const theme = readThemeFile(body);
 	if (!theme) return apiError(c, 422, "not_a_theme_file");
 	const db = c.get("db");
-	const published = await publishTheme(c.env, db, theme, c.get("session")!.user.id);
+	const published = await publishTheme(c.env, db, theme, c.get("session")!.user.id, {
+		headCode: headCode(c),
+	});
 	return c.json({ ok: true, theme: published });
 });
 

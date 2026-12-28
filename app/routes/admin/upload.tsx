@@ -1,6 +1,6 @@
 import { LOCALES } from "@locales/index";
 import { getAppContext } from "@server/context";
-import { inScope } from "@server/lib/course-access";
+import { courseScope, inScope } from "@server/lib/course-access";
 import { analyzeFolder, type FolderManifest } from "@server/lib/folder";
 import { can } from "@server/lib/permissions";
 import { getCourse, listCourses } from "@server/services/catalog";
@@ -48,13 +48,15 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 	const courses = inScope(session?.user, await listCourses(db, "en"), (c) => c.id);
 	const replaceId = url.searchParams.get("replace");
 	let replace: { id: string; title: string } | null = null;
-	const courseId = url.searchParams.get("course") ?? courses[0]?.id ?? null;
+	const asked = url.searchParams.get("course");
+	// Only from the list: an editor limited to some courses can't pick another one.
+	const courseId = (courses.find((c) => c.id === asked) ?? courses[0])?.id ?? null;
 	if (replaceId && courseId) {
 		const detail = await getCourse(db, { id: courseId }, "en");
 		const lesson = detail?.lessons.find((l) => l.id === replaceId);
 		if (lesson) replace = { id: lesson.id, title: lesson.title };
 	}
-	const recent = await recentUploads(db, 8);
+	const recent = await recentUploads(db, courseScope(session?.user));
 	return {
 		mode: uploadMode(env),
 		courses: courses.map((c) => ({

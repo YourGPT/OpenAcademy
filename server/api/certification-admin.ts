@@ -4,7 +4,7 @@
  * (search, CSV export, revoke).
  */
 
-import { and, asc, count, desc, eq, isNotNull, like, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, isNotNull, like, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
 	certificates,
@@ -21,6 +21,7 @@ import {
 import { isLocale, LOCALES, type Locale } from "../../locales";
 import { normalizeDesign } from "../certificates/design";
 import type { Db } from "../db";
+import { canReachCourse, courseScope } from "../lib/course-access";
 import { randomToken } from "../lib/crypto";
 import { setSetting } from "../lib/settings";
 import { audit } from "../services/accounts";
@@ -45,7 +46,7 @@ import {
 	translationCounts,
 } from "../services/exams";
 import { allCourses, courseParam, questionParam } from "./course-scope";
-import { apiError, type HonoEnv, readJson, requirePermission } from "./types";
+import { type ApiContext, apiError, type HonoEnv, readJson, requirePermission } from "./types";
 
 export const certificationAdmin = new Hono<HonoEnv>();
 
@@ -53,6 +54,10 @@ export const certificationAdmin = new Hono<HonoEnv>();
 certificationAdmin.use("/courses/:id/*", courseParam);
 certificationAdmin.use("/exam-questions/:id", questionParam);
 certificationAdmin.on(["PUT", "POST"], ["/certificate-design", "/certificate-assets"], allCourses);
+
+/** Certificates of these courses. One bound value, however many courses. */
+const ofCourses = (courseIds: string[]) =>
+	sql`${certificates.courseId} IN (SELECT value FROM json_each(${JSON.stringify(courseIds)}))`;
 
 const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : null);
 
@@ -163,9 +168,13 @@ export function examRow(
 	};
 }
 
-/** Every course's exam, totals and recent certificates, for the Certification overview. */
-export async function certificationOverview(db: Db) {
-	const [list, data, recent, design] = await Promise.all([
+/**
+ * Every course's exam, totals and recent certificates, for the Certification overview. With a
+ * `scope`, all of it is about those courses only.
+ */
+export async function certificationOverview(db: Db, scope: string[] | null) {
+	const mine = (courseId: string | undefined) => !scope || scope.includes(courseId ?? "");
+	const [everyCourse, data, recent, design] = await Promise.all([
 		listCourses(db, "en"),
 		loadExams(db),
 		db
@@ -180,16 +189,22 @@ export async function certificationOverview(db: Db) {
 				revokedAt: certificates.revokedAt,
 			})
 			.from(certificates)
+			.where(scope ? ofCourses(scope) : undefined)
 			.orderBy(desc(certificates.issuedAt))
 			.limit(6)
 			.all(),
 		loadDesign(db, null),
 	]);
-	const all = [...data.byCourse.values()];
+	const list = everyCourse.filter((x) => mine(x.id));
+	const all = [...data.byCourse.values()].filter((e) => mine(e.courseId));
+	const examIds = new Set(all.map((e) => e.id));
 	const titles = new Map(list.map((x) => [x.id, x.title]));
 	return {
 		stats: {
-			...examStats(data.attempts, data.certs),
+			...examStats(
+				data.attempts.filter((a) => examIds.has(a.examId)),
+				data.certs.filter((x) => mine(x.courseId)),
+			),
 			live: all.filter((e) => e.enabled).length,
 			drafts: all.filter((e) => !e.enabled).length,
 		},
@@ -206,7 +221,10 @@ export async function certificationOverview(db: Db) {
 }
 
 certificationAdmin.get("/certification", requirePermission("admin.access"), async (c) =>
-	c.json({ ok: true, ...(await certificationOverview(c.get("db"))) }),
+	c.json({
+		ok: true,
+		...(await certificationOverview(c.get("db"), courseScope(c.get("session")!.user))),
+	}),
 );
 
 // --- One course's exam ---------------------------------------------------------------------------
@@ -1007,20 +1025,22 @@ certificationAdmin.get(
 
 // --- Issued ------------------------------------------------------------------------------------------
 
-interface IssuedOptions {
+interface IssuedFilter {
+	courseId?: string | null;
+	/** Part of a name, email or credential ID. */
+	q?: string;
 	/** Only these courses (an editor's), or null for all. */
-	scope?: string[] | null;
-	limit?: number;
-	offset?: number;
+	scope: string[] | null;
 }
 
-function issuedWhere(courseId: string | null, q: string, scope?: string[] | null) {
+/** Certificates on one page of the Issued tab. */
+export const ISSUED_PAGE = 50;
+/** Certificates read from the database at a time for the CSV. */
+const EXPORT_CHUNK = 1000;
+
+function issuedWhere({ courseId, q, scope }: IssuedFilter, after?: string) {
 	const conditions = [];
-	// One bound value, however many courses.
-	if (scope)
-		conditions.push(
-			sql`${certificates.courseId} IN (SELECT value FROM json_each(${JSON.stringify(scope)}))`,
-		);
+	if (scope) conditions.push(ofCourses(scope));
 	if (courseId) conditions.push(eq(certificates.courseId, courseId));
 	if (q) {
 		const like_ = `%${q.replace(/[%_]/g, "")}%`;
@@ -1032,77 +1052,108 @@ function issuedWhere(courseId: string | null, q: string, scope?: string[] | null
 			),
 		);
 	}
+	if (after) conditions.push(gt(certificates.id, after));
 	return conditions.length ? and(...conditions) : undefined;
 }
 
-export async function issuedCount(
+const issuedColumns = {
+	id: certificates.id,
+	name: certificates.nameOnCertificate,
+	email: users.email,
+	courseId: certificates.courseId,
+	score: certificates.score,
+	total: certificates.total,
+	issuedAt: certificates.issuedAt,
+	expiresAt: certificates.expiresAt,
+	revokedAt: certificates.revokedAt,
+	revokedReason: certificates.revokedReason,
+	sharedVia: certificates.sharedVia,
+	verifyViews: certificates.verifyViews,
+};
+
+/** One page of issued certificates, newest first, and how many there are in all. */
+export async function issuedPage(
 	db: Db,
-	courseId: string | null,
-	q: string,
-	scope?: string[] | null,
-): Promise<number> {
-	const [row] = await db
-		.select({ n: count() })
-		.from(certificates)
-		.innerJoin(users, eq(users.id, certificates.userId))
-		.where(issuedWhere(courseId, q, scope));
-	return row.n;
+	filter: IssuedFilter,
+	{ page = 1, perPage = ISSUED_PAGE }: { page?: number; perPage?: number } = {},
+) {
+	const where = issuedWhere(filter);
+	const [[{ n: total }], rows] = await db.batch([
+		db
+			.select({ n: count() })
+			.from(certificates)
+			.innerJoin(users, eq(users.id, certificates.userId))
+			.where(where),
+		db
+			.select(issuedColumns)
+			.from(certificates)
+			.innerJoin(users, eq(users.id, certificates.userId))
+			.where(where)
+			.orderBy(desc(certificates.issuedAt), desc(certificates.id))
+			.limit(perPage)
+			.offset((page - 1) * perPage),
+	]);
+	return { rows, total, page, pages: Math.max(1, Math.ceil(total / perPage)) };
 }
 
-export async function issuedRows(
-	db: Db,
-	courseId: string | null,
-	q: string,
-	opts: IssuedOptions = {},
-) {
-	return db
-		.select({
-			id: certificates.id,
-			name: certificates.nameOnCertificate,
-			email: users.email,
-			courseId: certificates.courseId,
-			score: certificates.score,
-			total: certificates.total,
-			issuedAt: certificates.issuedAt,
-			expiresAt: certificates.expiresAt,
-			revokedAt: certificates.revokedAt,
-			revokedReason: certificates.revokedReason,
-			sharedVia: certificates.sharedVia,
-			verifyViews: certificates.verifyViews,
-		})
-		.from(certificates)
-		.innerJoin(users, eq(users.id, certificates.userId))
-		.where(issuedWhere(courseId, q, opts.scope))
-		.orderBy(desc(certificates.issuedAt), desc(certificates.id))
-		.limit(opts.limit ?? 500)
-		.offset(opts.offset ?? 0)
-		.all();
+/** Every issued certificate, newest first, read in parts so no single answer gets too big. */
+export async function issuedAll(db: Db, filter: IssuedFilter, chunk = EXPORT_CHUNK) {
+	const all = [];
+	let after: string | undefined;
+	while (true) {
+		// By ID, which doesn't change: a certificate issued meanwhile can't shift the parts.
+		const rows = await db
+			.select(issuedColumns)
+			.from(certificates)
+			.innerJoin(users, eq(users.id, certificates.userId))
+			.where(issuedWhere(filter, after))
+			.orderBy(asc(certificates.id))
+			.limit(chunk)
+			.all();
+		all.push(...rows);
+		if (rows.length < chunk) break;
+		after = rows[rows.length - 1].id;
+	}
+	return all.sort(
+		(a, b) => b.issuedAt.getTime() - a.issuedAt.getTime() || (a.id < b.id ? 1 : -1),
+	);
+}
+
+/** A row for the Issued tab. */
+export const issuedView = (r: Awaited<ReturnType<typeof issuedPage>>["rows"][number]) => ({
+	...r,
+	pct: r.total ? pct(r.score ?? 0, r.total) : null,
+	issuedAt: r.issuedAt.getTime(),
+	expiresAt: r.expiresAt?.getTime() ?? null,
+	revokedAt: r.revokedAt?.getTime() ?? null,
+	status: certificateStatus(r),
+});
+
+/** The filter in the address, or null for a course this person can't reach. */
+function issuedFilter(c: ApiContext): IssuedFilter | null {
+	const user = c.get("session")!.user;
+	const courseId = c.req.query("courseId") || null;
+	if (courseId && !canReachCourse(user, courseId)) return null;
+	return {
+		courseId,
+		q: (c.req.query("q") ?? "").trim().slice(0, 100),
+		scope: courseScope(user),
+	};
 }
 
 certificationAdmin.get("/certificates", requirePermission("learners.view"), async (c) => {
-	const db = c.get("db");
-	const rows = await issuedRows(
-		db,
-		c.req.query("courseId") ?? null,
-		(c.req.query("q") ?? "").trim().slice(0, 100),
-	);
-	return c.json({
-		ok: true,
-		certificates: rows.map((r) => ({
-			...r,
-			pct: pct(r.score ?? 0, r.total ?? 0),
-			issuedAt: r.issuedAt.getTime(),
-			expiresAt: r.expiresAt?.getTime() ?? null,
-			revokedAt: r.revokedAt?.getTime() ?? null,
-			status: certificateStatus(r),
-		})),
-	});
+	const filter = issuedFilter(c);
+	if (!filter) return apiError(c, 404, "not_found");
+	const page = Math.max(1, Math.floor(Number(c.req.query("page"))) || 1);
+	const { rows, ...paging } = await issuedPage(c.get("db"), filter, { page });
+	return c.json({ ok: true, ...paging, certificates: rows.map(issuedView) });
 });
 
 certificationAdmin.get("/certificates.csv", requirePermission("exports.download"), async (c) => {
 	const db = c.get("db");
-	const courseId = c.req.query("courseId") ?? null;
-	const rows = await issuedRows(db, courseId, (c.req.query("q") ?? "").trim().slice(0, 100));
+	const filter = issuedFilter(c);
+	if (!filter) return apiError(c, 404, "not_found");
+	const rows = await issuedAll(db, filter);
 	const list = await listCourses(db, "en");
 	const titles = new Map(list.map((x) => [x.id, x.title]));
 	const lines = [
@@ -1139,7 +1190,7 @@ certificationAdmin.get("/certificates.csv", requirePermission("exports.download"
 			]),
 		);
 	}
-	await audit(db, c.get("session")!.user.id, "certificates.export", courseId, {
+	await audit(db, c.get("session")!.user.id, "certificates.export", filter.courseId, {
 		rows: rows.length,
 	});
 	return new Response(`\uFEFF${lines.join("\r\n")}\r\n`, {
@@ -1204,7 +1255,8 @@ certificationAdmin.post(
 			.from(certificates)
 			.where(eq(certificates.id, c.req.param("id")))
 			.get();
-		if (!cert) return apiError(c, 404, "not_found");
+		if (!cert || !canReachCourse(c.get("session")!.user, cert.courseId))
+			return apiError(c, 404, "not_found");
 		await clearFiles(c.env, db, cert);
 		return c.json({ ok: true });
 	},

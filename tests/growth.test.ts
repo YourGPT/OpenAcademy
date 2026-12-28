@@ -18,7 +18,7 @@ import { overview } from "../server/services/analytics";
 import { matches, normalizeRules } from "../server/services/audiences";
 import { learnerFacts } from "../server/services/learners";
 import { cleanSlug, parseCal, parseCalendly } from "../server/services/share-links";
-import { call, json, signIn } from "./helpers";
+import { call, json, signIn, watch } from "./helpers";
 
 const db = getDb(env.DB);
 
@@ -161,15 +161,11 @@ describe("growth", () => {
 
 	it("records sign-up and watching events", async () => {
 		expect(await eventTypes("opted@academy.test")).toEqual(["signed_up"]);
-		const watch = (cookie: string, lessonId: string, positionSec: number, watchedSec: number) =>
-			call("/progress", {
-				cookie,
-				body: { lessonId, positionSec, watchedSec, locale: "es" },
-			});
-		await watch(opted, lessonIds[0], 30, 30);
-		await watch(opted, lessonIds[0], 60, 30);
-		await watch(opted, lessonIds[0], 100, 40);
-		await watch(opted, lessonIds[1], 100, 100);
+		const es = (positionSec: number) => ({ positionSec, locale: "es" });
+		await watch(opted, lessonIds[0], 30, es(30));
+		await watch(opted, lessonIds[0], 30, es(60));
+		await watch(opted, lessonIds[0], 40, es(100));
+		await watch(opted, lessonIds[1], 100, es(100));
 		expect(await eventTypes("opted@academy.test")).toEqual([
 			"signed_up",
 			"video_started",
@@ -181,7 +177,7 @@ describe("growth", () => {
 			"video_completed",
 			"course_completed",
 		]);
-		await watch(quiet, lessonIds[0], 40, 40);
+		await watch(quiet, lessonIds[0], 40, es(40));
 		const facts = await learnerFacts(db);
 		const o = facts.find((f) => f.email === "opted@academy.test")!;
 		expect(o).toMatchObject({
@@ -445,7 +441,7 @@ describe("growth", () => {
 		const list = await json(await call("/admin/learners?source=call", { cookie: admin }));
 		expect(list.rows.map((r: { email: string }) => r.email)).toEqual(["lucia@example.com"]);
 
-		const o = await overview(db, 30);
+		const o = await overview(db, 30, null);
 		expect(o.calls).toMatchObject({ bookings: 1, cancelled: 1 });
 		expect(o.learners.total).toBeGreaterThanOrEqual(3);
 		expect(o.videos.value).toBe(2);
@@ -564,10 +560,7 @@ describe("growth", () => {
 			sent.push(String(init?.body));
 			return new Response("ok");
 		});
-		await call("/progress", {
-			cookie: quiet,
-			body: { lessonId: lessonIds[1], positionSec: 100, watchedSec: 100, locale: "en" },
-		});
+		await watch(quiet, lessonIds[1], 100);
 		await runJob({ kind: "events-forward" });
 		const payload = JSON.parse(sent[0]);
 		expect(payload.event).toBe("events");

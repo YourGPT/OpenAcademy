@@ -1,4 +1,4 @@
-import { exports } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 
 export const ORIGIN = "http://academy.test";
 
@@ -56,4 +56,26 @@ export async function signIn(email: string, opts: { newsOptIn?: boolean } = {}):
 	const verified = await call("/auth/verify", { body: { email, code } });
 	if (verified.status !== 200) throw new Error(`Verify failed: ${verified.status}`);
 	return sessionCookie(verified);
+}
+
+/**
+ * Plays a lesson the way the player does: an update when it starts, and one after `seconds` of
+ * watching. Instead of waiting, the first update is moved back in time.
+ */
+export async function watch(
+	cookie: string,
+	lessonId: string,
+	seconds: number,
+	body: { positionSec?: number; locale?: string } = {},
+) {
+	const send = (watchedSec: number) =>
+		call("/progress", {
+			cookie,
+			body: { lessonId, positionSec: seconds, locale: "en", ...body, watchedSec },
+		});
+	await send(0);
+	await env.DB.prepare("UPDATE progress SET updated_at = updated_at - ? WHERE lesson_id = ?")
+		.bind(seconds * 1000, lessonId)
+		.run();
+	return send(seconds);
 }

@@ -4,6 +4,7 @@ import { canReachCourse } from "@server/lib/course-access";
 import { signMediaUrl } from "@server/lib/media";
 import { can } from "@server/lib/permissions";
 import { getCourse, listPaths } from "@server/services/catalog";
+import { issuedCount } from "@server/services/certificates";
 import { courseLearners } from "@server/services/learners";
 import { lessonsWithoutSpeech } from "@server/services/uploads";
 import {
@@ -67,9 +68,10 @@ export async function loader({ params, context }: Route.LoaderArgs) {
 		),
 	);
 	const original = detail.translations.find((t) => t.locale === detail.course.originalLocale);
-	const [learners, withoutSpeech] = await Promise.all([
+	const [learners, withoutSpeech, certificates] = await Promise.all([
 		courseLearners(db, params.courseId),
 		lessonsWithoutSpeech(db),
+		issuedCount(db, params.courseId),
 	]);
 	return {
 		course: detail.course,
@@ -87,6 +89,7 @@ export async function loader({ params, context }: Route.LoaderArgs) {
 		locales: site.locales as string[],
 		defaultLocale: site.defaultLocale,
 		canUpload: can(session?.user.role, "videos.publish"),
+		certificates,
 		learners: {
 			count: learners.count,
 			// Labels made here, so the server and the browser draw the same text.
@@ -182,7 +185,7 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 	}
 
 	async function deleteCourse() {
-		if (!confirm(`Delete the course “${d.title}”?`)) return;
+		if (!confirm(`Delete the course “${d.title}” and its exam? This can't be undone.`)) return;
 		try {
 			await api(`/admin/courses/${d.course.id}`, { method: "DELETE" });
 			navigate("/admin/courses");
@@ -190,8 +193,11 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 			toast.error(
 				error instanceof ApiError && error.code === "course_has_videos"
 					? "Delete its videos first."
-					: "Couldn't delete the course.",
+					: error instanceof ApiError && error.code === "course_has_certificates"
+						? "Learners have certificates from this course, so it can't be deleted. Hide it instead."
+						: "Couldn't delete the course.",
 			);
+			await revalidator.revalidate();
 		}
 	}
 
@@ -835,14 +841,41 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 								type="button"
 								className={cn(buttonClass.ghost, "text-red-700")}
 								onClick={deleteCourse}
-								disabled={d.lessons.length > 0}
+								disabled={d.lessons.length > 0 || d.certificates > 0}
 								aria-describedby={
-									d.lessons.length ? "delete-course-hint" : undefined
+									d.lessons.length || d.certificates
+										? "delete-course-hint"
+										: undefined
 								}
 							>
 								Delete course
 							</button>
-							{d.lessons.length ? (
+							{d.certificates ? (
+								<span
+									id="delete-course-hint"
+									className="text-[13px] text-muted-foreground"
+								>
+									{d.certificates === 1
+										? "A learner has a certificate"
+										: `${d.certificates.toLocaleString("en")} learners have certificates`}{" "}
+									from this course, so it can't be deleted.{" "}
+									{d.course.visibility === "hidden" ? (
+										"It's hidden, and the certificates stay valid."
+									) : (
+										<>
+											Set it to Hidden in{" "}
+											<button
+												type="button"
+												className="font-medium text-foreground underline underline-offset-2"
+												onClick={() => setTab("Videos")}
+											>
+												Videos
+											</button>{" "}
+											instead: the certificates stay valid.
+										</>
+									)}
+								</span>
+							) : d.lessons.length ? (
 								<span
 									id="delete-course-hint"
 									className="text-[13px] text-muted-foreground"

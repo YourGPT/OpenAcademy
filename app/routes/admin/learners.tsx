@@ -1,6 +1,7 @@
 import { type Locale, localeName } from "@locales/index";
 import { learnerDetail, learnerList } from "@server/api/growth";
 import { getAppContext } from "@server/context";
+import { courseScope, inScope } from "@server/lib/course-access";
 import { can } from "@server/lib/permissions";
 import { listCourses } from "@server/services/catalog";
 import { Award, CalendarClock, Copy, Download, Mail, Search, UserPlus } from "lucide-react";
@@ -36,17 +37,22 @@ export async function loader({ context, request }: Route.LoaderArgs) {
 		page: Number(p.get("page") ?? 1) || 1,
 	};
 	const courseList = listCourses(db, "en");
-	const list = await learnerList(db, query, courseList);
+	const scope = courseScope(session?.user);
+	const list = await learnerList(db, query, scope, courseList);
 	const selectedId = p.get("id") ?? list.rows[0]?.id ?? null;
 	const [selected, courses] = await Promise.all([
-		selectedId ? learnerDetail(env, db, selectedId, courseList) : null,
+		selectedId ? learnerDetail(env, db, selectedId, scope, courseList) : null,
 		courseList,
 	]);
 	return {
 		...list,
 		query,
 		selected,
-		courses: courses.map((c) => ({ id: c.id, title: c.title })),
+		courses: inScope(session?.user, courses, (c) => c.id).map((c) => ({
+			id: c.id,
+			title: c.title,
+		})),
+		someCourses: scope !== null,
 		canExport: can(role, "exports.download"),
 		canInvite: role === "owner" || role === "admin" || role === "editor",
 	};
@@ -151,7 +157,11 @@ export default function Learners({ loaderData: d }: Route.ComponentProps) {
 			<main className="flex flex-col gap-5 px-8 pt-7 pb-12 max-sm:px-4">
 				<PageTitle
 					title="Learners"
-					sub={`${d.total.toLocaleString("en")} learner${d.total === 1 ? "" : "s"}. Everyone who signed in, booked a call or was invited.`}
+					sub={`${d.total.toLocaleString("en")} learner${d.total === 1 ? "" : "s"}${
+						d.someCourses
+							? " in your courses."
+							: ". Everyone who signed in, booked a call or was invited."
+					}`}
 				/>
 				<div className="flex flex-wrap items-center gap-2">
 					<label className="relative flex-[1_1_240px]">
@@ -320,7 +330,9 @@ export default function Learners({ loaderData: d }: Route.ComponentProps) {
 							<EmptyState title={d.total ? "No learners match" : "No learners yet"}>
 								{d.total
 									? "Try another search or filter."
-									: "They show here after they sign in, book a call or are invited."}
+									: d.someCourses
+										? "They show here once they start one of your courses."
+										: "They show here after they sign in, book a call or are invited."}
 							</EmptyState>
 						)}
 						<div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
@@ -351,7 +363,11 @@ export default function Learners({ loaderData: d }: Route.ComponentProps) {
 				</div>
 			</main>
 			{inviting ? (
-				<InviteDialog courses={d.courses} onClose={() => setInviting(false)} />
+				<InviteDialog
+					courses={d.courses}
+					someCourses={d.someCourses}
+					onClose={() => setInviting(false)}
+				/>
 			) : null}
 		</>
 	);
@@ -547,9 +563,11 @@ function LearnerPanel({ learner: l }: { learner: Detail }) {
 
 function InviteDialog({
 	courses,
+	someCourses,
 	onClose,
 }: {
 	courses: { id: string; title: string }[];
+	someCourses: boolean;
 	onClose: () => void;
 }) {
 	const revalidator = useRevalidator();
@@ -588,6 +606,9 @@ function InviteDialog({
 					<DialogDescription>
 						Each person gets a short email with a link. They sign in with their email
 						when they open it. Up to 100 at a time.
+						{someCourses
+							? " They show in your list once they start one of your courses."
+							: ""}
 					</DialogDescription>
 				</DialogHeader>
 				<label className="flex flex-col gap-1.5">

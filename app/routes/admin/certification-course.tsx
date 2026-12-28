@@ -1,10 +1,10 @@
 import { type Locale, localeName } from "@locales/index";
-import { courseExamDetail, issuedRows } from "@server/api/certification-admin";
+import { courseExamDetail, issuedPage, issuedView } from "@server/api/certification-admin";
 import { normalizeDesign } from "@server/certificates/design";
 import { getAppContext } from "@server/context";
-import { canReachCourse } from "@server/lib/course-access";
+import { canReachCourse, courseScope } from "@server/lib/course-access";
 import { can } from "@server/lib/permissions";
-import { certificateStatus, loadDesign } from "@server/services/certificates";
+import { loadDesign } from "@server/services/certificates";
 import { getExam } from "@server/services/exams";
 import { Download, FileUp, MoreHorizontal, Plus, Search, Trash2, Upload } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
@@ -46,20 +46,18 @@ export async function loader({ params, context }: Route.LoaderArgs) {
 	const exam = await getExam(db, params.courseId);
 	const [academyDesign, issued] = await Promise.all([
 		loadDesign(db, null),
-		issuedRows(db, params.courseId, ""),
+		issuedPage(db, { courseId: params.courseId, scope: courseScope(session?.user) }),
 	]);
 	return {
 		...detail,
 		academyDesign,
 		courseDesign: exam?.design ? normalizeDesign(exam.design) : null,
-		issued: issued.map((r) => ({
-			...r,
-			issuedAt: r.issuedAt.getTime(),
-			expiresAt: r.expiresAt?.getTime() ?? null,
-			revokedAt: r.revokedAt?.getTime() ?? null,
-			status: certificateStatus(r),
-			pct: r.total ? Math.round(((r.score ?? 0) / r.total) * 100) : null,
-		})),
+		issued: {
+			certificates: issued.rows.map(issuedView),
+			total: issued.total,
+			page: issued.page,
+			pages: issued.pages,
+		},
 		locales: site.locales as Locale[],
 		canEdit: can(role, "certification.edit"),
 		canRevoke: can(role, "certificates.revoke"),
@@ -143,7 +141,7 @@ export default function CourseCertification({ loaderData: d }: Route.ComponentPr
 						[
 							["exam", "Exam"],
 							["certificate", "Certificate"],
-							["issued", `Issued · ${d.issued.length}`],
+							["issued", `Issued · ${d.issued.total.toLocaleString("en")}`],
 						] as [Tab, string][]
 					).map(([key, label]) => (
 						<button
@@ -873,32 +871,45 @@ function CertificateTab({ d }: { d: Data }) {
 
 // --- Issued -----------------------------------------------------------------------------------------
 
-type Issued = Data["issued"][number];
+type IssuedList = Data["issued"];
+type Issued = IssuedList["certificates"][number];
 
 function IssuedTab({ d }: { d: Data }) {
 	const revalidator = useRevalidator();
 	const [q, setQ] = useState("");
-	const [rows, setRows] = useState<Issued[]>(d.issued);
+	const [page, setPage] = useState(1);
+	const [found, setFound] = useState<IssuedList>(d.issued);
+	const [loading, setLoading] = useState(false);
+	const rows = found.certificates;
 	const [revoking, setRevoking] = useState<Issued | null>(null);
 	const [reason, setReason] = useState("");
-	useEffect(() => setRows(d.issued), [d.issued]);
 	useEffect(() => {
-		if (!q.trim()) {
-			setRows(d.issued);
+		// The first page comes with the page itself.
+		if (!q.trim() && page === 1) {
+			setFound(d.issued);
 			return;
 		}
+		// An answer that comes after the next search or page is dropped.
+		let current = true;
 		const timer = setTimeout(async () => {
+			setLoading(true);
 			try {
-				const res = await api<{ certificates: Issued[] }>(
-					`/admin/certificates?courseId=${d.course.id}&q=${encodeURIComponent(q.trim())}`,
+				const res = await api<IssuedList>(
+					`/admin/certificates?courseId=${d.course.id}&q=${encodeURIComponent(q.trim())}&page=${page}`,
 				);
-				setRows(res.certificates);
+				if (current) setFound(res);
 			} catch {
-				toast.error("Couldn't search.");
+				if (current) toast.error("Couldn't load the certificates.");
+			} finally {
+				if (current) setLoading(false);
 			}
 		}, 250);
-		return () => clearTimeout(timer);
-	}, [q, d.course.id, d.issued]);
+		return () => {
+			clearTimeout(timer);
+			current = false;
+			setLoading(false);
+		};
+	}, [q, page, d.course.id, d.issued]);
 	const date = useMemo(
 		() => new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" }),
 		[],
@@ -937,7 +948,10 @@ function IssuedTab({ d }: { d: Data }) {
 					/>
 					<Input
 						value={q}
-						onChange={(e) => setQ(e.target.value)}
+						onChange={(e) => {
+							setQ(e.target.value);
+							setPage(1);
+						}}
 						placeholder="Search by name, email or ID"
 						className="h-9 ps-9"
 					/>
@@ -953,7 +967,7 @@ function IssuedTab({ d }: { d: Data }) {
 				) : null}
 			</div>
 			{rows.length ? (
-				<div className="overflow-x-auto rounded-xl border">
+				<div className={cn("overflow-x-auto rounded-xl border", loading && "opacity-70")}>
 					<table className="w-full border-separate border-spacing-0 text-sm">
 						<thead>
 							<tr className="text-left text-muted-foreground">
@@ -1101,6 +1115,29 @@ function IssuedTab({ d }: { d: Data }) {
 						: "They show here as learners pass the exam."}
 				</EmptyState>
 			)}
+			<div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
+				<span>
+					Showing {rows.length} of {found.total.toLocaleString("en")}
+				</span>
+				<span className="flex gap-2">
+					<button
+						type="button"
+						disabled={loading || found.page <= 1}
+						onClick={() => setPage(found.page - 1)}
+						className={buttonClass.outline}
+					>
+						Previous
+					</button>
+					<button
+						type="button"
+						disabled={loading || found.page >= found.pages}
+						onClick={() => setPage(found.page + 1)}
+						className={buttonClass.outline}
+					>
+						Next
+					</button>
+				</span>
+			</div>
 			<p className="m-0 text-xs text-muted-foreground">
 				Revoking keeps the record and turns the public page red. The learner gets an email.
 			</p>

@@ -6,7 +6,7 @@
  * without same-origin access. Shared by the Worker and the browser.
  */
 import type { ComponentField } from "./page-model";
-import { safeHref } from "./theme";
+import { safeCss, safeHref } from "./theme";
 
 export const SANDBOX_ATTR =
 	"allow-scripts allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation";
@@ -92,7 +92,7 @@ export function sandboxDocument(opts: {
 	const id = JSON.stringify(opts.frameId);
 	// Reports the content's height; again shortly after load, in case the page wasn't listening yet.
 	const resize = `(function(){var id=${id};var last=0;function s(force){var h=Math.ceil(document.documentElement.getBoundingClientRect().height);if(force||h!==last){last=h;parent.postMessage({type:${JSON.stringify(FRAME_MESSAGE)},id:id,height:h},"*")}}if(window.ResizeObserver){new ResizeObserver(function(){s(false)}).observe(document.documentElement)}addEventListener("load",function(){s(true)});[0,150,600,1500,3000].forEach(function(t){setTimeout(function(){s(true)},t)})})();`;
-	const css = (opts.css ?? "").replace(/<\/style/gi, "<\\/style");
+	const css = safeCss(opts.css ?? "");
 	const base = opts.origin
 		? `<base href="${escapeHtml(`${opts.origin}/`)}" target="_top">`
 		: `<base target="_top">`;

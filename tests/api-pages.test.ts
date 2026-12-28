@@ -407,7 +407,9 @@ describe("appearance with a key", () => {
 	const current = async () => (await get("/appearance")).body.data;
 
 	it("changes only what's sent, at once, and restores the old theme from its file", async () => {
-		await publishTheme(env as never, db, { ...(await readTheme(db)), head: HEAD }, ownerId);
+		await publishTheme(env as never, db, { ...(await readTheme(db)), head: HEAD }, ownerId, {
+			headCode: true,
+		});
 		const before = await current();
 		const old: Theme = before.themeFile.theme;
 		expect(before).toMatchObject({ hasHeadCode: true, logoUrl: null });

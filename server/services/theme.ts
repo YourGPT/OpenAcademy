@@ -92,15 +92,21 @@ export async function withLibraryFonts(db: Db, theme: Theme): Promise<Theme> {
 	};
 }
 
+/**
+ * Puts a theme on the live site. Code for <head> runs on every learner page with the visitor's own
+ * session, so only the Owner may change it. Unless `headCode` is set, the current code stays.
+ */
 export async function publishTheme(
 	env: AppEnv,
 	db: Db,
 	raw: unknown,
 	actorId: string,
+	{ headCode = false }: { headCode?: boolean } = {},
 ): Promise<Theme> {
 	const before = await readTheme(db);
 	const sent = await withCurrentAddresses(db, normalizeTheme(raw, before.template));
 	const theme = await withLibraryFonts(db, sent);
+	if (!headCode) theme.head = before.head;
 	await setSetting(db, "appearance.theme", theme, actorId);
 	const base = templateInfo(theme.template).base;
 	if ((BASE_TEMPLATES as readonly string[]).includes(theme.template))

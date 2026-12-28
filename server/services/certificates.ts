@@ -4,7 +4,7 @@
  * preview the verify page shows. Files are made on first request and kept in R2.
  */
 
-import { and, eq } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import { certificates, courses, courseTranslations, exams, users } from "../../db/schema";
 import { isLocale, type Locale, translate } from "../../locales";
 import {
@@ -147,6 +147,15 @@ function base64(bytes: Uint8Array): string {
 		out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
 	}
 	return btoa(out);
+}
+
+/** Certificates issued for a course, revoked ones too. */
+export async function issuedCount(db: Db, courseId: string): Promise<number> {
+	const [row] = await db
+		.select({ n: count() })
+		.from(certificates)
+		.where(eq(certificates.courseId, courseId));
+	return row.n;
 }
 
 async function dataUri(bucket: R2Bucket, key: string | null): Promise<string | null> {

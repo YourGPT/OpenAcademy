@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
-import { open, reload, signInContext } from "./helpers";
+import { open, reload, signInContext, watchLesson } from "./helpers";
 
 // Runs after the other specs: "Getting started" has one video and a live exam. The admin's session
 // is the one 4-growth.spec.ts saved, since sign-in codes are limited per email.
@@ -83,10 +83,7 @@ test("a failed exam shows its result when there's no wait between tries", async 
 	const learner = await browser.newContext();
 	try {
 		await signInContext(learner, "fails.e2e@playwright.test");
-		await learner.request.post("/api/progress", {
-			data: { lessonId: lessons[0].id, positionSec: 30, watchedSec: 30, durationSec: 30 },
-			headers,
-		});
+		await watchLesson(learner.request, lessons[0].id, 30);
 		const page = await learner.newPage();
 		await open(page, "/courses/getting-started/exam");
 		await page.getByLabel("Name on your certificate").fill("Fail Check");
@@ -111,7 +108,7 @@ test("a failed exam shows its result when there's no wait between tries", async 
 	}
 });
 
-test("a course with videos says how to delete it, and Hidden shows as Hidden", async ({
+test("a course with certificates says why it stays, and Hidden shows as Hidden", async ({
 	browser,
 }) => {
 	const admin = await browser.newContext({ storageState: adminState() });
@@ -133,7 +130,8 @@ test("a course with videos says how to delete it, and Hidden shows as Hidden", a
 		.or(page.getByRole("tab", { name: "Details" }))
 		.click();
 	await expect(page.getByRole("button", { name: "Delete course" })).toBeDisabled();
-	await expect(page.getByText("Delete its videos first")).toBeVisible();
+	// Earlier tests issued a certificate for it.
+	await expect(page.getByText("from this course, so it can't be deleted")).toBeVisible();
 	await main.getByRole("button", { name: "Videos", exact: true }).last().click();
 	await expect(page.getByRole("heading", { name: "Videos", exact: true })).toBeVisible();
 	await admin.close();

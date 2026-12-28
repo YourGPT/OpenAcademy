@@ -210,6 +210,9 @@ export default function LessonPage({ loaderData }: Route.ComponentProps) {
 	return <Lesson key={`${loaderData.lesson.id}:${site.locales.join(",")}`} d={loaderData} />;
 }
 
+/** How long a paused player waits before it sends seconds that weren't counted yet. */
+const RETRY_MS = 5_000;
+
 function Lesson({ d }: { d: Route.ComponentProps["loaderData"] }) {
 	const t = useT();
 	const locale = useLocale();
@@ -225,7 +228,13 @@ function Lesson({ d }: { d: Route.ComponentProps["loaderData"] }) {
 	);
 	const playing = useRef(false);
 	const lastTime = useRef(d.position);
+	/** Seconds played that the academy hasn't counted yet. */
 	const unsaved = useRef(0);
+	/** The save on its way, with its seconds. One at a time, so they're counted in order. */
+	const sending = useRef<{ seconds: number; stop: AbortController } | null>(null);
+	const saveAgain = useRef(false);
+	const retry = useRef<ReturnType<typeof setTimeout>>(undefined);
+	const started = useRef(false);
 	const savedAt = useRef(Date.now());
 	const path = (p: string) => localizedPath(p, locale, site.defaultLocale);
 
@@ -234,7 +243,6 @@ function Lesson({ d }: { d: Route.ComponentProps["loaderData"] }) {
 		setCaptions(d.resolved.captions);
 		setTime(d.position);
 		lastTime.current = d.position;
-		unsaved.current = 0;
 	}, [d.resolved.audio, d.resolved.captions, d.position]);
 
 	const languages = Object.fromEntries(
@@ -242,52 +250,79 @@ function Lesson({ d }: { d: Route.ComponentProps["loaderData"] }) {
 	);
 
 	const save = useCallback(
-		(beacon = false) => {
+		(leaving = false) => {
 			if (!d.canSave || !d.media) return;
+			clearTimeout(retry.current);
+			if (sending.current) {
+				if (!leaving) {
+					saveAgain.current = true;
+					return;
+				}
+				// It may never arrive, so its seconds go with the last one. The server doesn't count
+				// more time than has passed, so they can't count twice.
+				unsaved.current += sending.current.seconds;
+				sending.current.stop.abort();
+				sending.current = null;
+			}
+			saveAgain.current = false;
+			const seconds = Math.round(unsaved.current * 10) / 10;
 			const body = JSON.stringify({
 				lessonId: d.lesson.id,
 				positionSec: Math.round(lastTime.current * 10) / 10,
-				watchedSec: Math.round(unsaved.current),
-				durationSec: d.lesson.durationSec,
+				watchedSec: seconds,
 				locale: audio === d.lesson.originalLocale && captions ? captions : audio,
 			});
-			unsaved.current = 0;
+			unsaved.current = Math.max(0, unsaved.current - seconds);
 			savedAt.current = Date.now();
-			if (beacon && navigator.sendBeacon) {
-				navigator.sendBeacon(
+			if (
+				leaving &&
+				navigator.sendBeacon?.(
 					"/api/progress",
 					new Blob([body], { type: "application/json" }),
-				);
-			} else {
-				void fetch("/api/progress", {
-					method: "POST",
-					headers: { "content-type": "application/json" },
-					body,
-				}).catch(() => {});
-			}
+				)
+			)
+				return;
+			const sent = { seconds, stop: new AbortController() };
+			sending.current = sent;
+			void fetch("/api/progress", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body,
+				signal: sent.stop.signal,
+			})
+				.then(async (res) => {
+					if (res.ok) return ((await res.json()) as { counted: number }).counted;
+					// Signed out, or the lesson was taken down: sending it again won't help.
+					return [401, 403, 404].includes(res.status) ? seconds : 0;
+				})
+				.catch(() => 0)
+				.then((counted) => {
+					if (sending.current !== sent) return;
+					sending.current = null;
+					unsaved.current += Math.max(0, seconds - counted);
+					if (saveAgain.current) save();
+					// While it plays, the next save takes the rest. Paused or at the end, this does.
+					else if (!playing.current && unsaved.current >= 0.1)
+						retry.current = setTimeout(save, RETRY_MS);
+				});
 		},
-		[
-			d.canSave,
-			d.media,
-			d.lesson.id,
-			d.lesson.durationSec,
-			d.lesson.originalLocale,
-			audio,
-			captions,
-		],
+		[d.canSave, d.media, d.lesson.id, d.lesson.originalLocale, audio, captions],
 	);
 
 	useEffect(() => {
-		const hide = () => {
-			if (document.visibilityState === "hidden" && unsaved.current > 0) save(true);
+		const leave = () => {
+			if (unsaved.current > 0 || sending.current) save(true);
 		};
-		const leave = () => unsaved.current > 0 && save(true);
+		const hide = () => {
+			if (document.visibilityState === "hidden") leave();
+		};
 		document.addEventListener("visibilitychange", hide);
 		window.addEventListener("pagehide", leave);
 		return () => {
 			document.removeEventListener("visibilitychange", hide);
 			window.removeEventListener("pagehide", leave);
-			if (unsaved.current > 0) save(true);
+			leave();
+			clearTimeout(retry.current);
 		};
 	}, [save]);
 
@@ -448,7 +483,9 @@ function Lesson({ d }: { d: Route.ComponentProps["loaderData"] }) {
 							onTime={onTime}
 							onPlayState={(p) => {
 								playing.current = p;
-								if (!p && unsaved.current > 0) save();
+								// The first one says when watching started: time counts from there.
+								if (p ? !started.current : unsaved.current > 0) save();
+								if (p) started.current = true;
 							}}
 							onEnded={() => save()}
 							labels={{

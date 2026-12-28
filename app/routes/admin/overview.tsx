@@ -1,6 +1,7 @@
 import { type Locale, localeName } from "@locales/index";
 import { getAppContext } from "@server/context";
 import { readTogether } from "@server/db";
+import { courseScope } from "@server/lib/course-access";
 import { can } from "@server/lib/permissions";
 import { overview } from "@server/services/analytics";
 import { getSetupGaps } from "@server/services/status";
@@ -25,7 +26,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
 	const asked = Number(new URL(request.url).searchParams.get("days"));
 	const days = [7, 30, 90].includes(asked) ? asked : 30;
 	const [stats, gaps, [review, noCaptions, extra, failing]] = await Promise.all([
-		overview(db, days),
+		overview(db, days, courseScope(session?.user)),
 		getSetupGaps(env, db),
 		readTogether<
 			[
@@ -116,7 +117,11 @@ export async function loader({ context, request }: Route.LoaderArgs) {
 			tone: "error",
 		});
 	}
-	return { ...stats, attention: attention.slice(0, 8) };
+	return {
+		...stats,
+		attention: attention.slice(0, 8),
+		someCourses: courseScope(session?.user) !== null,
+	};
 }
 
 export function meta() {
@@ -215,7 +220,14 @@ export default function Overview({ loaderData: d }: Route.ComponentProps) {
 				}
 			/>
 			<main className="flex flex-col gap-6 px-8 pt-7 pb-12 max-sm:px-4">
-				<h1 className="m-0 text-2xl font-semibold tracking-[-0.02em]">Overview</h1>
+				<div className="flex flex-col gap-1">
+					<h1 className="m-0 text-2xl font-semibold tracking-[-0.02em]">Overview</h1>
+					{d.someCourses ? (
+						<p className="m-0 text-sm text-muted-foreground">
+							These numbers count only your courses.
+						</p>
+					) : null}
+				</div>
 				<dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-4">
 					{kpis.map(([t, v, sub]) => (
 						<div key={t} className="flex flex-col gap-1 rounded-xl border p-4">

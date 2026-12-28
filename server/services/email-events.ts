@@ -461,7 +461,7 @@ export async function weeklySummary(env: AppEnv, db: Db, now = Date.now()): Prom
 	if (clock.weekday !== "Mon" || clock.hour < 8) return "It isn't Monday morning.";
 	if (!contactEmail) return "There's no contact email to send it to.";
 	const locale = await teamLocale(db, await getSiteInfo(db), contactEmail);
-	const stats = await overview(db, 7, now);
+	const stats = await overview(db, 7, null, now);
 	const status = await teamNotice(env, db, {
 		kind: "weekly-summary",
 		key: `weekly-summary:${clock.date}`,

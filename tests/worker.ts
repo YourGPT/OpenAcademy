@@ -5,12 +5,13 @@
 import { Hono } from "hono";
 import { api } from "../server/api";
 import type { AppEnv } from "../server/env";
-import { files } from "../server/files";
+import { files, media } from "../server/files";
 import { queue, scheduled } from "../server/jobs";
 
 const app = new Hono<{ Bindings: AppEnv }>();
 app.route("/api", api);
 app.route("/files", files);
+app.route("/media", media);
 
 export default {
 	fetch: app.fetch,

@@ -1,7 +1,7 @@
 import { certificationOverview } from "@server/api/certification-admin";
 import { templateChoices } from "@server/certificates/design";
 import { getAppContext } from "@server/context";
-import { inScope } from "@server/lib/course-access";
+import { courseScope } from "@server/lib/course-access";
 import { can } from "@server/lib/permissions";
 import { Award, ChevronRight, LayoutTemplate, Plus } from "lucide-react";
 import { data, Link } from "react-router";
@@ -16,10 +16,10 @@ export async function loader({ context }: Route.LoaderArgs) {
 	const role = session?.user.role;
 	if (!can(role, "certification.edit") && !can(role, "certificates.revoke"))
 		throw data(null, { status: 403 });
-	const overview = await certificationOverview(db);
+	const scope = courseScope(session?.user);
 	return {
-		...overview,
-		courses: inScope(session?.user, overview.courses, (c) => c.courseId),
+		...(await certificationOverview(db, scope)),
+		someCourses: scope !== null,
 		locales: site.locales as string[],
 		canEdit: can(role, "certification.edit"),
 	};
@@ -72,7 +72,7 @@ function when(ms: number) {
 export default function CertificationAdmin({ loaderData: d }: Route.ComponentProps) {
 	const s = d.stats;
 	const kpis = [
-		["Certificates issued", String(s.issued), "All courses"],
+		["Certificates issued", String(s.issued), d.someCourses ? "Your courses" : "All courses"],
 		[
 			"Pass rate",
 			s.passRate === null ? "—" : `${s.passRate}%`,

@@ -29,6 +29,8 @@ export interface LearnerFacts {
 	sourceLinkId: string | null;
 	newsOptIn: boolean;
 	createdAt: number;
+	signedIn: boolean;
+	/** These two are about the whole academy, so they're null when only some courses are read. */
 	lastSignInAt: number | null;
 	lastActiveAt: number | null;
 	lastWatchedAt: number | null;
@@ -51,14 +53,54 @@ export interface LearnerFacts {
 
 const ms = (v: unknown): number | null => (typeof v === "number" && v > 0 ? v : null);
 
-/** Every learner (or the ones in `userIds`) with what they've done. */
+/**
+ * SQL: whether `column` is one of an editor's courses. The list is bound as JSON, so it's one value
+ * however many courses there are.
+ */
+export const inCourses = (column: string, list = "?") =>
+	`${column} IN (SELECT value FROM json_each(${list}))`;
+
+/** SQL: the lessons of an editor's courses. */
+export const lessonsInCourses = (list = "?") =>
+	`(SELECT id FROM lessons WHERE ${inCourses("course_id", list)})`;
+
+/**
+ * SQL: whether booked calls belong to an editor's courses. A call isn't tied to a course itself: it
+ * goes with the course on the "Before your call" page.
+ */
+export const callsInCourses = (list = "?") =>
+	`EXISTS (SELECT 1 FROM settings WHERE key = 'beforeCall' AND ${inCourses("json_extract(value, '$.courseId')", list)})`;
+
+/**
+ * SQL: who watched, took an exam in, got a certificate in, asked about or booked a call that starts
+ * with an editor's courses.
+ */
+export const learnersOfCourses = (list = "?") => `(
+	WITH mine AS (SELECT value AS id FROM json_each(${list}))
+	SELECT p.user_id FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE l.course_id IN (SELECT id FROM mine)
+	UNION SELECT a.user_id FROM exam_attempts a JOIN exams e ON e.id = a.exam_id WHERE e.course_id IN (SELECT id FROM mine)
+	UNION SELECT user_id FROM certificates WHERE course_id IN (SELECT id FROM mine)
+	UNION SELECT q.user_id FROM tutor_questions q JOIN lessons l ON l.id = q.lesson_id
+		WHERE q.user_id IS NOT NULL AND l.course_id IN (SELECT id FROM mine)
+	UNION SELECT s.user_id FROM share_links s
+		WHERE s.kind = 'personal' AND s.user_id IS NOT NULL AND EXISTS (
+			SELECT 1 FROM settings WHERE key = 'beforeCall'
+			AND json_extract(value, '$.courseId') IN (SELECT id FROM mine)))`;
+
+/**
+ * Every learner (or the ones in `userIds`) with what they've done. With a `scope`, only the
+ * learners of those courses, and only what they did in them.
+ */
 export async function learnerFacts(
 	db: Db,
-	opts: { userIds?: string[] } = {},
+	opts: { userIds?: string[]; scope?: string[] | null } = {},
 ): Promise<LearnerFacts[]> {
 	const filter = opts.userIds?.length
 		? ` AND id IN (${opts.userIds.map(() => "?").join(",")})`
 		: "";
+	const list = opts.scope ? [JSON.stringify(opts.scope)] : [];
+	/** Adds a condition for the editor's courses, or nothing when there's no limit. */
+	const only = (condition: string, word = "AND") => (opts.scope ? ` ${word} ${condition}` : "");
 	// Read together, so a list of learners costs one trip to the database.
 	const [users, totals, ...rest] = await readTogether<
 		[
@@ -108,8 +150,9 @@ export async function learnerFacts(
 		db,
 		[
 			`SELECT id, email, name, locale, source, source_link_id, news_opt_in, created_at, last_sign_in_at, last_active_at
-			 FROM users WHERE role IS NULL${filter}`,
+			 FROM users WHERE role IS NULL${filter}${only(`id IN ${learnersOfCourses()}`)}`,
 			...(opts.userIds ?? []),
+			...list,
 		],
 		[
 			"SELECT course_id, COUNT(*) AS n FROM lessons WHERE status = 'published' GROUP BY course_id",
@@ -118,20 +161,28 @@ export async function learnerFacts(
 			`SELECT p.user_id AS user_id, l.course_id AS course_id,
 			 SUM(CASE WHEN p.completed_at IS NOT NULL AND l.status = 'published' THEN 1 ELSE 0 END) AS done,
 			 SUM(p.watched_sec) AS watched, MAX(p.updated_at) AS last_at, MAX(p.completed_at) AS last_done
-			 FROM progress p JOIN lessons l ON l.id = p.lesson_id GROUP BY p.user_id, l.course_id`,
+			 FROM progress p JOIN lessons l ON l.id = p.lesson_id${only(inCourses("l.course_id"), "WHERE")} GROUP BY p.user_id, l.course_id`,
+			...list,
 		],
 		[
-			"SELECT user_id, locale, MAX(updated_at) AS at FROM progress WHERE locale IS NOT NULL GROUP BY user_id, locale",
+			`SELECT user_id, locale, MAX(updated_at) AS at FROM progress WHERE locale IS NOT NULL${only(`lesson_id IN ${lessonsInCourses()}`)} GROUP BY user_id, locale`,
+			...list,
 		],
 		[
-			"SELECT DISTINCT a.user_id AS user_id, e.course_id AS course_id FROM exam_attempts a JOIN exams e ON e.id = a.exam_id WHERE a.passed = 1",
-		],
-		["SELECT user_id, course_id, id, revoked_at, expires_at FROM certificates"],
-		[
-			"SELECT user_id, COUNT(*) AS n FROM tutor_questions WHERE user_id IS NOT NULL GROUP BY user_id",
+			`SELECT DISTINCT a.user_id AS user_id, e.course_id AS course_id FROM exam_attempts a JOIN exams e ON e.id = a.exam_id WHERE a.passed = 1${only(inCourses("e.course_id"))}`,
+			...list,
 		],
 		[
-			"SELECT user_id, id, slug, meeting_at, meeting, opened_at, cancelled_at, created_at FROM share_links WHERE kind = 'personal' AND user_id IS NOT NULL ORDER BY created_at",
+			`SELECT user_id, course_id, id, revoked_at, expires_at FROM certificates${only(inCourses("course_id"), "WHERE")}`,
+			...list,
+		],
+		[
+			`SELECT user_id, COUNT(*) AS n FROM tutor_questions WHERE user_id IS NOT NULL${only(`lesson_id IN ${lessonsInCourses()}`)} GROUP BY user_id`,
+			...list,
+		],
+		[
+			`SELECT user_id, id, slug, meeting_at, meeting, opened_at, cancelled_at, created_at FROM share_links WHERE kind = 'personal' AND user_id IS NOT NULL${only(callsInCourses())} ORDER BY created_at`,
+			...list,
 		],
 	);
 	if (!users.length) return [];
@@ -158,8 +209,9 @@ export async function learnerFacts(
 			sourceLinkId: u.source_link_id,
 			newsOptIn: !!u.news_opt_in,
 			createdAt: u.created_at,
-			lastSignInAt: ms(u.last_sign_in_at),
-			lastActiveAt: ms(u.last_active_at),
+			signedIn: !!u.last_sign_in_at,
+			lastSignInAt: opts.scope ? null : ms(u.last_sign_in_at),
+			lastActiveAt: opts.scope ? null : ms(u.last_active_at),
 			lastWatchedAt: null,
 			minutesWatched: 0,
 			videosWatched: 0,

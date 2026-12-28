@@ -265,6 +265,11 @@ export const CONTENT_TYPES: Record<string, string> = {
 	jpg: "image/jpeg",
 	jpeg: "image/jpeg",
 	json: "application/json",
+	// Logos, certificates and images from before the asset library.
+	svg: "image/svg+xml",
+	gif: "image/gif",
+	ico: "image/x-icon",
+	pdf: "application/pdf",
 };
 
 export function contentTypeFor(path: string): string {

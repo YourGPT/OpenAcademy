@@ -529,9 +529,13 @@ export function pickText(t: Text | undefined, locale: string, defaultLocale = "e
 	return t[locale] || t[defaultLocale] || t.en || Object.values(t)[0] || "";
 }
 
-/** Custom CSS can't close the <style> element it is written into. */
+/**
+ * CSS that stays CSS inside a <style> element, whatever it holds: `<` becomes its CSS escape, which
+ * means the same in strings and addresses. One before a space, `=` or a number stays, for
+ * `@media (width < 40rem)`: it can't start a tag. Nothing is removed, so no new `<…` can form.
+ */
 export function safeCss(css: string): string {
-	return css.replace(/<\/?style/gi, "\\3c style").replace(/<!--|-->/g, "");
+	return css.replace(/<(?![\s=\d.])/g, "\\3c ");
 }
 
 const DARK_ZINC = {

@@ -178,10 +178,10 @@ export async function uploadTarget(
 		const parts = Math.ceil(f.size / PART_SIZE);
 		const urls: string[] = [];
 		for (let n = 1; n <= parts; n++)
-			urls.push(await presignUploadPart(env, key, r2UploadId, n));
+			urls.push(await presignUploadPart(env, key, r2UploadId, n, contentType));
 		target.multipart = { uploadId: r2UploadId, partSize: PART_SIZE, urls };
 	} else {
-		target.url = await presignPut(env, key);
+		target.url = await presignPut(env, key, contentType);
 	}
 	return target;
 }
@@ -663,7 +663,8 @@ export async function lessonsWithoutSpeech(db: Db): Promise<string[]> {
 	return rows.map((r) => r.id);
 }
 
-export async function recentUploads(db: Db, limit = 8) {
+/** The latest uploads, for an editor limited to some courses (`scope`) only those of their courses. */
+export async function recentUploads(db: Db, scope: string[] | null, limit = 8) {
 	return db
 		.select({
 			id: uploads.id,
@@ -675,6 +676,11 @@ export async function recentUploads(db: Db, limit = 8) {
 			createdAt: uploads.createdAt,
 		})
 		.from(uploads)
+		.where(
+			scope
+				? sql`${uploads.courseId} IN (SELECT value FROM json_each(${JSON.stringify(scope)}))`
+				: undefined,
+		)
 		.orderBy(desc(uploads.createdAt))
 		.limit(limit)
 		.all();

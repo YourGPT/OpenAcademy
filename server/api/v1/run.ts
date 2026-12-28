@@ -56,6 +56,8 @@ const MESSAGES: Record<string, string> = {
 	bad_origin: "Requests from other websites aren't accepted.",
 	course_not_found: "No course has this ID.",
 	course_has_videos: "This course still has lessons. Delete them first.",
+	course_has_certificates:
+		"Learners have certificates from this course, and deleting it would delete those too. Hide it instead: update_course with visibility: hidden.",
 	chapter_not_found: "One of the chapters isn't in this lesson.",
 	order_mismatch: "Send every lesson of the course exactly once.",
 	title_required: "It needs a title in this language.",

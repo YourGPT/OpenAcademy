@@ -46,12 +46,26 @@ export async function verifyMediaSignature(
 	return safeEqual(sig, expected);
 }
 
-/** Serves an R2 object, honouring Range and If-None-Match. */
+/**
+ * For course media. A video or an image opened on its own shows as before, but whatever the file
+ * holds, it can't act as a page of this site: no scripts, and no origin. Videos and audio keep the
+ * origin, because Chrome doesn't play them on their own without it. Scripts stay off there too.
+ */
+export function mediaPolicy(contentType: string): string {
+	const sandbox = /^(video|audio)\//.test(contentType) ? "sandbox allow-same-origin" : "sandbox";
+	return `default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'; ${sandbox}`;
+}
+
+/**
+ * Serves an R2 object, honouring Range and If-None-Match. The type comes from the file's name: the
+ * one stored with it was sent by whoever uploaded it. `typeOf` is for files whose key has no name.
+ */
 export async function serveObject(
 	bucket: R2Bucket,
 	key: string,
 	request: Request,
 	cacheControl: string | ((object: R2Object) => string) = "private, max-age=3600",
+	typeOf: (object: R2Object) => string = () => contentTypeFor(key),
 ): Promise<Response> {
 	const range = request.headers.get("range");
 	const object = await bucket.get(key, {
@@ -61,7 +75,8 @@ export async function serveObject(
 	if (!object) return new Response("Not found", { status: 404 });
 	const headers = new Headers();
 	object.writeHttpMetadata(headers);
-	if (!headers.has("content-type")) headers.set("content-type", contentTypeFor(key));
+	headers.set("content-type", typeOf(object));
+	headers.set("x-content-type-options", "nosniff");
 	headers.set("etag", object.httpEtag);
 	headers.set("accept-ranges", "bytes");
 	headers.set(

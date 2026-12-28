@@ -8,9 +8,8 @@ import { api } from "./api";
 import { appContext } from "./context";
 import { getDb } from "./db";
 import type { AppEnv } from "./env";
-import { files } from "./files";
+import { files, media } from "./files";
 import { queue, scheduled } from "./jobs";
-import { serveObject, verifyMediaSignature } from "./lib/media";
 import { getSession } from "./lib/session";
 import { getSetting } from "./lib/settings";
 import { getSiteInfo } from "./services/site";
@@ -40,31 +39,7 @@ app.use("*", async (c, next) => {
 
 app.route("/api", api);
 app.route("/files", files);
-
-/** Course media from R2, with range requests for seeking. Links are signed by the pages. */
-app.get("/media/*", async (c) => {
-	const key = decodeURIComponent(new URL(c.req.url).pathname.slice("/media/".length));
-	const db = getDb(c.env.DB);
-	if (!key.startsWith("uploads/") || key.includes("..")) return c.notFound();
-	if (
-		!(await verifyMediaSignature(
-			c.env,
-			db,
-			key,
-			c.req.query("e") ?? null,
-			c.req.query("s") ?? null,
-		))
-	) {
-		return c.text("This link has expired. Reload the page.", 403);
-	}
-	// Captions can be edited in place, so browsers ask each time whether they changed.
-	return serveObject(
-		c.env.FILES,
-		key,
-		c.req.raw,
-		key.endsWith(".vtt") ? "private, no-cache" : undefined,
-	);
-});
+app.route("/media", media);
 
 /**
  * Browsers ask for this on their own. The academy's favicon, else the default mark: the same
