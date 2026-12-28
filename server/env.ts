@@ -21,6 +21,8 @@ declare global {
 	const __R2_BUCKET__: string;
 	const __APP_VERSION__: string;
 	const __MIGRATIONS__: number;
+	const __GITHUB_REPO__: string;
+	const __MISSING_WORKFLOW__: string;
 }
 
 /** The R2 bucket's name, read from wrangler.jsonc at build time. */
@@ -28,6 +30,13 @@ export const R2_BUCKET_NAME: string = typeof __R2_BUCKET__ === "string" ? __R2_B
 export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0";
 /** Migrations in db/migrations when this version was built. */
 export const BUNDLED_MIGRATIONS: number = typeof __MIGRATIONS__ === "number" ? __MIGRATIONS__ : 0;
+
+/** "owner/name" of the GitHub repo this was built from, or "" when the build couldn't tell. */
+export const GITHUB_REPO: string = typeof __GITHUB_REPO__ === "string" ? __GITHUB_REPO__ : "";
+
+/** The update workflow for GitHub's new-file page, or "" when the repo has it. */
+export const MISSING_WORKFLOW: string =
+	typeof __MISSING_WORKFLOW__ === "string" ? __MISSING_WORKFLOW__ : "";
 
 /** The academy's public origin, from SITE_URL, falling back to the request's origin. */
 export function siteOrigin(env: AppEnv, request?: Request): string {

@@ -1,7 +1,24 @@
-import { APP_VERSION, type AppEnv } from "../env";
+import { APP_VERSION, type AppEnv, GITHUB_REPO, MISSING_WORKFLOW } from "../env";
 
 /** Where releases are published. Forks check this repo for newer versions. */
 export const UPSTREAM_REPO = "YourGPT/OpenAcademy";
+
+/** The "Update academy" workflow in the deployer's own repo, or null when it isn't known. */
+export function updateWorkflowUrl(repo = GITHUB_REPO): string | null {
+	if (!repo || repo.toLowerCase() === UPSTREAM_REPO.toLowerCase()) return null;
+	return `https://github.com/${repo}/actions/workflows/update-academy.yml`;
+}
+
+/**
+ * Where to add the workflow when the deployer's repo doesn't have it: GitHub's new-file page with it
+ * filled in, or the README when the repo isn't known. Null when it's there.
+ */
+export function addWorkflowUrl(repo = GITHUB_REPO, query = MISSING_WORKFLOW): string | null {
+	if (!query) return null;
+	return updateWorkflowUrl(repo)
+		? `https://github.com/${repo}/new/main?${query}`
+		: `https://github.com/${UPSTREAM_REPO}#updating`;
+}
 
 export interface UpdateInfo {
 	current: string;

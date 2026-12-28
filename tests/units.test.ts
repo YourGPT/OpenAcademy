@@ -10,6 +10,7 @@ import { can, canManageRole, PERMISSIONS, ROLES } from "../server/lib/permission
 import { presignPut, r2KeyPresence } from "../server/lib/r2";
 import { hit } from "../server/lib/rate-limit";
 import { parseWidgetId } from "../server/lib/tutor";
+import { addWorkflowUrl, updateWorkflowUrl } from "../server/services/updates";
 
 describe("roles", () => {
 	it("follows the design's permission grid", () => {
@@ -262,5 +263,20 @@ describe("chapter times from the video", () => {
 			),
 		).toBeNull();
 		expect(placeChapters(frames, [image("a", "A", 0), image("b", "B", 0)], [])).toBeNull();
+	});
+});
+
+describe("the update workflow's address", () => {
+	it("points to the deployer's own repo, never ours", () => {
+		expect(updateWorkflowUrl()).toBe(
+			"https://github.com/acme/academy/actions/workflows/update-academy.yml",
+		);
+		expect(updateWorkflowUrl("yourgpt/openacademy")).toBeNull();
+		expect(updateWorkflowUrl("")).toBeNull();
+	});
+	it("adds the workflow only when the repo doesn't have it", () => {
+		expect(addWorkflowUrl()).toBe("https://github.com/acme/academy/new/main?filename=a.yml");
+		expect(addWorkflowUrl("")).toBe("https://github.com/YourGPT/OpenAcademy#updating");
+		expect(addWorkflowUrl("acme/academy", "")).toBeNull();
 	});
 });

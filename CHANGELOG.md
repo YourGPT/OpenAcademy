@@ -76,6 +76,15 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - Keys can't manage keys, the team, ownership or deploy settings, and never see stored secrets. The SQL database download leaves keys out.
 - Table `api_keys` and column `audit_log.api_key_id` (migration `0010`).
 
+### Updates
+
+- A new workflow, **Actions › Update academy** in your own repo, opens a pull request with the latest release. It needs one GitHub setting, once. See "Updating" in the README.
+- Your IDs, names and values in `wrangler.jsonc` stay, and new settings are added. Your code changes stay too. Conflicts show both versions, and builds stop until they're fixed.
+- The Deploy button leaves the workflow out of its copy. Settings › System and the README have a link that adds it.
+- Workflow files are left for you to copy, because GitHub doesn't let an Action change them.
+- Settings › System links to the workflow in your repo when the build knows its address, and gives the steps when it doesn't.
+- README: how to go back after an update, and what restoring the database loses.
+
 ### Asset library
 
 - Settings › Assets (Owners, Admins and Editors, `assets.edit`): every image, PDF and font in one place. Upload several at once or drop them on the page, search, preview, rename, copy the address, see where a file is used, replace it and delete it. Asked for in [#10](https://github.com/YourGPT/OpenAcademy/issues/10).

@@ -1,5 +1,6 @@
 // Reads wrangler.jsonc (JSON with comments and trailing commas) without a dependency.
-import { readdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -56,4 +57,41 @@ export function readPackageVersion() {
 /** How many migrations ship with this version, for the System screen's health check. */
 export function countMigrations() {
 	return readdirSync(`${root}db/migrations`).filter((f) => f.endsWith(".sql")).length;
+}
+
+/** "owner/name" from a GitHub remote address. Drops any sign-in details in it. */
+export function parseGitHubRepo(address) {
+	const match =
+		/^(?:https?:\/\/(?:[^/@\s]+@)?|ssh:\/\/git@|git@)github\.com[/:]([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(
+			address.trim(),
+		);
+	return match?.[1] ?? "";
+}
+
+/** The GitHub repo this is built from, for the link to its update workflow. "" if unknown. */
+export function readGitHubRepo() {
+	try {
+		const address = execFileSync("git", ["remote", "get-url", "origin"], {
+			cwd: root,
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+		});
+		return parseGitHubRepo(address);
+	} catch {
+		return "";
+	}
+}
+
+/**
+ * The query for GitHub's new-file page with the update workflow filled in, or "" when this copy has
+ * the workflow. The Deploy button's copy doesn't: Cloudflare can't write workflow files.
+ */
+export function readMissingWorkflow() {
+	const path = ".github/workflows/update-academy.yml";
+	if (existsSync(root + path)) return "";
+	return newFileQuery(path, readFileSync(`${root}scripts/update-academy.yml`, "utf8"));
+}
+
+export function newFileQuery(filename, value) {
+	return `${new URLSearchParams({ filename, value })}`;
 }

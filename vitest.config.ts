@@ -31,6 +31,8 @@ export default defineConfig(async () => {
 			__R2_BUCKET__: JSON.stringify("academy-test-files"),
 			__APP_VERSION__: JSON.stringify("0.0.0-test"),
 			__MIGRATIONS__: JSON.stringify(migrations.length),
+			__GITHUB_REPO__: JSON.stringify("acme/academy"),
+			__MISSING_WORKFLOW__: JSON.stringify("filename=a.yml"),
 		},
 		test: {
 			include: ["tests/**/*.test.ts"],
