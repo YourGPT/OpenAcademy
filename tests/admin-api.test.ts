@@ -44,7 +44,6 @@ describe("admin API and roles", () => {
 		expect(values.notifications).toEqual({
 			upload: true,
 			missing: true,
-			handoff: true,
 			weekly: true,
 		});
 

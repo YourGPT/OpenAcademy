@@ -11,7 +11,7 @@ import { r2KeyPresence } from "../lib/r2";
 import type { CurrentSession } from "../lib/session";
 import { getSettings, isSetupComplete } from "../lib/settings";
 import { getSiteInfo } from "./site";
-import { getServices } from "./status";
+import { getServices, getSetupVariables } from "./status";
 
 /** Everything the setup wizard shows. The admin's address is masked until they confirm it. */
 export async function getSetupState(
@@ -36,6 +36,7 @@ export async function getSetupState(
 		emailFrom: env.EMAIL_FROM,
 		siteOrigin: siteOrigin(env, request),
 		services,
+		variables: getSetupVariables(env),
 		r2Keys: r2KeyPresence(env),
 		r2Status: stored["r2.status"],
 		academy: {
@@ -45,10 +46,7 @@ export async function getSetupState(
 			locales: site.locales,
 			defaultLocale: site.defaultLocale,
 		},
-		tutor: {
-			widgetId: stored.tutor.widgetId,
-			widgetCode: isOwner ? stored.tutor.widgetCode : null,
-		},
+		tutor: { widgetId: stored.tutor.widgetId },
 	};
 }
 

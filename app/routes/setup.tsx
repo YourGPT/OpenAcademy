@@ -12,11 +12,11 @@ import {
 	CircleX,
 	FolderUp,
 	Globe,
-	KeyRound,
 	Loader2,
 	MailWarning,
 	Palette,
 	PartyPopper,
+	RefreshCw,
 	TriangleAlert,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -24,8 +24,10 @@ import { Link, redirect, useNavigate, useRevalidator } from "react-router";
 import { toast } from "sonner";
 import { BrandMark } from "@/components/brand";
 import { CodeInput } from "@/components/code-input";
+import { TemplatePicker } from "@/components/setup/template-picker";
+import { SetupVariables } from "@/components/setup/variables";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { WidgetIdField } from "@/components/widget-id-field";
 import { ApiError, api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { countdown, waitText } from "@/lib/wait";
@@ -48,12 +50,6 @@ const STEPS = [
 	"Name your academy",
 	"Add your chatbot",
 	"Done",
-] as const;
-
-const TEMPLATES = [
-	{ id: "classic", label: "Classic", bg: "#FFFFFF", fg: "#18181B", accent: "#18181B" },
-	{ id: "editorial", label: "Editorial", bg: "#FAF7F2", fg: "#1C1917", accent: "#14532D" },
-	{ id: "studio", label: "Studio", bg: "#09090B", fg: "#FAFAFA", accent: "#7C3AED" },
 ] as const;
 
 const TONE_INK: Record<Tone, string> = {
@@ -89,7 +85,7 @@ function ServicesTable({ rows }: { rows: ServiceRow[] }) {
 						</th>
 						<th
 							scope="col"
-							className="h-10 w-[40%] border-b px-4 text-start font-medium text-muted-foreground"
+							className="h-10 w-[40%] border-b px-4 text-start font-medium text-muted-foreground max-sm:hidden"
 						>
 							Used for
 						</th>
@@ -118,7 +114,7 @@ function ServicesTable({ rows }: { rows: ServiceRow[] }) {
 							</th>
 							<td
 								className={cn(
-									"px-4 py-3 text-zinc-600",
+									"px-4 py-3 text-zinc-600 max-sm:hidden",
 									i < rows.length - 1 && "border-b",
 								)}
 							>
@@ -135,7 +131,7 @@ function ServicesTable({ rows }: { rows: ServiceRow[] }) {
 									{r.status}
 								</span>
 								{r.detail ? (
-									<span className="mt-0.5 block break-words text-xs text-muted-foreground">
+									<span className="mt-0.5 block text-xs text-muted-foreground [overflow-wrap:anywhere]">
 										{r.detail}
 									</span>
 								) : null}
@@ -227,8 +223,8 @@ export default function Setup({ loaderData: state }: Route.ComponentProps) {
 	const [logoUrl, setLogoUrl] = useState(state.academy.logoUrl);
 	const fileRef = useRef<HTMLInputElement>(null);
 
-	// Step 4: chatbot widget code.
-	const [widgetCode, setWidgetCode] = useState(state.tutor.widgetCode ?? "");
+	// Step 4: the chatbot's widget ID.
+	const [widgetId, setWidgetId] = useState(state.tutor.widgetId ?? "");
 	const [widgetError, setWidgetError] = useState<string | null>(null);
 
 	const maxStep = state.ownerSignedIn ? 5 : 2;
@@ -239,6 +235,10 @@ export default function Setup({ loaderData: state }: Route.ComponentProps) {
 			return state.siteOrigin;
 		}
 	})();
+	/** Required variables that are missing or still the example. */
+	const toSet = state.variables
+		.filter((v) => v.need === "required" && v.state !== "set")
+		.map((v) => v.name);
 	const emailRow = state.services.find((s) => s.id === "email");
 	const emailNeedsSetup = emailRow && emailRow.tone !== "ok";
 
@@ -351,15 +351,15 @@ export default function Setup({ loaderData: state }: Route.ComponentProps) {
 		setBusy(true);
 		setWidgetError(null);
 		try {
-			if (!skip || widgetCode.trim()) {
-				await api("/setup/chatbot", { body: { widgetCode: skip ? null : widgetCode } });
+			if (!skip || widgetId.trim()) {
+				await api("/setup/chatbot", { body: { widgetId: skip ? null : widgetId } });
 			}
 			await api("/setup/finish", { body: {} });
 			setStep(5);
 		} catch (error) {
 			setWidgetError(
 				error instanceof ApiError && error.code === "widget_id_not_found"
-					? "We couldn't find a widget ID in that code. Paste the whole snippet from your chatbot's install page."
+					? "That isn't a widget ID. Copy it from your chatbot's Integrations page."
 					: "Couldn't save. Try again.",
 			);
 		} finally {
@@ -438,72 +438,61 @@ export default function Setup({ loaderData: state }: Route.ComponentProps) {
 						<>
 							<Heading
 								title="Your academy is running on Cloudflare"
-								sub="The Deploy to Cloudflare button created these in your Cloudflare account. Nothing runs on our servers."
+								sub={
+									toSet.length
+										? `${toSet.join(", ")} still ${toSet.length === 1 ? "needs" : "need"} your own value. The list below says where to get it.`
+										: "The required variables are set. The list below has everything else you can add, and where to get it."
+								}
 							/>
-							<ServicesTable rows={state.services} />
 							{state.adminEmailIsExample ? (
-								<Notice
-									icon={TriangleAlert}
-									title="ADMIN_EMAIL is still the example address"
-								>
-									Set ADMIN_EMAIL to your own address in your Worker's settings
-									(Variables and Secrets), then deploy again. Only that address
-									can finish setup.
+								<Notice icon={TriangleAlert} title="Set ADMIN_EMAIL to continue">
+									Only that address can finish setup, and it's still the example.
 								</Notice>
 							) : null}
+							<div className="flex flex-col gap-3">
+								<div className="flex items-center justify-between gap-3">
+									<h2 className="m-0 text-base font-semibold">
+										Variables and secrets
+									</h2>
+									<button
+										type="button"
+										onClick={() => void revalidator.revalidate()}
+										disabled={revalidator.state !== "idle"}
+										className="flex h-8 items-center gap-1.5 rounded-lg border bg-white px-3 text-[13px] font-medium hover:bg-zinc-50 disabled:opacity-50"
+									>
+										<RefreshCw
+											className={cn(
+												"size-3.5",
+												revalidator.state !== "idle" && "animate-spin",
+											)}
+											aria-hidden="true"
+										/>
+										Check again
+									</button>
+								</div>
+								<SetupVariables
+									variables={state.variables}
+									origin={state.siteOrigin}
+								/>
+							</div>
+							<div className="flex flex-col gap-3">
+								<div className="flex flex-col gap-0.5">
+									<h2 className="m-0 text-base font-semibold">Services</h2>
+									<span className="text-[13px] text-muted-foreground">
+										The Deploy to Cloudflare button made these in your
+										Cloudflare account. Nothing runs on our servers.
+									</span>
+								</div>
+								<ServicesTable rows={state.services} />
+							</div>
 							{emailNeedsSetup ? (
 								<Notice
 									icon={MailWarning}
-									title="Sign-in codes need an email sender"
+									title="Until email works, codes are in the Worker's logs"
 								>
-									<span>
-										Cloudflare Email Sending needs your domain on Cloudflare
-										DNS, with EMAIL_FROM on that domain. If Email Sending can’t
-										send, we try SMTP_URL when configured. If both are
-										unavailable, codes appear in the Worker logs.
-									</span>
-								</Notice>
-							) : null}
-							{!state.r2Keys.all ? (
-								<Notice
-									icon={KeyRound}
-									title="Uploads need an R2 API token"
-									tone="info"
-								>
-									<span>
-										The Deploy button can't make one, so uploads stay off until
-										you add it. You can finish setup now.
-									</span>
-									<ol className="m-0 flex list-decimal flex-col gap-1 ps-5">
-										<li>
-											In the Cloudflare dashboard, open R2 › Manage API tokens
-											› Create API token. Choose <b>Admin Read &amp; Write</b>{" "}
-											so the academy can set the bucket's CORS rule for {host}{" "}
-											itself.
-										</li>
-										<li>
-											In your Worker's Settings › Variables and Secrets, add{" "}
-											<code className="font-mono">R2_ACCOUNT_ID</code> as a
-											variable, and{" "}
-											<code className="font-mono">R2_ACCESS_KEY_ID</code> and{" "}
-											<code className="font-mono">R2_SECRET_ACCESS_KEY</code>{" "}
-											as secrets.
-										</li>
-										<li>
-											Then open Settings › System in the admin and choose
-											Check keys.
-										</li>
-									</ol>
-									<span className="text-xs">
-										Missing:{" "}
-										{[
-											!state.r2Keys.accountId && "R2_ACCOUNT_ID",
-											!state.r2Keys.accessKeyId && "R2_ACCESS_KEY_ID",
-											!state.r2Keys.secretAccessKey && "R2_SECRET_ACCESS_KEY",
-										]
-											.filter(Boolean)
-											.join(", ")}
-									</span>
+									Cloudflare Email Sending is tried first, then SMTP_URL if you
+									set it. If neither can send, find the code in Workers &amp;
+									Pages › your Worker › Logs.
 								</Notice>
 							) : null}
 						</>
@@ -618,50 +607,12 @@ export default function Setup({ loaderData: state }: Route.ComponentProps) {
 									</span>
 								</div>
 							</div>
-							<fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
-								<legend className="mb-2 font-medium">Template</legend>
-								<div
-									role="radiogroup"
-									aria-label="Template"
-									className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-2.5"
-								>
-									{TEMPLATES.map((tpl) => (
-										// biome-ignore lint/a11y/useSemanticElements: picture cards, as in the design
-										<button
-											key={tpl.id}
-											type="button"
-											role="radio"
-											aria-checked={template === tpl.id}
-											onClick={() => setTemplate(tpl.id)}
-											className={cn(
-												"flex flex-col gap-2 rounded-[10px] border-2 bg-white p-2.5 text-start text-[13px] font-medium",
-												template === tpl.id
-													? "border-zinc-900"
-													: "border-zinc-200",
-											)}
-										>
-											<span
-												className="flex h-14 flex-col gap-[5px] rounded-md p-2"
-												style={{ background: tpl.bg }}
-											>
-												<span
-													className="h-[5px] w-[40%] rounded-xs"
-													style={{ background: tpl.fg }}
-												/>
-												<span
-													className="h-2 w-[70%] rounded-xs opacity-80"
-													style={{ background: tpl.fg }}
-												/>
-												<span
-													className="h-2.5 w-8 rounded-[3px]"
-													style={{ background: tpl.accent }}
-												/>
-											</span>
-											{tpl.label}
-										</button>
-									))}
-								</div>
-							</fieldset>
+							<TemplatePicker
+								value={template}
+								onChange={setTemplate}
+								name={name}
+								logoUrl={logoUrl}
+							/>
 							<fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
 								<legend className="mb-2 font-medium">Languages</legend>
 								<span className="flex flex-wrap gap-2">
@@ -713,23 +664,16 @@ export default function Setup({ loaderData: state }: Route.ComponentProps) {
 						<>
 							<Heading
 								title="Add your YourGPT chatbot"
-								sub="It becomes the tutor beside every video. Paste its widget code, or skip and add it later."
+								sub="It becomes the tutor: its chat opens inside the lesson page, beside every video. Enter its widget ID, or skip and add it later. After setup, Course tutor in the admin shows what to add in YourGPT so it can read your videos."
 							/>
-							<label className="flex flex-col gap-1.5">
-								<span className="sr-only">Widget code</span>
-								<Textarea
-									value={widgetCode}
-									onChange={(e) => setWidgetCode(e.target.value)}
-									placeholder="Paste the widget code from your chatbot's install page in YourGPT"
-									spellCheck={false}
-									className="min-h-24 rounded-[10px] bg-zinc-50 font-mono text-xs leading-[1.7]"
-								/>
-							</label>
-							{widgetError ? (
-								<p role="alert" className="-mt-2 m-0 text-[13px] text-red-700">
-									{widgetError}
-								</p>
-							) : null}
+							<WidgetIdField
+								value={widgetId}
+								onChange={(v) => {
+									setWidgetId(v);
+									setWidgetError(null);
+								}}
+								error={widgetError}
+							/>
 							<span className="flex flex-wrap items-center gap-x-3.5 gap-y-2 text-[13px] text-zinc-600">
 								<span>No chatbot yet?</span>
 								<a

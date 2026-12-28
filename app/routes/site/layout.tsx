@@ -6,6 +6,7 @@ import { movedTo, publishedPage } from "@server/services/pages";
 import { browserLocale, findLink, linkStatus, recordVisit } from "@server/services/share-links";
 import { eq } from "drizzle-orm";
 import { data, Outlet, redirect, useMatches } from "react-router";
+import { ChatBubble } from "@/components/chat-bubble";
 import { SignInProvider } from "@/components/sign-in/sign-in-provider";
 import { SiteFooter } from "@/components/site-footer";
 import { localizedPath, pagePath } from "@/lib/paths";
@@ -13,7 +14,13 @@ import type { Route } from "./+types/layout";
 
 export async function loader({ params, request, context }: Route.LoaderArgs) {
 	const { site, db, session, env } = getAppContext(context);
-	if (!site.setupComplete) throw redirect("/setup");
+	if (!site.setupComplete) {
+		// The setup wizard shows the Owner the real home page in each template.
+		const preview =
+			new URL(request.url).searchParams.has("preview") &&
+			can(session?.user.role ?? null, "admin.access");
+		if (!preview) throw redirect("/setup");
+	}
 	const lang = params.lang;
 	if (lang) {
 		// The default language lives at the root: /en/sign-in → /sign-in.
@@ -95,7 +102,8 @@ async function openShareLink(
 
 export default function SiteLayout() {
 	const matches = useMatches();
-	// Full-screen pages (the player, the exam, sign-in) set handle.footer to false.
+	// Full-screen pages (the player, the exam, sign-in) set handle.footer to false. They have no chat
+	// bubble either: the player has the tutor beside the video, and an exam is taken without it.
 	const footer = !matches.some(
 		(m) => (m.handle as { footer?: boolean } | undefined)?.footer === false,
 	);
@@ -103,6 +111,7 @@ export default function SiteLayout() {
 		<SignInProvider>
 			<Outlet />
 			{footer ? <SiteFooter /> : null}
+			{footer ? <ChatBubble /> : null}
 		</SignInProvider>
 	);
 }

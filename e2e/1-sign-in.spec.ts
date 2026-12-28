@@ -33,6 +33,13 @@ test("the admin finishes setup with an emailed code", async ({ page, request }) 
 	await expect(
 		page.getByRole("heading", { name: "Your academy is running on Cloudflare" }),
 	).toBeVisible();
+	// Each variable is named, with where to get it.
+	const uploads = page.getByRole("region", { name: "For uploading videos" });
+	await uploads.getByText("R2_ACCOUNT_ID", { exact: true }).click();
+	await expect(uploads.getByText("under Account Details").first()).toBeVisible();
+	// The home page preview is only for the Owner: everyone else is sent to setup.
+	await open(page, "/?preview=1");
+	await expect(page).toHaveURL(/\/setup$/);
 	await page.getByRole("button", { name: "Continue" }).click();
 
 	await expect(page.getByRole("heading", { name: "Confirm you're the admin" })).toBeVisible();
@@ -44,9 +51,21 @@ test("the admin finishes setup with an emailed code", async ({ page, request }) 
 
 	await expect(page.getByRole("heading", { name: "Name your academy" })).toBeVisible();
 	await page.getByLabel("Academy name").fill("Playwright Academy");
+	// Picking a template shows the academy's own home page in it.
+	const preview = page.frameLocator('iframe[title^="Preview of"]');
+	await expect(
+		preview.getByRole("heading", { name: "Welcome to Playwright Academy" }),
+	).toBeVisible();
+	await page.getByRole("radio", { name: "Studio" }).click();
+	await expect(
+		preview.getByRole("heading", { name: "Watch it. Ask it. Learn it." }),
+	).toBeVisible();
+	await expect(preview.getByText("Getting started").first()).toBeVisible();
+	await page.getByRole("radio", { name: "Classic" }).click();
 	await page.getByRole("button", { name: "Continue" }).click();
 
 	await expect(page.getByRole("heading", { name: "Add your YourGPT chatbot" })).toBeVisible();
+	await expect(page.getByLabel("Widget ID")).toBeVisible();
 	await page.getByRole("button", { name: "Skip for now" }).click();
 	await expect(page.getByRole("heading", { name: "Your academy is ready" })).toBeVisible();
 

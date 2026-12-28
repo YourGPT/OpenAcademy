@@ -243,6 +243,37 @@ export async function examState(
 ): Promise<ExamState> {
 	const exam = await getExam(db, courseId);
 	const watch = await courseWatch(db, courseId, userId);
+	if (!exam?.enabled) return examStanding(exam, [], watch, null, now);
+	const bank = await loadBank(db, exam.id);
+	if (!userId) return examStanding(exam, bank, watch, null, now);
+	const cert = await db
+		.select({ id: certificates.id })
+		.from(certificates)
+		.where(and(eq(certificates.userId, userId), eq(certificates.courseId, courseId)))
+		.get();
+	const attempts = await db
+		.select()
+		.from(examAttempts)
+		.where(and(eq(examAttempts.examId, exam.id), eq(examAttempts.userId, userId)))
+		.orderBy(desc(examAttempts.startedAt))
+		.all();
+	return examStanding(exam, bank, watch, { certificateId: cert?.id ?? null, attempts }, now);
+}
+
+/**
+ * The same from what's already read. `mine` is null for a visitor, and its attempts come newest
+ * first.
+ */
+export function examStanding(
+	exam: Exam | undefined,
+	bank: BankQuestion[],
+	watch: { total: number; watched: number; durationSec: number },
+	mine: {
+		certificateId: string | null;
+		attempts: Pick<Attempt, "id" | "score" | "total" | "passed" | "submittedAt">[];
+	} | null,
+	now = Date.now(),
+): ExamState {
 	const base: ExamState = {
 		status: "no-exam",
 		watched: watch.watched,
@@ -260,23 +291,12 @@ export async function examState(
 		certificateId: null,
 	};
 	if (!exam?.enabled) return base;
-	const bank = await loadBank(db, exam.id);
 	base.languages = examLanguages(bank);
 	base.bankSize = bank.length;
 	if (bank.length < exam.questionCount || !base.languages.length) return base;
-	if (!userId) return { ...base, status: "locked" };
+	if (!mine) return { ...base, status: "locked" };
 
-	const cert = await db
-		.select({ id: certificates.id })
-		.from(certificates)
-		.where(and(eq(certificates.userId, userId), eq(certificates.courseId, courseId)))
-		.get();
-	const attempts = await db
-		.select()
-		.from(examAttempts)
-		.where(and(eq(examAttempts.examId, exam.id), eq(examAttempts.userId, userId)))
-		.orderBy(desc(examAttempts.startedAt))
-		.all();
+	const { certificateId, attempts } = mine;
 	const submitted = attempts.filter((a) => a.submittedAt);
 	const open = attempts.find((a) => !a.submittedAt);
 	const last = submitted[0];
@@ -284,7 +304,7 @@ export async function examState(
 		...base,
 		attemptsUsed: submitted.length,
 		inProgressId: open?.id ?? null,
-		certificateId: cert?.id ?? null,
+		certificateId,
 		lastAttempt: last
 			? {
 					id: last.id,
@@ -295,7 +315,7 @@ export async function examState(
 				}
 			: null,
 	};
-	if (cert || submitted.some((a) => a.passed)) return { ...state, status: "passed" };
+	if (certificateId || submitted.some((a) => a.passed)) return { ...state, status: "passed" };
 	if (open) return { ...state, status: "in-progress" };
 	if (watch.total === 0 || watch.watched < watch.total) return { ...state, status: "locked" };
 	if (submitted.length >= exam.maxAttempts) return { ...state, status: "out-of-tries" };

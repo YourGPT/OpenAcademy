@@ -87,12 +87,6 @@
 			"subject": "आपकी कॉल से पहले: {guest}",
 			"body": "{guest} ({guestEmail}) ने “कॉल से पहले” फ़ॉर्म भरा है।\n\nकॉल: {when}\n\nविषय: {topics}\n\nटीम का आकार: {teamSize}\n\nनोट: {note}"
 		},
-		"tutor-handoff": {
-			"subject": "{academy}: एक लर्नर किसी व्यक्ति से बात करना चाहते हैं",
-			"body": "{learner} किसी व्यक्ति से बात करना चाहते हैं।",
-			"quote": "{question}",
-			"note": "वीडियो: {video}\n\nउन्हें जवाब देने के लिए इस ईमेल का जवाब दें।"
-		},
 		"upload-ready": {
 			"subject": "समीक्षा के लिए तैयार: {folder}",
 			"body": "फ़ोल्डर {folder} की जाँच पूरी हो गई है और वह समीक्षा के लिए तैयार है।\n\nकोर्स: {course}",

@@ -372,7 +372,6 @@ const ACADEMY_OPERATIONS: Operation[] = [
 						locale: t.locale,
 						title: t.title,
 						description: t.description,
-						questions: t.questions ?? [],
 						hasTranscript: !!t.transcript?.length,
 					})),
 					chapters: d.chapters.map((ch) => ({
@@ -989,7 +988,6 @@ const ACADEMY_OPERATIONS: Operation[] = [
 				properties: {
 					upload: flag("A folder is ready for review."),
 					missing: flag("A folder is missing a file."),
-					handoff: flag("A learner asks for a person."),
 					weekly: flag("The weekly summary."),
 				},
 			},

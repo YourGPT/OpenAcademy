@@ -273,7 +273,7 @@ export const lessonTranslations = sqliteTable(
 		description: text("description"),
 		/** Transcript built from the VTT, as JSON [{ s: seconds, t: text }], rendered into the page. */
 		transcript: json<{ s: number; t: string }[]>("transcript"),
-		/** Suggested questions for the tutor, shown under the video. */
+		/** Not used since 1.3.0: suggested questions are set in YourGPT. Kept with what was saved. */
 		questions: json<string[]>("questions"),
 	},
 	(t) => [primaryKey({ columns: [t.lessonId, t.locale] })],
@@ -374,7 +374,7 @@ export const progress = sqliteTable(
 // AI tutor (goal 2)
 // ---------------------------------------------------------------------------
 
-/** Caption sync to the chatbot's knowledge, per lesson and language. */
+/** Not used since 1.3.0: the chatbot reads the open video instead of being trained on captions. */
 export const captionSyncs = sqliteTable(
 	"caption_syncs",
 	{
@@ -393,7 +393,7 @@ export const captionSyncs = sqliteTable(
 	(t) => [primaryKey({ columns: [t.lessonId, t.locale] })],
 );
 
-/** Questions asked of the tutor, for the unanswered list and handoffs. */
+/** Questions asked of the tutor, for the admin's "Asked by learners". */
 export const tutorQuestions = sqliteTable(
 	"tutor_questions",
 	{
@@ -405,6 +405,7 @@ export const tutorQuestions = sqliteTable(
 		atSec: real("at_sec"),
 		question: text("question").notNull(),
 		answered: bool("answered").notNull().default(true),
+		/** Not used since 1.3.0: handing over to a person is set in YourGPT. */
 		handedOff: bool("handed_off").notNull().default(false),
 		createdAt: createdAt(),
 	},

@@ -166,8 +166,6 @@ export async function loader({ params, context, request }: Route.LoaderArgs) {
 		tutor: {
 			widgetId: settings.tutor.widgetId,
 			sendContext: settings.tutor.sendContext,
-			questions:
-				lesson.questions[locale] ?? lesson.questions[lesson.lesson.originalLocale] ?? [],
 		},
 		url: `${origin}${localizedPath(`/courses/${detail.course.slug}/${summary.slug}`, locale, site.defaultLocale)}`,
 		origin,
@@ -338,7 +336,7 @@ function Lesson({ d }: { d: Route.ComponentProps["loaderData"] }) {
 			<SiteHeader wide />
 			{/* Phones: video, lessons, tutor. Laptops: the tutor beside the video, lessons under it.
 			    Wide screens: lessons, video, tutor in three columns. */}
-			<div className="mx-auto grid max-w-[1600px] grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[260px_minmax(0,1fr)_320px]">
+			<div className="mx-auto grid max-w-[1600px] grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[260px_minmax(0,1fr)_360px] 2xl:grid-cols-[260px_minmax(0,1fr)_400px]">
 				<nav
 					aria-label={d.course.title}
 					className="order-2 border-e px-3 py-4 lg:order-none lg:col-start-1 lg:row-start-2 lg:border-e-0 lg:border-t xl:col-start-auto xl:row-start-auto xl:min-h-[calc(100svh-4rem)] xl:border-t-0 xl:border-e"
@@ -723,16 +721,28 @@ function Lesson({ d }: { d: Route.ComponentProps["loaderData"] }) {
 					<TutorPanel
 						widgetId={d.tutor.widgetId}
 						sendContext={d.tutor.sendContext}
-						questions={d.tutor.questions}
 						context={{
 							courseTitle: d.course.title,
 							lessonId: d.lesson.id,
 							lessonTitle: d.lesson.title,
+							description: d.lesson.description,
+							durationSec: d.lesson.durationSec,
+							chapters: d.chapters,
+							transcript,
+							lessons: d.lessons.map((l) => ({
+								title: l.title,
+								url: path(`/courses/${d.course.slug}/${l.slug}`),
+								watched: l.done,
+								open: l.id === d.lesson.id,
+							})),
 							chapterId: current?.id ?? null,
-							chapterTitle: current?.title ?? null,
 							timeSec: time,
 							locale,
-							url: d.url,
+						}}
+						getTime={() => playerRef.current?.currentTime() ?? time}
+						onSeek={(seconds) => {
+							playerRef.current?.seek(seconds, true);
+							return Boolean(playerRef.current);
 						}}
 					/>
 				</div>

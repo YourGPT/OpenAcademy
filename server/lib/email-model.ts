@@ -178,17 +178,6 @@ export const EMAILS = [
 		vars: [NAME, COURSE, VIDEO, link("Where they left off", "/courses/getting-started/set-up")],
 	},
 	{
-		id: "tutor-handoff",
-		name: "Talk to a person",
-		event: "A learner asks the tutor for a person",
-		group: "team",
-		vars: [
-			v("learner", "Learner's email", "ana@example.com"),
-			v("question", "Question", "Can I import my old help center?"),
-			v("video", "Video and time", "Set up your workspace (1:23)"),
-		],
-	},
-	{
 		id: "call-focus",
 		name: "What to cover on a call",
 		event: "Someone with a booked call fills in the form for the host",

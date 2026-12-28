@@ -1,12 +1,13 @@
 import { createMessageBatch } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
 	courses,
 	courseTranslations,
 	examAttempts,
 	examQuestions,
+	lessonMedia,
 	lessons,
 	progress,
 } from "../db/schema";
@@ -161,7 +162,14 @@ describe("exam and certificate", () => {
 		lessonIds = rows.map((r) => r.id);
 	});
 
+	/** What the course tutor is told about this course. */
+	async function tutorKnows(cookie?: string) {
+		const res = await json(await call("/tutor/courses?locale=en", { cookie }));
+		return res.courses.find((c: { slug: string }) => c.slug === slug);
+	}
+
 	it("needs a full bank before the exam can go live", async () => {
+		expect((await tutorKnows(learner)).exam).toBeNull();
 		const small = await call(`/admin/courses/${courseId}/exam/import`, {
 			cookie: admin,
 			body: { locale: "en", csv: bankCsv(10, "en") },
@@ -273,6 +281,74 @@ describe("exam and certificate", () => {
 		);
 		const ready = await json(await call(`/courses/${slug}/exam`, { cookie: learner }));
 		expect(ready.state.status).toBe("ready");
+	});
+
+	it("tells the tutor about the exam, and never its questions", async () => {
+		// Only one lesson has Hindi, and the tutor hears of it.
+		const added = await db
+			.insert(lessonMedia)
+			.values(
+				(["audio", "captions"] as const).map((kind) => ({
+					lessonId: lessonIds[0],
+					locale: "hi",
+					kind,
+					key: `lessons/x/${kind}.hi`,
+				})),
+			)
+			.returning();
+		const known = await tutorKnows(learner);
+		await db.delete(lessonMedia).where(
+			inArray(
+				lessonMedia.id,
+				added.map((m) => m.id),
+			),
+		);
+		expect(known).toMatchObject({
+			title: "Launch your first AI agent",
+			durationSec: 1200,
+			lessons: [
+				{
+					slug: "lesson-1",
+					watched: true,
+					audio: ["English", "हिन्दी"],
+					captions: ["हिन्दी"],
+				},
+				{ slug: "lesson-2", watched: true, audio: ["English"], captions: [] },
+			],
+			exam: {
+				status: "ready",
+				questionCount: 15,
+				passMark: 12,
+				maxAttempts: 3,
+				attemptsUsed: 0,
+				cooldownHours: 24,
+				languages: ["English", "Español"],
+				certificate: null,
+			},
+		});
+		// A visitor gets the rules and nobody's progress.
+		const visitor = await tutorKnows();
+		expect(visitor.exam).toMatchObject({ status: "locked", watched: 0 });
+		expect(visitor.lessons[0].watched).toBe(false);
+		expect(JSON.stringify([visitor, await tutorKnows(learner)])).not.toMatch(
+			/Question \d|Right \d|Because|correct/i,
+		);
+	});
+
+	it("tells the tutor about a link-only course only while it's open, and never a hidden one", async () => {
+		const slugs = async (query = "") =>
+			(await json(await call(`/tutor/courses?locale=en${query}`))).courses.map(
+				(c: { slug: string }) => c.slug,
+			);
+		try {
+			await db.update(courses).set({ visibility: "link" }).where(eq(courses.id, courseId));
+			expect(await slugs()).not.toContain(slug);
+			expect(await slugs(`&open=${slug}`)).toContain(slug);
+			await db.update(courses).set({ visibility: "hidden" }).where(eq(courses.id, courseId));
+			expect(await slugs(`&open=${slug}`)).not.toContain(slug);
+		} finally {
+			await db.update(courses).set({ visibility: "public" }).where(eq(courses.id, courseId));
+		}
 	});
 
 	async function answerAll(attemptId: string, rightCount: number) {
@@ -407,6 +483,10 @@ describe("exam and certificate", () => {
 		expect(submitted.result.missed[0].rightAnswer).toMatch(/^Right/);
 		certId = submitted.result.certificateId;
 		expect(certId).toMatch(/^YGA-/);
+		expect((await tutorKnows(learner)).exam).toMatchObject({
+			status: "passed",
+			certificate: { id: certId, status: "valid" },
+		});
 
 		const state = await json(await call(`/courses/${slug}/exam`, { cookie: learner }));
 		expect(state.state.status).toBe("passed");
@@ -528,6 +608,7 @@ describe("exam and certificate", () => {
 			body: { reason: "Shared exam answers" },
 		});
 		expect(revoked.status).toBe(200);
+		expect((await tutorKnows(learner)).exam.certificate.status).toBe("revoked");
 		const lookup = await json(await call(`/verify/${certId}`));
 		expect(lookup.certificate.status).toBe("revoked");
 		expect(lookup.certificate.files).toBeNull();

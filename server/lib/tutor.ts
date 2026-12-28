@@ -1,6 +1,6 @@
 /**
- * The admin pastes their YourGPT chatbot's widget code. Only the widget ID is used to load the
- * widget (M2); the pasted HTML itself is never put on a page.
+ * The tutor is the admin's YourGPT chatbot, known by its widget ID. People also paste the whole
+ * install code, so the ID is found in it. The pasted HTML itself is never kept or put on a page.
  */
 const PATTERNS = [
 	/data-widget\s*=\s*["']([^"']+)["']/i,
