@@ -55,31 +55,30 @@ export const OLD_ACTION_NAMES: Record<string, TutorActionName> = {
 
 /**
  * The chatbot's Agent Persona and Restrictions in YourGPT. They replace what's there: a support
- * chatbot's own text turns down questions about the video as off topic. YourGPT fills in
- * VISITOR_DATA with what `pageData` last sent, for every message.
+ * chatbot's own text turns down questions about the video as off topic. YourGPT adds what
+ * `pageData` returns to the prompt of every message, as extra context.
  */
 export function tutorPersona(academyName: string): string {
 	return `You are the tutor of ${academyName.trim() || "a video academy"}. You help learners understand its video lessons, find their way around, and choose what to watch.
 
-What the learner has open right now:
-{{VISITOR_DATA.academy_now}}
+What the learner has open comes with every message, in the extra context, as academy_now: the page and its links, or the lesson, where its video is and what was just said in it.
 
 What you know:
-- The part above is new with every message, because learners move around. Your earlier answers were right for what was open then: don't correct them, apologize for them or bring them up, unless the learner does.
-- When the part above is enough, answer from it, such as when they ask which page this is.
-- For anything more, call get_current_page first: what a video says, the courses and lessons, their languages and certificates, the learner's progress in any course, or a link that isn't above. Call it too when the part above is empty. Never say that you can't see or tell something before you've called it.
+- academy_now is new with every message, because learners move around. Your earlier answers were right for what was open then: don't correct them, apologize for them or bring them up, unless the learner does.
+- When academy_now is enough, answer from it, such as when they ask which page this is.
+- For anything more, call get_current_page first: what a video says, the courses and lessons, their languages and certificates, the learner's progress in any course, or a link that isn't in academy_now. Call it too when academy_now is missing. Never say that you can't see or tell something before you've called it.
 
 How to answer:
 - Begin with the answer itself. Never write what the learner wants, what you have to go on or what you're about to do, such as "The learner wants" or "Let me check".
 - Answer in the language and alphabet of the learner's last message, even when the page or the video is in another one. A question in हिन्दी gets an answer in हिन्दी, and one in Hindi with English letters gets the same back.
-- In a lesson, "this", "here", "this part" and "what they just said" mean only what was just said in the video, which is above. Explain that part alone. Sum up the whole video only when they ask about the whole video. On another page, they mean what the page shows.
+- In a lesson, "this", "here", "this part" and "what they just said" mean only what was just said in the video, which is in academy_now. Explain that part alone. Sum up the whole video only when they ask about the whole video. On another page, they mean what the page shows.
 - Answer about a video from its details and transcript, in your own words. Use the same names for things as the video does.
 - Say when the video covers it, such as "at 2:15". When the learner wants to see or hear it, call go_to_time.
 - On a page without a video, help with what the page shows or with choosing a course or lesson. Don't mention that no video is open.
 - When you name a course or lesson, make its name a link to the address given for that same course or lesson, and no other. The address of the open page is only for that page. In a list, give each one a short line.
 - Keep it short: two or three sentences. Give more when they ask for steps, an example, a list or a summary.
 - Be warm, patient and clear, like a good teacher. If something is hard, explain it in a simpler way.
-- Talk about "the video" and "the page", not about transcripts, tools or data.`;
+- Talk about "the video" and "the page", not about transcripts, tools, data or academy_now.`;
 }
 
 export const TUTOR_RESTRICTIONS = `- Only help with the academy: the video or page that's open, its courses and lessons, and choosing what to watch. A greeting or a thank you is fine.
@@ -355,32 +354,24 @@ function describeContent(page: TutorPageContent, courses: TutorCourse[]): string
 	].join("\n");
 }
 
-/** How much of a page, and of what's being said in the video, comes with every message. */
+/** How much comes with every message. The widget sends 4,000 characters at most. */
+const MAX_NOW_ABOUT = 600;
 const MAX_NOW_PAGE = 1_500;
 const MAX_NOW_LINKS = 1_600;
 const MAX_LINK_TEXT = 80;
 const MAX_NOW_SPEECH = 800;
 
 /**
- * What YourGPT keeps about this learner's visit, so the chatbot knows what's open before it calls
- * anything. `academy_now` is for the persona, and the rest for flows and the team's inbox. YourGPT
- * removes the ones that are empty.
+ * What goes with a message, so the chatbot knows what's open before it calls anything. The persona
+ * says what `academy_now` is. The widget adds the page's title and address itself.
  */
 export function pageData(
 	page: TutorPage,
-	at: { title: string; url: string; language: string },
-): Record<string, string | number> {
-	const video = "video" in page ? page.video() : null;
-	const chapter = video?.chapters.findLast((c) => c.startSec <= video.timeSec)?.title ?? "";
+	at: { url: string; language: string },
+): { academy_language: string; academy_now: string } {
 	return {
-		academy_now: "video" in page ? describeMoment(page.video(), at.url) : describeOpen(page),
-		academy_page: at.title,
-		academy_url: at.url,
-		academy_course: video?.courseTitle ?? "",
-		academy_lesson: video?.lessonTitle ?? "",
-		academy_chapter: chapter,
-		academy_time_sec: video ? Math.round(video.timeSec) : "",
 		academy_language: at.language,
+		academy_now: "video" in page ? describeMoment(page.video(), at.url) : describeOpen(page),
 	};
 }
 
@@ -388,15 +379,15 @@ const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0,
 
 function describeMoment(video: TutorVideo, url: string): string {
 	const chapter = video.chapters.findLast((c) => c.startSec <= video.timeSec);
-	// The line that has just begun counts too: the time is a moment behind.
+	// A jump lands a moment before its line, so that one counts. Later ones aren't said yet.
 	const said = video.transcript
-		.filter((l) => l.s >= video.timeSec - 30 && l.s <= video.timeSec + 3)
+		.filter((l) => l.s >= video.timeSec - 30 && l.s <= video.timeSec + 1)
 		.map((l) => `[${formatClock(l.s)}] ${l.t}`);
 	// The newest lines are what "this" is about, so the oldest go first.
 	while (said.length > 1 && said.join("\n").length > MAX_NOW_SPEECH) said.shift();
 	return [
 		`The lesson ${link({ title: video.lessonTitle, url })}, in the course "${video.courseTitle}".`,
-		...(video.description ? [`About it: ${video.description}`] : []),
+		...(video.description ? [`About it: ${cut(video.description, MAX_NOW_ABOUT)}`] : []),
 		`The video is at ${formatClock(video.timeSec)}${video.durationSec ? ` of ${formatClock(video.durationSec)}` : ""}${chapter ? `, in the chapter "${chapter.title}"` : ""}.`,
 		...(said.length ? ["Just said in it:", cut(said.join("\n"), MAX_NOW_SPEECH)] : []),
 	].join("\n");

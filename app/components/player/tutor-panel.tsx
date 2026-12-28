@@ -119,7 +119,6 @@ export function TutorPanel({
 		slot,
 		onLearnerMessage,
 		open: lesson,
-		place: `${context.lessonId}:${context.chapterId}:${context.locale}`,
 		sendContext,
 	});
 

@@ -22,7 +22,7 @@ declare global {
 	interface Window {
 		$yourgptChatbot?: {
 			execute: (command: string, payload?: unknown) => void;
-			set: (type: string, data: Record<string, unknown>) => void;
+			set: (type: string, data: unknown) => void;
 			on: (event: string, cb: (...args: unknown[]) => void) => void;
 		};
 		YGC_WIDGET_RENDER_MODE?: "floating" | "embedded";
@@ -35,8 +35,6 @@ const CHECK_MS = 250;
 /** An ad blocker or a wrong widget ID leaves the chat empty: say so after this long. */
 const SLOW_MS = 15_000;
 const GIVE_UP_MS = 60_000;
-/** While the learner writes, what's open is sent again at most this often. */
-const RESEND_MS = 3_000;
 
 export type ChatStatus = "loading" | "ready" | "failed";
 
@@ -49,9 +47,6 @@ let page: TutorPage | null = null;
 let navigate: NavigateFunction | null = null;
 /** Whether the admin lets the academy send what's open. */
 let sendsPage = false;
-let sentAt = 0;
-/** The address the widget last read. */
-let widgetUrl = "";
 /** The same chat can be open in two tabs. The one where the learner last wrote answers. */
 let askedHere = true;
 const listeners = new Set<() => void>();
@@ -87,36 +82,13 @@ function offerActions() {
 		});
 }
 
-/**
- * Tells YourGPT what's open, for the persona's {{VISITOR_DATA.academy_now}}. It goes as visitor
- * data because the widget sends session data only when a chat starts, and drops what comes later.
- */
-function sendPage() {
-	if (status !== "ready" || !page || !sendsPage) return;
-	sentAt = Date.now();
-	window.$yourgptChatbot?.set(
-		"visitor:data",
-		pageData(page, {
-			title: document.title,
-			url: window.location.href,
-			language: document.documentElement.lang,
-		}),
-	);
-}
-
-/** Once more as the learner writes: the video has moved on, or another tab has sent its own page. */
-function sendPageAgain() {
-	if (Date.now() - sentAt > RESEND_MS) sendPage();
-}
-
-/**
- * The widget adds the page's title and address to each message, but reads them as a navigation
- * begins, when they're still the last page's. This makes it read them again.
- */
-function refreshWidgetPage() {
-	if (status !== "ready" || widgetUrl === window.location.href) return;
-	widgetUrl = window.location.href;
-	(window as { navigation?: EventTarget }).navigation?.dispatchEvent(new Event("navigate"));
+/** What's open right now. The widget asks as it sends each message, so it's never the last page. */
+function whatsOpen() {
+	if (!page || !sendsPage) return null;
+	return pageData(page, {
+		url: window.location.href,
+		language: document.documentElement.lang,
+	});
 }
 
 /**
@@ -164,6 +136,7 @@ function load(widgetId: string, chat: HTMLDivElement) {
 		const waited = Date.now() - started;
 		if (chat.querySelector("input, textarea, button")) {
 			clearInterval(timer);
+			window.$yourgptChatbot?.set("context:data", whatsOpen);
 			setStatus("ready");
 		} else if (waited > GIVE_UP_MS) {
 			clearInterval(timer);
@@ -173,23 +146,18 @@ function load(widgetId: string, chat: HTMLDivElement) {
 	}, CHECK_MS);
 }
 
-/**
- * Puts the chat in `slot` while the component is on the page. Nothing loads without a widget ID.
- * `place` changes with what's open, such as the page or the video's chapter: then YourGPT is told.
- */
+/** Puts the chat in `slot` while the component is on the page. Nothing loads without a widget ID. */
 export function useTutorChat({
 	widgetId,
 	slot,
 	onLearnerMessage,
 	open,
-	place,
 	sendContext,
 }: {
 	widgetId: string | null;
 	slot: React.RefObject<HTMLElement | null>;
 	onLearnerMessage: (text: string) => void;
 	open: TutorPage;
-	place: string;
 	sendContext: boolean;
 }): ChatStatus {
 	useEffect(() => {
@@ -198,6 +166,9 @@ export function useTutorChat({
 			page = null;
 		};
 	}, [open]);
+	useEffect(() => {
+		sendsPage = sendContext;
+	}, [sendContext]);
 	const go = useNavigate();
 	useEffect(() => {
 		navigate = go;
@@ -217,8 +188,6 @@ export function useTutorChat({
 			host = document.createElement("div");
 			host.style.height = "100%";
 			host.addEventListener("click", openLinksHere, true);
-			for (const event of ["focusin", "input", "click"])
-				host.addEventListener(event, sendPageAgain, true);
 			el.appendChild(host);
 			load(widgetId, host);
 		} else el.appendChild(host);
@@ -226,17 +195,9 @@ export function useTutorChat({
 			host?.remove();
 		};
 	}, [widgetId, slot]);
-	const now = useSyncExternalStore(
+	return useSyncExternalStore(
 		subscribe,
 		() => status,
 		() => "loading" as const,
 	);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: again when the place changes
-	useEffect(() => {
-		if (now !== "ready") return;
-		sendsPage = sendContext;
-		refreshWidgetPage();
-		sendPage();
-	}, [now, sendContext, place]);
-	return now;
 }

@@ -328,11 +328,7 @@ describe("a page without a video", () => {
 });
 
 describe("what comes with every message", () => {
-	const at = {
-		title: "Set up · Academy",
-		url: "https://a.test/courses/start/up",
-		language: "en",
-	};
+	const at = { url: "https://a.test/courses/start/up", language: "en" };
 
 	it("says where the learner is in the video, and what's being said", () => {
 		expect(pageData(page(short), at)).toEqual({
@@ -343,15 +339,29 @@ describe("what comes with every message", () => {
 				"Just said in it:",
 				"[0:41] Invite your team.",
 			].join("\n"),
-			academy_page: "Set up · Academy",
-			academy_url: "https://a.test/courses/start/up",
-			academy_course: "Getting started",
-			academy_lesson: "Set up",
-			academy_chapter: "Invite",
-			academy_time_sec: 42,
 			academy_language: "en",
 		});
-		expect(String(pageData(page(long), at).academy_now).length).toBeLessThan(1_100);
+		expect(pageData(page(long), at).academy_now.length).toBeLessThan(1_100);
+	});
+
+	it("fits in what the widget sends, however much there is", () => {
+		const words = "word ".repeat(2_000);
+		const size = (open: TutorPage) => Object.entries(pageData(open, at)).flat().join("").length;
+		expect(size(page({ ...long, description: words }))).toBeLessThan(4_000);
+		expect(
+			size({
+				courses: async () => [],
+				content: () => ({
+					title: "Academy",
+					url: "https://a.test/",
+					text: words,
+					links: Array.from({ length: 90 }, (_, i) => ({
+						text: words,
+						url: `https://a.test/${i}`,
+					})),
+				}),
+			}),
+		).toBeLessThan(4_000);
 	});
 
 	it("keeps what was said last when there's a lot of it, and nothing that comes later", () => {
@@ -359,47 +369,42 @@ describe("what comes with every message", () => {
 			...long,
 			transcript: long.transcript.map((l) => ({ ...l, t: `${l.t} ${"word ".repeat(40)}` })),
 		};
-		const now = String(pageData(page(fast), at).academy_now);
+		const now = pageData(page(fast), at).academy_now;
 		expect(now).toContain("[50:00] Line 600 ");
 		expect(now).not.toContain("[49:30]");
 		expect(now).not.toContain("[50:05]");
+		// Two seconds before a line it isn't said yet. A jump to it lands just before it.
+		const line = (timeSec: number) => pageData(page({ ...long, timeSec }), at).academy_now;
+		expect(line(3003)).not.toContain("[50:05]");
+		expect(line(3004.6)).toContain("[50:05]");
 	});
 
-	it("says which other page is open and what it shows, and clears the last video", () => {
+	it("says which other page is open and what it shows", () => {
 		const home = (text: string): TutorPage => ({
 			courses: async () => [],
 			content: () => ({ title: "Academy", url: "https://a.test/", text, links: [] }),
 		});
-		expect(pageData(home("Learn it.\nStart here."), at)).toMatchObject({
-			academy_now:
-				"The page [Academy](https://a.test/). It has no video.\nWhat it shows: Learn it.\nStart here.",
-			academy_course: "",
-			academy_lesson: "",
-			academy_chapter: "",
-			academy_time_sec: "",
-		});
-		expect(String(pageData(home("x".repeat(9_000)), at).academy_now).length).toBeLessThan(
-			1_600,
+		expect(pageData(home("Learn it.\nStart here."), at).academy_now).toBe(
+			"The page [Academy](https://a.test/). It has no video.\nWhat it shows: Learn it.\nStart here.",
 		);
+		expect(pageData(home("x".repeat(9_000)), at).academy_now.length).toBeLessThan(1_600);
 	});
 });
 
 it("a page's links come with every message, each once and with what it says", () => {
 	const now = (links: { text: string; url: string }[]) =>
-		String(
-			pageData(
-				{
-					courses: async () => [],
-					content: () => ({
-						title: "Start",
-						url: "https://a.test/c/start",
-						text: "",
-						links,
-					}),
-				},
-				{ title: "", url: "", language: "" },
-			).academy_now,
-		);
+		pageData(
+			{
+				courses: async () => [],
+				content: () => ({
+					title: "Start",
+					url: "https://a.test/c/start",
+					text: "",
+					links,
+				}),
+			},
+			{ url: "", language: "" },
+		).academy_now;
 	expect(
 		now([
 			{ text: "Continue", url: "https://a.test/c/start/one" },
@@ -428,8 +433,9 @@ it("the persona names the academy, what's open and every action", () => {
 	const persona = tutorPersona("Fernway Academy");
 	expect(persona).toMatch(/^You are the tutor of Fernway Academy\./);
 	for (const { name } of TUTOR_ACTIONS) expect(persona).toContain(name);
-	// The only thing YourGPT fills in, spelled as pageData sends it.
-	expect(persona.match(/\{\{.*?\}\}/g)).toEqual(["{{VISITOR_DATA.academy_now}}"]);
+	// Spelled as pageData sends it, and nothing for YourGPT to fill in.
+	expect(persona).toContain("in the extra context, as academy_now:");
+	expect(persona).not.toContain("{{");
 	expect(tutorPersona(" ")).toMatch(/^You are the tutor of a video academy\./);
 });
 

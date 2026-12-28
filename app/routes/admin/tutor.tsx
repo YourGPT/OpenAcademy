@@ -144,8 +144,8 @@ export default function TutorAdmin({ loaderData: d }: Route.ComponentProps) {
 												with each question
 											</span>
 											<span className="text-xs text-muted-foreground">
-												As YourGPT visitor data, which the Agent Persona
-												below shows the chatbot.
+												It isn't saved in the learner's YourGPT profile. The
+												Agent Persona below tells the chatbot how to use it.
 											</span>
 										</span>
 										<Switch

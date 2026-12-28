@@ -45,20 +45,19 @@ test.describe.configure({ mode: "serial" });
  */
 const FAKE_WIDGET = `
 window.$yourgptChatbot = {
-	calls: [], listeners: [], actions: {},
-	execute(c, p) { this.calls.push([c, p]); if (c === "message:send") this.echo(p.text); },
-	set(t, d) { this.calls.push([t, d]); },
+	listeners: [], actions: {}, sent: null,
+	set(t, d) { if (t === "context:data") this.context = d; },
 	on(e, cb) { if (e === "message:received") this.listeners.push(cb); else this.actions[e] = cb; },
 	act(name, args) {
 		return new Promise((respond) => this.actions["ai:action:" + name](
 			{ action: { tool: { function: { arguments: JSON.stringify(args) } } } }, { respond }));
 	},
-	echo(message) { for (const cb of this.listeners) cb({ send_by: "user", message }); },
+	// The real one asks for the site's context as it sends each message, and adds the page itself.
+	echo(message) {
+		this.sent = { page_url: location.href, page_title: document.title, ...this.context?.() };
+		for (const cb of this.listeners) cb({ send_by: "user", message });
+	},
 };
-// The real one reads the page as a navigation begins, when it's still the last page.
-const readPage = () => { window.$yourgptChatbot.page = { title: document.title, url: location.href }; };
-readPage();
-navigation.addEventListener("navigate", readPage);
 if (window.YGC_WIDGET_RENDER_MODE === "embedded") window.YGC_WIDGET = {
 	renderEmbedded(el) {
 		window.chatsDrawn = (window.chatsDrawn || 0) + 1;
@@ -239,27 +238,23 @@ test("a learner watches it in Español with captions, resumes, and asks the tuto
 	const tutor = page.getByRole("complementary", { name: "Tutor del curso" });
 	await expect(tutor.getByLabel("Chat message")).toBeVisible();
 	await tutor.getByLabel("Chat message").fill("¿Y los subtítulos?");
+	/** What goes to the chatbot with a message: the last one, or one that's sent now. */
+	const sent = (message?: string) =>
+		page.evaluate((text) => {
+			const { $yourgptChatbot: widget } = window as unknown as {
+				$yourgptChatbot: { echo: (m: string) => void; sent: Record<string, string> };
+			};
+			if (text) widget.echo(text);
+			return widget.sent;
+		}, message);
 	await tutor.getByRole("button", { name: "Send chat" }).click();
-	/** The page as the chatbot last heard of it, from the academy and from the widget itself. */
-	const known = () =>
-		page.evaluate(() => {
-			const { calls, page } = (
-				window as unknown as {
-					$yourgptChatbot: {
-						calls: [string, Record<string, unknown>][];
-						page: { title: string; url: string };
-					};
-				}
-			).$yourgptChatbot;
-			return { ...calls.findLast(([kind]) => kind === "visitor:data")?.[1], page };
-		});
-	expect(await known()).toMatchObject({
+	expect(await sent()).toEqual({
 		academy_now: expect.stringMatching(
 			/^The lesson \[Welcome to the academy\]\(.+\), in the course "Getting started"\.[\s\S]*\nThe video is at 0:\d\d of 0:30/,
 		),
-		academy_lesson: "Welcome to the academy",
 		academy_language: "es",
-		page: { url: page.url() },
+		page_url: page.url(),
+		page_title: await page.title(),
 	});
 	// It reads the open video when it needs to, and can play it from a moment.
 	const act = (name: string, args: object) =>
@@ -282,6 +277,8 @@ test("a learner watches it in Español with captions, resumes, and asks the tuto
 		.poll(() => page.locator("video").evaluate((v: HTMLVideoElement) => v.currentTime))
 		.toBeGreaterThanOrEqual(21);
 	expect(await act("get_current_page", {})).toMatch(/The learner is at 0:2\d/);
+	// The next message has the moment the video is at by then.
+	expect((await sent("¿Y esto?")).academy_now).toMatch(/\nThe video is at 0:2\d of 0:30/);
 	// On the other pages the same chat opens from a bubble, and knows the courses instead.
 	await page.getByRole("link", { name: "Getting started" }).first().click();
 	await expect(page.getByRole("heading", { name: "Getting started", level: 1 })).toBeVisible();
@@ -291,14 +288,14 @@ test("a learner watches it in Español with captions, resumes, and asks the tuto
 	expect(
 		await page.evaluate(() => (window as unknown as { chatsDrawn: number }).chatsDrawn),
 	).toBe(1);
-	// The chatbot is told of the new page without asking, and no longer has the last video.
-	await expect.poll(known).toMatchObject({
+	// A message from here has this page, and nothing of the last video.
+	expect(await sent("¿Qué curso sigue?")).toEqual({
 		academy_now: expect.stringMatching(
 			/^The page \[Getting started.*\]\(.+\)\. It has no video\.\nWhat it shows: [\s\S]*Continuar[\s\S]*\nLinks on it:[\s\S]*\n- 1 · Welcome to the academy .*: http.+\/es\/courses\/getting-started\/./,
 		),
-		academy_url: page.url(),
-		academy_lesson: "",
-		page: { url: page.url(), title: await page.title() },
+		academy_language: "es",
+		page_url: page.url(),
+		page_title: await page.title(),
 	});
 	const courses = await act("get_current_page", {});
 	// What the page says, and every course. A chatbot set up with the action's first name works too.
@@ -330,6 +327,19 @@ test("a learner watches it in Español with captions, resumes, and asks the tuto
 	const asked = await staff.newPage();
 	await open(asked, "/admin/tutor");
 	await expect(asked.getByText("¿Y los subtítulos?")).toHaveCount(1);
+	// When the admin turns it off, the academy sends nothing about what's open.
+	const sending = asked.getByRole("switch", { name: /with each question/ });
+	await sending.click();
+	await expect(sending).toBeEnabled();
+	await expect(sending).not.toBeChecked();
+	await reload(page);
+	await expect(tutor.getByLabel("Chat message")).toBeVisible();
+	expect(await sent("¿Y ahora?")).toEqual({
+		page_url: page.url(),
+		page_title: await page.title(),
+	});
+	await sending.click();
+	await expect(sending).toBeChecked();
 	await staff.close();
 	await context.close();
 

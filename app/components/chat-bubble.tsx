@@ -88,7 +88,6 @@ function ChatPopup({
 	const locale = useLocale();
 	const { user, site } = useRootData();
 	const { openSignIn } = useSignIn();
-	const { pathname } = useLocation();
 	const slot = useRef<HTMLDivElement>(null);
 
 	const courses = useTutorCourses();
@@ -131,7 +130,6 @@ function ChatPopup({
 		slot,
 		onLearnerMessage,
 		open: page,
-		place: pathname,
 		sendContext: site.tutor.sendContext,
 	});
 
