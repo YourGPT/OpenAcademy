@@ -12,6 +12,22 @@ export default defineConfig({
 			persistState: process.env.ACADEMY_STATE_DIR
 				? { path: process.env.ACADEMY_STATE_DIR }
 				: true,
+			// Workers AI only runs on Cloudflare, so using it locally needs a signed-in Wrangler and
+			// counts toward your account's usage. Off unless asked for, so `npm run dev` works
+			// without an account.
+			remoteBindings: process.env.ACADEMY_AI === "1",
+			// The browser tests get a small local Worker in its place.
+			...(process.env.ACADEMY_AI === "test"
+				? {
+						config: (worker) => {
+							delete worker.ai;
+							worker.services = [
+								{ binding: "AI", service: "fake-ai", entrypoint: "FakeAI" },
+							];
+						},
+						auxiliaryWorkers: [{ configPath: "./e2e/fake-ai/wrangler.jsonc" }],
+					}
+				: {}),
 		}),
 		tailwindcss(),
 		reactRouter(),
@@ -19,6 +35,9 @@ export default defineConfig({
 	resolve: {
 		tsconfigPaths: true,
 	},
+	// The browser tests' server keeps its own copy of the prepared packages: sharing one breaks the
+	// pages of an `npm run dev` that's running at the same time.
+	cacheDir: process.env.ACADEMY_STATE_DIR ? "node_modules/.vite-e2e" : undefined,
 	define: {
 		// The R2 binding doesn't expose its bucket's name, and presigned URLs and CORS need it.
 		__R2_BUCKET__: JSON.stringify(readBucketName()),
@@ -29,6 +48,8 @@ export default defineConfig({
 	// typed, such as in the setup wizard on a fresh copy.
 	optimizeDeps: {
 		entries: ["app/**/*.{ts,tsx}"],
+		// Loaded only when a video is uploaded. Found that late, it would reload the page mid-upload.
+		include: ["mediabunny"],
 	},
 	server: {
 		port: 5173,

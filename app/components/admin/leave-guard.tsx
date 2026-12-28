@@ -34,9 +34,11 @@ export function useLeaveGuard(unsaved: () => boolean): Blocker {
 export function LeaveDialog({
 	blocker,
 	open = true,
+	title = "Leave without saving?",
 	children,
 }: {
 	blocker: Blocker;
+	title?: string;
 	/** False while something else, such as a save, may still settle it. */
 	open?: boolean;
 	children: React.ReactNode;
@@ -48,7 +50,7 @@ export function LeaveDialog({
 		>
 			<DialogContent>
 				<DialogHeader>
-					<DialogTitle>Leave without saving?</DialogTitle>
+					<DialogTitle>{title}</DialogTitle>
 					<DialogDescription>{children}</DialogDescription>
 				</DialogHeader>
 				<DialogFooter className="gap-2">

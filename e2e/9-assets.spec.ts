@@ -169,7 +169,8 @@ test("replaces a file everywhere, and keeps one in use from being deleted", asyn
 test("shows the academy's own font on the learner site", async ({ page, baseURL }) => {
 	const publish = async () => {
 		await page.getByRole("button", { name: "Publish changes" }).click();
-		await expect(page.getByText(/Published\. Learners see it/)).toBeVisible();
+		// The message of the time before can still be there.
+		await expect(page.getByText(/Published\. Learners see it/).last()).toBeVisible();
 	};
 	await open(page, "/admin/appearance");
 	await page.getByRole("button", { name: "Fonts" }).click();

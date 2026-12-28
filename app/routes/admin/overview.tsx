@@ -47,7 +47,8 @@ export async function loader({ context, request }: Route.LoaderArgs) {
 			],
 			[
 				`SELECT l.slug, l.course_id FROM lessons l WHERE l.status = 'published'
-				 AND NOT EXISTS (SELECT 1 FROM lesson_media m WHERE m.lesson_id = l.id AND m.kind = 'captions' AND m.locale = l.original_locale) LIMIT 3`,
+				 AND NOT EXISTS (SELECT 1 FROM lesson_media m WHERE m.lesson_id = l.id AND m.kind = 'captions' AND m.locale = l.original_locale)
+				 AND NOT EXISTS (SELECT 1 FROM uploads u WHERE u.id = l.upload_id AND json_extract(u.manifest, '$.noSpeech') = 1) LIMIT 3`,
 			],
 			[
 				"SELECT locale, COUNT(DISTINCT lesson_id) AS n FROM lesson_media WHERE locale IS NOT NULL GROUP BY locale",

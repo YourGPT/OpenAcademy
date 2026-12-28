@@ -459,6 +459,7 @@ describe("video delivery", () => {
 			status: "published",
 			chapters: [],
 			replaceLessonId: lessonId,
+			noSpeech: true,
 		});
 		expect(replaced.ok).toBe(true);
 		expect(jobs.sent.map((m) => m.body)).toContainEqual(
@@ -637,6 +638,7 @@ describe("video delivery", () => {
 				status: "draft",
 				chapters: [],
 				replaceLessonId: lessonId,
+				noSpeech: true,
 			});
 			expect(replaced.ok).toBe(true);
 		};

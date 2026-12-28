@@ -10,6 +10,8 @@ export default defineConfig(async () => {
 			cloudflareTest({
 				main: "./tests/worker.ts",
 				wrangler: { configPath: "./wrangler.jsonc" },
+				// Tests bring their own stand-in for Workers AI, and never call Cloudflare.
+				remoteBindings: false,
 				miniflare: {
 					bindings: {
 						TEST_MIGRATIONS: migrations,

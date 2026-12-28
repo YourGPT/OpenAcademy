@@ -168,10 +168,24 @@ export interface Crumb {
 }
 
 /** The bar above each admin page: breadcrumb on the left, actions on the right. */
-export function AdminHeader({ crumbs, actions }: { crumbs: Crumb[]; actions?: React.ReactNode }) {
+export function AdminHeader({
+	crumbs,
+	actions,
+	sticky,
+}: {
+	crumbs: Crumb[];
+	actions?: React.ReactNode;
+	/** Stays in view on a long page, so its Save button does too. */
+	sticky?: boolean;
+}) {
 	const { openNav } = useContext(NavContext);
 	return (
-		<header className="flex h-14 items-center gap-2 border-b px-4">
+		<header
+			className={cn(
+				"flex h-14 items-center gap-2 border-b px-4",
+				sticky && "sticky top-0 z-30 bg-white",
+			)}
+		>
 			<button
 				type="button"
 				onClick={openNav}

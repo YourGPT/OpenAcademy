@@ -7,6 +7,15 @@ export function toHex(buf: ArrayBuffer | Uint8Array): string {
 	return out;
 }
 
+/** Plain Base64 of a file of a few megabytes, in steps: one call can't take that many arguments. */
+export function toBase64(buf: ArrayBuffer): string {
+	const bytes = new Uint8Array(buf);
+	let binary = "";
+	for (let i = 0; i < bytes.length; i += 0x8000)
+		binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+	return btoa(binary);
+}
+
 export function toBase64Url(buf: ArrayBuffer | Uint8Array): string {
 	const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
 	let bin = "";

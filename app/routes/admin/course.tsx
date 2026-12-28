@@ -5,6 +5,7 @@ import { signMediaUrl } from "@server/lib/media";
 import { can } from "@server/lib/permissions";
 import { getCourse, listPaths } from "@server/services/catalog";
 import { courseLearners } from "@server/services/learners";
+import { lessonsWithoutSpeech } from "@server/services/uploads";
 import {
 	ArrowDown,
 	ArrowUp,
@@ -66,11 +67,15 @@ export async function loader({ params, context }: Route.LoaderArgs) {
 		),
 	);
 	const original = detail.translations.find((t) => t.locale === detail.course.originalLocale);
-	const learners = await courseLearners(db, params.courseId);
+	const [learners, withoutSpeech] = await Promise.all([
+		courseLearners(db, params.courseId),
+		lessonsWithoutSpeech(db),
+	]);
 	return {
 		course: detail.course,
 		title: detail.title,
 		lessons: detail.lessons,
+		withoutSpeech,
 		posters,
 		details: {
 			title: original?.title ?? detail.title,
@@ -221,12 +226,17 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 			action: "publish" as const,
 		})),
 		...published
-			.filter((l) => !l.languages.captions.includes(l.originalLocale))
+			.filter(
+				(l) =>
+					!l.languages.captions.includes(l.originalLocale) &&
+					!d.withoutSpeech.includes(l.id),
+			)
 			.map((l) => ({
 				id: l.id,
 				title: `${l.title} has no original captions`,
-				body: "Replace its folder with one that has them.",
-				action: "replace" as const,
+				body: "Learners can't read along, and the tutor can't answer from it. Add them, or say that nobody speaks in it.",
+				action: "captions" as const,
+				uploadId: l.uploadId,
 			})),
 	];
 
@@ -297,8 +307,8 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 								<div className="flex flex-col gap-1 px-5 pb-3 pt-5">
 									<h2 className="m-0 text-base font-semibold">Videos</h2>
 									<span className="text-[13px] text-muted-foreground">
-										Reorder with the arrows. To change a video's files, replace
-										its folder.
+										Reorder with the arrows. To change a video's languages,
+										audio, captions or chapters, choose Edit video in its menu.
 									</span>
 								</div>
 								{lessons.length ? (
@@ -442,12 +452,21 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 																	/>
 																</DropdownMenuTrigger>
 																<DropdownMenuContent align="end">
+																	{d.canUpload && l.uploadId ? (
+																		<DropdownMenuItem asChild>
+																			<Link
+																				to={`/admin/uploads/${l.uploadId}`}
+																			>
+																				Edit video
+																			</Link>
+																		</DropdownMenuItem>
+																	) : null}
 																	<DropdownMenuItem
 																		onSelect={() =>
 																			setEditing(l)
 																		}
 																	>
-																		Edit video details
+																		Edit title and description
 																	</DropdownMenuItem>
 																	{l.status !== "published" ? (
 																		<DropdownMenuItem
@@ -491,7 +510,7 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 																			<Link
 																				to={`/admin/upload?course=${d.course.id}&replace=${l.id}`}
 																			>
-																				Replace folder
+																				Replace video
 																			</Link>
 																		</DropdownMenuItem>
 																	) : null}
@@ -525,7 +544,7 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 								) : (
 									<div className="px-5 pb-5">
 										<EmptyState icon={FolderUp} title="No videos yet">
-											Upload a folder with Add video.
+											Upload an MP4 or a folder with Add video.
 										</EmptyState>
 									</div>
 								)}
@@ -539,8 +558,8 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 										</h2>
 										<span className="text-[13px] text-muted-foreground">
 											How many of this course's {published.length} published
-											videos have each language. To add one, replace the
-											video's folder with an updated one.
+											videos have each language. To add one, choose Edit video
+											in a video's menu.
 										</span>
 									</div>
 									<table className="w-full border-separate border-spacing-0 text-sm">
@@ -637,10 +656,16 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 													</button>
 												) : (
 													<Link
-														to={`/admin/upload?course=${d.course.id}&replace=${a.id}`}
+														to={
+															a.uploadId
+																? `/admin/uploads/${a.uploadId}`
+																: `/admin/upload?course=${d.course.id}&replace=${a.id}`
+														}
 														className="self-start font-medium text-foreground"
 													>
-														Replace folder
+														{a.uploadId
+															? "Add captions"
+															: "Replace video"}
 													</Link>
 												)}
 											</span>
@@ -893,7 +918,7 @@ function VideoDetails({
 		>
 			<DialogContent className="max-h-[90dvh] overflow-y-auto" showCloseButton={!saving}>
 				<DialogHeader>
-					<DialogTitle>Edit video details</DialogTitle>
+					<DialogTitle>Edit title and description</DialogTitle>
 					<DialogDescription>
 						Edit the original {localeName(lesson.originalLocale as Locale)} text.
 						Translations, video files and learner progress stay the same.
@@ -922,8 +947,8 @@ function VideoDetails({
 						/>
 					</label>
 					<p className="m-0 text-xs text-muted-foreground">
-						To change the thumbnail, include a <code>poster.webp</code> image when
-						replacing the video folder.
+						To change the cover, audio, captions or chapters, choose Edit video in the
+						video's menu.
 					</p>
 					{error && (
 						<p role="alert" className="m-0 text-sm text-destructive">

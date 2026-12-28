@@ -72,6 +72,11 @@
 		"crons": ["0 * * * *"]
 	},
 
+	/** Workers AI, which turns a video's speech into captions when it's uploaded without them. */
+	"ai": {
+		"binding": "AI"
+	},
+
 	/** Cloudflare Email Sending, for sign-in codes. SMTP_URL is used when this can't send. */
 	"send_email": [
 		{

@@ -23,7 +23,9 @@ import { canReachCourse, courseScope } from "../lib/course-access";
 import { contentTypeFor, type FolderFile, folderErrors } from "../lib/folder";
 import { completeMultipartUpload } from "../lib/r2";
 import { getSetting, setSetting } from "../lib/settings";
+import { cleanCues } from "../lib/vtt";
 import { audit } from "../services/accounts";
+import { captionProgress, queueCaptions, readCaptions, saveCaptions } from "../services/captions";
 import { announceVideo, uploadReady, uploadRejected } from "../services/email-events";
 import { refreshAllPages } from "../services/pages";
 import {
@@ -32,12 +34,22 @@ import {
 	fileKey,
 	finishUpload,
 	getUpload,
+	isLost,
+	isMaking,
 	publishUpload,
+	type SpeechInput,
 	slugify,
 	startUpload,
 	uploadMode,
 } from "../services/uploads";
 import { copyToStreamIfOn, queueStreamDelete } from "../services/video-delivery";
+import {
+	finishFile,
+	removeFile,
+	removeLanguage,
+	startFile,
+	type VideoFileKind,
+} from "../services/video-files";
 import { allCourses, courseParam, lessonParam, uploadParam } from "./course-scope";
 import { apiError, type HonoEnv, readJson, requirePermission } from "./types";
 
@@ -294,7 +306,7 @@ content.delete("/lessons/:id", requirePermission("courses.edit"), async (c) => {
 	return c.json({ ok: true });
 });
 
-// --- Folder uploads ---------------------------------------------------------------------------
+// --- Uploads: a folder, or one MP4 -------------------------------------------------------------
 
 content.get("/uploads/mode", requirePermission("videos.publish"), (c) =>
 	c.json({ ok: true, mode: uploadMode(c.env) }),
@@ -302,7 +314,13 @@ content.get("/uploads/mode", requirePermission("videos.publish"), (c) =>
 
 /** Checks the folder's file list and returns where to upload each file. */
 content.post("/uploads", requirePermission("videos.publish"), async (c) => {
-	const body = await readJson<{ courseId: string; folder: string; files: FolderFile[] }>(c);
+	const body = await readJson<{
+		courseId: string;
+		folder: string;
+		files: FolderFile[];
+		/** The video's sound, when it has no captions for its own language. */
+		speech: SpeechInput;
+	}>(c);
 	const files = Array.isArray(body?.files)
 		? body!.files!.map((f) => ({
 				path: String(f?.path ?? ""),
@@ -317,6 +335,9 @@ content.post("/uploads", requirePermission("videos.publish"), async (c) => {
 		folder: body?.folder ? String(body.folder).slice(0, 120) : undefined,
 		files,
 		userId: c.get("session")!.user.id,
+		speech: Array.isArray(body?.speech?.pieces)
+			? { pieces: body!.speech!.pieces!, problem: body!.speech!.problem }
+			: undefined,
 	});
 	if (!result.ok) {
 		const status =
@@ -339,11 +360,15 @@ content.post("/uploads", requirePermission("videos.publish"), async (c) => {
 content.put("/uploads/:id/file", requirePermission("videos.publish"), async (c) => {
 	const db = c.get("db");
 	const upload = await getUpload(db, c.req.param("id"));
-	if (upload?.mode !== "worker" || upload.status !== "uploading")
-		return apiError(c, 404, "not_found");
+	if (!upload || uploadMode(c.env) !== "worker") return apiError(c, 404, "not_found");
 	const path = c.req.query("path") ?? "";
-	if (!upload.manifest.files.some((f) => f.path === path))
-		return apiError(c, 400, "unknown_file");
+	const expected =
+		upload.status === "uploading"
+			? [...upload.manifest.files, ...(upload.manifest.speech?.pieces ?? [])].map(
+					(f) => f.path,
+				)
+			: Object.keys(upload.manifest.pending ?? {});
+	if (!expected.includes(path)) return apiError(c, 400, "unknown_file");
 	await c.env.FILES.put(fileKey(upload.id, path), await c.req.arrayBuffer(), {
 		httpMetadata: { contentType: contentTypeFor(path) },
 	});
@@ -382,9 +407,142 @@ content.post("/uploads/:id/complete", requirePermission("videos.publish"), async
 		});
 		return apiError(c, 422, "files_missing", { missing: done.missing });
 	}
-	await uploadReady(c.env, db, upload);
+	// The "ready for review" email waits for the captions, if they still have to be made.
+	if (upload.manifest.speech?.pieces.length) await queueCaptions(c.env, db, id);
+	else await uploadReady(c.env, db, upload);
 	return c.json({ ok: true, uploadId: id });
 });
+
+/** How far the captions are, for the review page. */
+content.get("/uploads/:id/captions", requirePermission("videos.publish"), async (c) => {
+	const upload = await getUpload(c.get("db"), c.req.param("id"));
+	if (!upload) return apiError(c, 404, "not_found");
+	return c.json({ ok: true, ...captionProgress(upload.manifest) });
+});
+
+content.get("/uploads/:id/captions/:locale", requirePermission("videos.publish"), async (c) => {
+	const upload = await getUpload(c.get("db"), c.req.param("id"));
+	if (!upload) return apiError(c, 404, "not_found");
+	return c.json({ ok: true, cues: await readCaptions(c.env, upload, c.req.param("locale")) });
+});
+
+/** Saves one language's captions as edited. For a published video, learners get them at once. */
+content.put("/uploads/:id/captions/:locale", requirePermission("videos.publish"), async (c) => {
+	const db = c.get("db");
+	const upload = await getUpload(db, c.req.param("id"));
+	if (!upload || (upload.status !== "ready" && upload.status !== "published"))
+		return apiError(c, 404, "not_found");
+	const locale = c.req.param("locale");
+	if (!isLocale(locale)) return apiError(c, 400, "invalid_language");
+	if (locale === upload.originalLocale && isMaking(upload.manifest) && !isLost(upload.manifest))
+		return apiError(c, 409, "captions_in_progress");
+	const cues = cleanCues((await readJson<{ cues: unknown }>(c))?.cues);
+	if (!cues.length) return apiError(c, 400, "no_captions");
+	await saveCaptions(c.env, db, upload, locale, cues);
+	await audit(db, c.get("session")!.user.id, "captions.edit", upload.id, { locale });
+	return c.json({ ok: true, cues });
+});
+
+/** Another try, after it failed or went quiet. */
+content.post("/uploads/:id/captions/retry", requirePermission("videos.publish"), async (c) => {
+	const db = c.get("db");
+	const upload = await getUpload(db, c.req.param("id"));
+	if (!upload) return apiError(c, 404, "not_found");
+	const m = upload.manifest;
+	if (upload.status !== "ready" || !m.speech?.pieces.length || m.captions[upload.originalLocale])
+		return apiError(c, 409, "nothing_to_make");
+	if (m.speech.status !== "failed" && !isLost(m)) return apiError(c, 409, "captions_in_progress");
+	await queueCaptions(c.env, db, upload.id);
+	return c.json({ ok: true });
+});
+
+// One file at a time, before or after publishing. For a published video, learners get it at once.
+
+const FILE_KINDS: readonly VideoFileKind[] = ["audio", "poster", "chapter"];
+
+/** Where to send a new audio track, cover or chapter picture. */
+content.post("/uploads/:id/files", requirePermission("videos.publish"), async (c) => {
+	const db = c.get("db");
+	const upload = await getUpload(db, c.req.param("id"));
+	if (!upload) return apiError(c, 404, "not_found");
+	const body = await readJson<{
+		kind: VideoFileKind;
+		locale: string;
+		name: string;
+		size: number;
+		label: string;
+		durationSec: number;
+	}>(c);
+	if (!FILE_KINDS.includes(body?.kind as never)) return apiError(c, 400, "invalid_kind");
+	const started = await startFile(c.env, db, upload, {
+		kind: body!.kind!,
+		locale: body?.locale ? String(body.locale) : null,
+		name: String(body?.name ?? ""),
+		size: Number(body?.size) || 0,
+		label: body?.label ? String(body.label) : undefined,
+		durationSec: Number(body?.durationSec) || undefined,
+	});
+	if (!started.ok) return fileError(c, started.error);
+	return c.json({ ok: true, target: started.target });
+});
+
+/** The file has arrived: use it. */
+content.post("/uploads/:id/files/done", requirePermission("videos.publish"), async (c) => {
+	const db = c.get("db");
+	const upload = await getUpload(db, c.req.param("id"));
+	if (!upload) return apiError(c, 404, "not_found");
+	const body = await readJson<{
+		path: string;
+		parts: { partNumber: number; etag: string }[];
+	}>(c);
+	const done = await finishFile(
+		c.env,
+		db,
+		upload,
+		String(body?.path ?? ""),
+		Array.isArray(body?.parts) ? body!.parts! : undefined,
+	);
+	if (!done.ok) return fileError(c, done.error);
+	await audit(db, c.get("session")!.user.id, "video.file_add", upload.id, {
+		kind: done.kind,
+		locale: done.locale,
+	});
+	return c.json({ ok: true, path: done.path });
+});
+
+for (const kind of ["audio", "captions", "poster"] as const) {
+	const path = kind === "poster" ? "/uploads/:id/poster" : `/uploads/:id/${kind}/:locale`;
+	content.delete(path, requirePermission("videos.publish"), async (c) => {
+		const db = c.get("db");
+		const upload = await getUpload(db, c.req.param("id") ?? "");
+		if (!upload) return apiError(c, 404, "not_found");
+		const locale = c.req.param("locale");
+		const removed = await removeFile(c.env, db, upload, kind, locale);
+		if (!removed.ok) return fileError(c, removed.error);
+		await audit(db, c.get("session")!.user.id, "video.file_remove", upload.id, {
+			kind,
+			locale: locale ?? null,
+		});
+		return c.json({ ok: true });
+	});
+}
+
+/** A whole language: its audio, captions and titles. */
+content.delete("/uploads/:id/languages/:locale", requirePermission("videos.publish"), async (c) => {
+	const db = c.get("db");
+	const upload = await getUpload(db, c.req.param("id"));
+	if (!upload) return apiError(c, 404, "not_found");
+	const locale = c.req.param("locale");
+	const removed = await removeLanguage(c.env, db, upload, locale);
+	if (!removed.ok) return fileError(c, removed.error);
+	await audit(db, c.get("session")!.user.id, "video.language_remove", upload.id, { locale });
+	return c.json({ ok: true });
+});
+
+function fileError(c: Parameters<typeof apiError>[0], error: string) {
+	const status = error === "not_found" ? 404 : error === "uploads_off" ? 409 : 400;
+	return apiError(c, status, error);
+}
 
 content.post("/uploads/:id/publish", requirePermission("videos.publish"), async (c) => {
 	const body = await readJson<{
@@ -392,24 +550,40 @@ content.post("/uploads/:id/publish", requirePermission("videos.publish"), async 
 		description: string;
 		courseId: string;
 		position: "first" | "last";
-		status: (typeof STATUSES)[number];
+		status: (typeof STATUSES)[number] | "same";
 		chapters: ChapterInput[];
+		translations: Record<string, { title: string; description: string }>;
 		replaceLessonId: string | null;
+		noSpeech: boolean;
 	}>(c);
 	if (!body) return apiError(c, 400, "invalid_body");
 	// The middleware checked the upload's course; the course it's published into must be theirs too.
 	if (!canReachCourse(c.get("session")!.user, String(body.courseId ?? "")))
 		return apiError(c, 403, "not_your_course");
 	const db = c.get("db");
-	const status = STATUSES.includes(body.status as never) ? body.status! : "review";
+	const asked =
+		body.status === "same" || STATUSES.includes(body.status as never) ? body.status! : "review";
 	const result = await publishUpload(c.env, db, c.req.param("id"), {
 		title: String(body.title ?? ""),
 		description: body.description ? String(body.description) : undefined,
 		courseId: String(body.courseId ?? ""),
 		position: body.position === "last" ? "last" : "first",
-		status,
+		status: asked,
+		translations:
+			body.translations && typeof body.translations === "object"
+				? Object.fromEntries(
+						Object.entries(body.translations).map(([l, t]) => [
+							l,
+							{
+								title: String(t?.title ?? ""),
+								description: String(t?.description ?? ""),
+							},
+						]),
+					)
+				: undefined,
 		chapters: Array.isArray(body.chapters)
 			? body.chapters.map((ch) => ({
+					id: ch?.id ? String(ch.id) : null,
 					file: ch?.file ? String(ch.file) : null,
 					startSec: Number(ch?.startSec),
 					titles: Object.fromEntries(
@@ -418,9 +592,11 @@ content.post("/uploads/:id/publish", requirePermission("videos.publish"), async 
 				}))
 			: [],
 		replaceLessonId: body.replaceLessonId ? String(body.replaceLessonId) : null,
+		noSpeech: body.noSpeech === true,
 	});
 	if (!result.ok)
 		return apiError(c, result.error.endsWith("not_found") ? 404 : 400, result.error);
+	const { status } = result;
 	if (result.firstPublish) await announceVideo(c.env, result.lessonId);
 	// With Stream on, the published video is copied there; it plays from R2 until it's ready.
 	await copyToStreamIfOn(c.env, db, result.lessonId, siteOrigin(c.env, c.req.raw));

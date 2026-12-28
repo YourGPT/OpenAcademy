@@ -9,6 +9,7 @@ import { type AppEnv, siteOrigin } from "../env";
 import { pruneCodes } from "../lib/codes";
 import { pruneRateLimits } from "../lib/rate-limit";
 import { connectedAudiences, sendAudience } from "../services/audiences";
+import { makeCaptions } from "../services/captions";
 import { courseTitle, emailInactive, emailNewVideo, weeklySummary } from "../services/email-events";
 import {
 	deliver,
@@ -41,7 +42,8 @@ export const JOB_KINDS = [
 ] as const;
 /**
  * Plus jobs queued by other jobs or by the admin: one audience's send, and copying a lesson's
- * video to Cloudflare Stream (copy, check until ready, delete), one email, and a new video's emails.
+ * video to Cloudflare Stream (copy, check until ready, delete), one email, a new video's emails,
+ * and captions for a video uploaded without them.
  */
 export type JobKind =
 	| (typeof JOB_KINDS)[number]
@@ -50,7 +52,8 @@ export type JobKind =
 	| "stream-check"
 	| "stream-delete"
 	| "email-send"
-	| "email-new-video";
+	| "email-new-video"
+	| "captions-make";
 
 export interface JobMessage {
 	kind: JobKind;
@@ -60,6 +63,8 @@ export interface JobMessage {
 	emailId?: string;
 	/** For email-new-video. */
 	lessonId?: string;
+	/** For captions-make. */
+	uploadId?: string;
 	/** For audience-send. */
 	audienceId?: string;
 	/** For stream-copy: the academy's address, where Stream fetches the video. */
@@ -238,6 +243,12 @@ const handlers: Record<
 	},
 	async "email-sweep"(env, db) {
 		return sweepEmails(env, db);
+	},
+	/** Writes down what's said in a video. Queues itself again until the whole video is done. */
+	async "captions-make"(env, db, msg) {
+		return msg.uploadId
+			? makeCaptions(env, db, msg.uploadId, msg.attempts)
+			: "No video to make captions for.";
 	},
 	/** Copies a lesson's MP4 from R2 to Stream (Stream fetches a signed link). */
 	async "stream-copy"(env, db, msg) {
