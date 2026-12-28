@@ -30,8 +30,7 @@ import { getSiteInfo } from "../../services/site";
 import {
 	courseExamDetail,
 	examRow,
-	issuedCount,
-	issuedRows,
+	issuedPage,
 	loadExams,
 	questionWithCourse,
 } from "../certification-admin";
@@ -325,7 +324,7 @@ const ACADEMY_OPERATIONS: Operation[] = [
 		name: "delete_course",
 		title: "Delete a course",
 		description:
-			"Deletes a course that has no lessons, with its exam and certificates. This can't be undone.",
+			"Deletes a course that has no lessons and has issued no certificates, with its exam. This can't be undone. To take down a course that has certificates, hide it with update_course: they stay valid.",
 		method: "DELETE",
 		path: "/courses/{courseId}",
 		access: "write",
@@ -656,7 +655,7 @@ const ACADEMY_OPERATIONS: Operation[] = [
 		name: "list_certificates",
 		title: "List certificates",
 		description:
-			"Issued certificates, newest first, with the learner, score and whether each is valid, expired or revoked.",
+			"Issued certificates, newest first, with the learner, score and whether each is valid, expired or revoked. For an editor limited to some courses, only theirs.",
 		method: "GET",
 		path: "/certificates",
 		access: "read",
@@ -667,14 +666,17 @@ const ACADEMY_OPERATIONS: Operation[] = [
 			...PAGES,
 		},
 		async run({ db, user }, input) {
-			const course = input.courseId ?? null;
-			const q = (input.search ?? "").trim();
-			const scope = courseScope(user);
-			const { page, perPage } = paging(input, 0);
-			const [total, rows] = await Promise.all([
-				issuedCount(db, course, q, scope),
-				issuedRows(db, course, q, { scope, limit: perPage, offset: (page - 1) * perPage }),
-			]);
+			if (input.courseId && !canReachCourse(user, input.courseId))
+				throw new OperationError(404, "course_not_found");
+			const { rows, total } = await issuedPage(
+				db,
+				{
+					courseId: input.courseId,
+					q: (input.search ?? "").trim(),
+					scope: courseScope(user),
+				},
+				paging(input, 0),
+			);
 			return {
 				data: rows.map((r) => ({
 					...r,
@@ -728,7 +730,7 @@ const ACADEMY_OPERATIONS: Operation[] = [
 		name: "list_learners",
 		title: "List learners",
 		description:
-			"Learners, most recently active first, with the course they're on and how far they are. There is no separate enrolment: watching a course's first lesson starts it.",
+			"Learners, most recently active first, with the course they're on and how far they are. There is no separate enrolment: watching a course's first lesson starts it. For an editor limited to some courses, only the learners of those courses.",
 		method: "GET",
 		path: "/learners",
 		access: "read",
@@ -739,14 +741,18 @@ const ACADEMY_OPERATIONS: Operation[] = [
 			language: locale("The language they watch in."),
 			...PAGES,
 		},
-		async run({ db }, input) {
-			const res = await learnerList(db, {
-				q: input.search,
-				source: input.source,
-				lang: input.language,
-				page: input.page,
-				perPage: input.perPage,
-			});
+		async run({ db, user }, input) {
+			const res = await learnerList(
+				db,
+				{
+					q: input.search,
+					source: input.source,
+					lang: input.language,
+					page: input.page,
+					perPage: input.perPage,
+				},
+				courseScope(user),
+			);
 			return {
 				data: res.rows.map((r) => ({ ...r, lastActive: iso(r.lastActive) })),
 				pagination: paging(input, res.matching),
@@ -757,14 +763,14 @@ const ACADEMY_OPERATIONS: Operation[] = [
 		name: "get_learner",
 		title: "Get a learner",
 		description:
-			"One learner: progress in each course, certificates, latest questions to the tutor, their booked call, and what they asked the host to focus on.",
+			"One learner: progress in each course, certificates, latest questions to the tutor, their booked call, and what they asked the host to focus on. For an editor limited to some courses, only what's about those courses.",
 		method: "GET",
 		path: "/learners/{learnerId}",
 		access: "read",
 		permission: "learners.view",
 		input: { learnerId: id("Learner ID, from list_learners.") },
-		async run({ env, db }, input) {
-			const d = await learnerDetail(env, db, input.learnerId);
+		async run({ env, db, user }, input) {
+			const d = await learnerDetail(env, db, input.learnerId, courseScope(user));
 			if (!d) throw new OperationError(404, "not_found");
 			return {
 				data: {
@@ -829,7 +835,7 @@ const ACADEMY_OPERATIONS: Operation[] = [
 		name: "get_analytics",
 		title: "Get analytics",
 		description:
-			"The Overview's numbers for the last 7, 30 or 90 days: active learners, videos watched per day, course completion, languages, booked calls and top questions to the tutor.",
+			"The Overview's numbers for the last 7, 30 or 90 days: active learners, videos watched per day, course completion, languages, booked calls and top questions to the tutor. For an editor limited to some courses, these count only those courses.",
 		method: "GET",
 		path: "/analytics",
 		access: "read",
@@ -842,7 +848,9 @@ const ACADEMY_OPERATIONS: Operation[] = [
 				default: 30,
 			},
 		},
-		run: async ({ db }, input) => ({ data: await overview(db, input.days ?? 30) }),
+		run: async ({ db, user }, input) => ({
+			data: await overview(db, input.days ?? 30, courseScope(user)),
+		}),
 	},
 	{
 		name: "list_audiences",

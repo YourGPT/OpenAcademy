@@ -18,6 +18,7 @@ import {
 import { isLocale } from "../../locales";
 import { inChunks } from "../lib/chunks";
 import { maskEmail } from "../lib/email";
+import { can } from "../lib/permissions";
 import { hit, ipKey } from "../lib/rate-limit";
 import { clearSessionCookie } from "../lib/session";
 import { getSetting, setSetting } from "../lib/settings";
@@ -85,60 +86,95 @@ async function viewerId(c: Parameters<typeof requireUser>[0]): Promise<string | 
 	return guestUserId(c.env, c.get("db"), c.req.raw);
 }
 
+/** The player may go up to 2x. The quarter on top is for updates that arrive unevenly. */
+const MAX_PACE = 2 * 1.25;
+/** The most one update adds, however long ago the last one was. */
+const MAX_PER_UPDATE = 120;
+/** With no earlier update there's no time to compare with: the player's 10 seconds, at 2x. */
+const MAX_FIRST_UPDATE = 25;
+
+/** How many of the seconds the player reports count: never more than could have played by now. */
+export function countedSeconds(reported: number, lastUpdate: Date | null, now: Date): number {
+	const possible = lastUpdate
+		? Math.min(MAX_PER_UPDATE, ((now.getTime() - lastUpdate.getTime()) / 1000) * MAX_PACE)
+		: MAX_FIRST_UPDATE;
+	return Math.max(0, Math.min(reported, possible));
+}
+
 learning.post("/progress", async (c) => {
 	const userId = await viewerId(c);
 	if (!userId) return apiError(c, 401, "sign_in_required");
-	const user = c.get("session")?.user;
-	if (user && (await watchGate(c.get("db"), user))) return apiError(c, 403, "not_invited");
+	const db = c.get("db");
+	const user = c.get("session")?.user ?? null;
+	const gate = await watchGate(db, user);
+	if (gate) {
+		return gate === "sign-in"
+			? apiError(c, 401, "sign_in_required")
+			: apiError(c, 403, "not_invited");
+	}
 	const body = await readJson<{
 		lessonId: string;
 		positionSec: number;
 		watchedSec: number;
-		durationSec: number;
 		locale: string;
 	}>(c);
 	const lessonId = String(body?.lessonId ?? "");
-	const position = Math.max(0, Number(body?.positionSec) || 0);
-	const watchedDelta = Math.min(120, Math.max(0, Number(body?.watchedSec) || 0));
-	const db = c.get("db");
-	const lesson = await db.select().from(lessons).where(eq(lessons.id, lessonId)).get();
-	if (!lesson) return apiError(c, 404, "not_found");
-	const duration = lesson.durationSec ?? (Number(body?.durationSec) || 0);
-	const locale = isLocale(body?.locale) ? body!.locale! : null;
-	const prev = await db
-		.select()
-		.from(progress)
-		.where(and(eq(progress.userId, userId), eq(progress.lessonId, lessonId)))
+	const found = await db
+		.select({ lesson: lessons, visibility: courses.visibility })
+		.from(lessons)
+		.innerJoin(courses, eq(courses.id, lessons.courseId))
+		.where(eq(lessons.id, lessonId))
 		.get();
-	const watched = Math.min(
-		duration || Number.POSITIVE_INFINITY,
-		(prev?.watchedSec ?? 0) + watchedDelta,
-	);
-	// Watched means 90% of the video actually played. Reaching the end by seeking doesn't count:
-	// the player only adds time while it plays forward, so a seek adds nothing to watchedSec.
-	const complete =
-		prev?.completedAt ??
-		(duration > 0 && watched >= duration * COMPLETE_AT ? new Date() : null);
-	await db
-		.insert(progress)
-		.values({
-			userId,
-			lessonId,
+	// The same lessons as the lesson page: only the team opens drafts and hidden courses.
+	const open =
+		can(user?.role, "admin.access") ||
+		(found?.lesson.status === "published" && found.visibility !== "hidden");
+	if (!found || !open) return apiError(c, 404, "not_found");
+	const { lesson } = found;
+	// Only the length the academy knows. Without one the position is kept, but nothing completes.
+	const duration = lesson.durationSec ?? 0;
+	const limit = duration || Number.POSITIVE_INFINITY;
+	const position = Math.min(limit, Math.max(0, Number(body?.positionSec) || 0));
+	const reported = Math.max(0, Number(body?.watchedSec) || 0);
+	const locale = isLocale(body?.locale) ? body!.locale! : null;
+
+	const mine = and(eq(progress.userId, userId), eq(progress.lessonId, lessonId));
+	const update = async () => {
+		const prev = await db.select().from(progress).where(mine).get();
+		const now = new Date();
+		const counted = countedSeconds(reported, prev?.updatedAt ?? null, now);
+		const watched = Math.min(limit, (prev?.watchedSec ?? 0) + counted);
+		// Watched means 90% of the video actually played. Reaching the end by seeking doesn't count:
+		// the player only adds time while it plays forward, so a seek adds nothing to watchedSec.
+		const complete =
+			prev?.completedAt ?? (duration > 0 && watched >= duration * COMPLETE_AT ? now : null);
+		const values = {
 			positionSec: position,
 			watchedSec: watched,
 			locale,
 			completedAt: complete,
-		})
-		.onConflictDoUpdate({
-			target: [progress.userId, progress.lessonId],
-			set: {
-				positionSec: position,
-				watchedSec: watched,
-				locale,
-				completedAt: complete,
-				updatedAt: new Date(),
-			},
-		});
+			updatedAt: now,
+		};
+		// Two tabs can save at once. Only one of them builds on what was read; the other reads again,
+		// so the same time isn't counted twice and nothing that was saved is lost.
+		const saved = prev
+			? await db
+					.update(progress)
+					.set(values)
+					.where(and(mine, eq(progress.updatedAt, prev.updatedAt)))
+					.returning({ id: progress.lessonId })
+			: await db
+					.insert(progress)
+					.values({ userId, lessonId, ...values })
+					.onConflictDoNothing()
+					.returning({ id: progress.lessonId });
+		return saved.length ? { prev, counted, watched, complete } : null;
+	};
+	let done = await update();
+	for (let tries = 0; !done && tries < 4; tries++) done = await update();
+	// Nothing was counted, so the player sends these seconds again.
+	if (!done) return apiError(c, 409, "busy");
+	const { prev, counted, watched, complete } = done;
 	const ev = { userId, courseId: lesson.courseId, lessonId, locale };
 	if (!prev) {
 		await track(db, "video_started", ev);
@@ -166,7 +202,8 @@ learning.post("/progress", async (c) => {
 		}
 	}
 	await touchActive(db, userId);
-	return c.json({ ok: true, completed: Boolean(complete) });
+	// The player keeps what wasn't counted and sends it later.
+	return c.json({ ok: true, counted, completed: Boolean(complete) });
 });
 
 // --- Tutor ------------------------------------------------------------------------------------

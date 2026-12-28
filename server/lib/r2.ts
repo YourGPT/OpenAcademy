@@ -45,18 +45,29 @@ export function bucketEndpoint(env: AppEnv, bucket = R2_BUCKET_NAME): string {
 
 const encodeKey = (key: string) => key.split("/").map(encodeURIComponent).join("/");
 
-/** A URL the browser can PUT one file to, valid for 15 minutes. */
+/**
+ * Signs a PUT. The content type is part of the signature, so R2 refuses the file unless the browser
+ * sends exactly this one.
+ */
+async function signPut(env: AppEnv, url: URL, contentType: string, ttlSec: number) {
+	url.searchParams.set("X-Amz-Expires", String(ttlSec));
+	const signed = await client(env).sign(url.toString(), {
+		method: "PUT",
+		headers: { "content-type": contentType },
+		// aws4fetch leaves the content type out unless it's told to sign every header.
+		aws: { signQuery: true, allHeaders: true },
+	});
+	return signed.url;
+}
+
+/** A URL the browser can PUT one file of this type to, valid for 15 minutes. */
 export async function presignPut(
 	env: AppEnv,
 	key: string,
+	contentType: string,
 	ttlSec = PRESIGN_TTL_SEC,
 ): Promise<string> {
-	const url = new URL(`${bucketEndpoint(env)}/${encodeKey(key)}`);
-	url.searchParams.set("X-Amz-Expires", String(ttlSec));
-	const signed = await client(env).sign(new Request(url, { method: "PUT" }), {
-		aws: { signQuery: true },
-	});
-	return signed.url;
+	return signPut(env, new URL(`${bucketEndpoint(env)}/${encodeKey(key)}`), contentType, ttlSec);
 }
 
 /** Starts a multipart upload for a large file; returns its upload ID. */
@@ -81,16 +92,13 @@ export async function presignUploadPart(
 	key: string,
 	uploadId: string,
 	partNumber: number,
+	contentType: string,
 	ttlSec = PRESIGN_TTL_SEC,
 ): Promise<string> {
 	const url = new URL(`${bucketEndpoint(env)}/${encodeKey(key)}`);
 	url.searchParams.set("partNumber", String(partNumber));
 	url.searchParams.set("uploadId", uploadId);
-	url.searchParams.set("X-Amz-Expires", String(ttlSec));
-	const signed = await client(env).sign(new Request(url, { method: "PUT" }), {
-		aws: { signQuery: true },
-	});
-	return signed.url;
+	return signPut(env, url, contentType, ttlSec);
 }
 
 export async function completeMultipartUpload(

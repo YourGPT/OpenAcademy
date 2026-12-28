@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { type APIRequestContext, type BrowserContext, expect, test } from "@playwright/test";
-import { open } from "./helpers";
+import { open, watchLesson } from "./helpers";
 
 // Runs after 2-learning.spec.ts, which publishes the "Getting started" course with one video.
 
@@ -112,11 +112,7 @@ test("a learner passes, downloads the PDF, shares the image, and the verify page
 	await expect(card).toContainText("Unlocks after 1 more lesson");
 
 	// Watching is covered by 2-learning.spec.ts; here the player's progress call marks it watched.
-	const watched = await context.request.post("/api/progress", {
-		data: { lessonId, positionSec: 30, watchedSec: 30, durationSec: 30 },
-		headers: { origin: test.info().project.use.baseURL! },
-	});
-	expect(watched.ok()).toBe(true);
+	await watchLesson(context.request, lessonId, 30);
 	await open(page, "/my-learning");
 	await expect(
 		page.getByText("You have no courses in progress.", { exact: false }),

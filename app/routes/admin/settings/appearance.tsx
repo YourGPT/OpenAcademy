@@ -41,6 +41,7 @@ export async function loader({ context }: Route.LoaderArgs) {
 	const [theme, pages] = await Promise.all([readTheme(db), listPages(db)]);
 	return {
 		theme,
+		canEditHead: can(role, "system.manage"),
 		templates: TEMPLATES.map((t) => ({ ...t })),
 		pages: pages.filter((p) => p.kind === "custom"),
 	};
@@ -102,6 +103,9 @@ export default function AppearanceSettings({ loaderData: d }: Route.ComponentPro
 	const [importing, setImporting] = useState<{ name: string; data: unknown } | null>(null);
 	const fileRef = useRef<HTMLInputElement>(null);
 	const active = templateInfo(d.theme.template);
+	const importsHead = Boolean(
+		(importing?.data as { theme?: { head?: string } } | null)?.theme?.head,
+	);
 	const rows = summary(d.theme);
 
 	async function switchTemplate(info: TemplateInfo) {
@@ -403,7 +407,17 @@ export default function AppearanceSettings({ loaderData: d }: Route.ComponentPro
 						<DialogDescription>
 							It replaces the current theme and goes live at once. Export the current
 							one first if you want a backup. Logos, pages and courses don't change.
+							{importsHead && !d.canEditHead
+								? " The file has code for <head>. It's left out and the current code stays, because only the Owner can change it."
+								: ""}
 						</DialogDescription>
+						{importsHead && d.canEditHead ? (
+							<p className="m-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+								This file has code for {"<head>"}. It goes live too and runs for
+								everyone who opens the site, you included. Import it only if you
+								trust where it comes from.
+							</p>
+						) : null}
 					</DialogHeader>
 					<DialogFooter>
 						<button

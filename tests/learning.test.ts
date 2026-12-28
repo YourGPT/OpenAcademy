@@ -6,7 +6,7 @@ import { analyzeFolder, chapterTitleFromFile } from "../server/lib/folder";
 import { serveObject, signMediaUrl, verifyMediaSignature } from "../server/lib/media";
 import { parseVtt, transcriptFromCues } from "../server/lib/vtt";
 import { getCourse, getLesson, resolveLanguages } from "../server/services/catalog";
-import { call, json, ORIGIN, signIn } from "./helpers";
+import { call, json, ORIGIN, signIn, watch } from "./helpers";
 
 const db = getDb(env.DB);
 
@@ -169,6 +169,13 @@ describe("upload, publish and watch", () => {
 		});
 		expect(created.status).toBe(200);
 		courseId = (await json(created)).id;
+		// A new course is hidden, so nobody could watch it.
+		const shown = await call(`/admin/courses/${courseId}`, {
+			method: "PATCH",
+			cookie: editor,
+			body: { visibility: "public" },
+		});
+		expect(shown.status).toBe(200);
 
 		expect(
 			(await call("/admin/uploads", { cookie: learner, body: { courseId, files: [] } }))
@@ -279,10 +286,7 @@ describe("upload, publish and watch", () => {
 			.bind(lessonId)
 			.first();
 		expect(row).toMatchObject({ position_sec: 12, watched_sec: 12 });
-		const later = await call("/progress", {
-			cookie: learner,
-			body: { lessonId, positionSec: 28, watchedSec: 16, locale: "es" },
-		});
+		const later = await watch(learner, lessonId, 16, { positionSec: 28, locale: "es" });
 		expect(await json(later)).toMatchObject({ completed: true });
 		expect((await call("/progress", { body: { lessonId, positionSec: 1 } })).status).toBe(401);
 

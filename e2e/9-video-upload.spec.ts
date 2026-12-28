@@ -84,6 +84,16 @@ test("an MP4 gets captions, which can be fixed before and after publishing", asy
 	const row = page.getByRole("row", { name: /^Move Academy sample up/ });
 	await expect(row).toContainText("Published");
 
+	// With videos and no certificates, the course says how to delete it.
+	await page.getByRole("tab", { name: "Details" }).click();
+	await expect(page.getByRole("button", { name: "Delete course" })).toBeDisabled();
+	await expect(page.getByText("Delete its videos first")).toBeVisible();
+	await page
+		.getByRole("main")
+		.getByRole("button", { name: "Videos", exact: true })
+		.last()
+		.click();
+
 	await page.getByRole("button", { name: /^More for/ }).click();
 	await page.getByRole("menuitem", { name: "Edit video", exact: true }).click();
 	await expect(first).toHaveValue("Welcome to the YourGPT academy.");

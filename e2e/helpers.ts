@@ -1,4 +1,10 @@
-import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import {
+	type APIRequestContext,
+	type BrowserContext,
+	expect,
+	type Page,
+	test,
+} from "@playwright/test";
 
 /**
  * Waits until React has hydrated the page: the root layout sets data-hydrated on <html> once
@@ -44,4 +50,30 @@ export async function signInContext(context: BrowserContext, email: string) {
 	const res = await request.post("/api/auth/verify", { data: { email, code }, headers });
 	expect(res.ok()).toBe(true);
 	return ((await res.json()) as { user: { id: string } }).user;
+}
+
+/**
+ * Marks a lesson as watched with the player's own progress calls. The academy counts no more than
+ * could have played since the last one, so what it didn't count is sent again a moment later.
+ */
+export async function watchLesson(
+	request: APIRequestContext,
+	lessonId: string,
+	seconds: number,
+): Promise<void> {
+	const headers = { origin: test.info().project.use.baseURL! };
+	let rest = seconds;
+	await expect(async () => {
+		const res = await request.post("/api/progress", {
+			data: { lessonId, positionSec: seconds, watchedSec: rest },
+			headers,
+		});
+		expect(res.ok()).toBe(true);
+		const { counted, completed } = (await res.json()) as {
+			counted: number;
+			completed: boolean;
+		};
+		rest -= counted;
+		expect(completed).toBe(true);
+	}).toPass({ intervals: [1_500], timeout: 20_000 });
 }

@@ -1,8 +1,16 @@
 import type { Locale } from "@locales/index";
 
+/**
+ * `path` with exactly one slash in front, so it's always a page of this site. A browser reads two,
+ * or a backslash, as the start of another site's address, and drops tabs and line breaks first.
+ */
+export function ownPath(path: string): string {
+	return `/${path.replace(/[\t\n\r]/g, "").replace(/^[/\\]+/, "")}`;
+}
+
 /** The path for `path` in `locale`: no prefix for the default language, /es/… for others. */
 export function localizedPath(path: string, locale: Locale, defaultLocale: Locale): string {
-	const clean = path.startsWith("/") ? path : `/${path}`;
+	const clean = ownPath(path);
 	if (locale === defaultLocale) return clean;
 	return clean === "/" ? `/${locale}` : `/${locale}${clean}`;
 }
@@ -22,8 +30,12 @@ export function splitLocale(
 
 /** Only same-site paths are allowed as redirect targets after sign-in. */
 export function safeNext(next: string | null | undefined, fallback = "/"): string {
-	if (!next?.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return fallback;
-	return next;
+	if (!next?.startsWith("/")) return fallback;
+	// Read the way a browser reads it.
+	const here = "https://academy.invalid";
+	if (!URL.canParse(next, here)) return fallback;
+	const { origin, pathname, search, hash } = new URL(next, here);
+	return origin === here && !pathname.startsWith("//") ? `${pathname}${search}${hash}` : fallback;
 }
 
 /**

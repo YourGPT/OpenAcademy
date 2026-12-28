@@ -10,6 +10,7 @@ import { LOCALES } from "../../locales";
 import type { Db } from "../db";
 import { type AppEnv, isValidEmail, normalizeEmail, siteOrigin } from "../env";
 import { queueAudienceSend } from "../jobs";
+import { canReachCourse, courseScope } from "../lib/course-access";
 import { randomToken } from "../lib/crypto";
 import { parseDate } from "../lib/dates";
 import { getSetting, type SettingValues, setSetting } from "../lib/settings";
@@ -28,7 +29,13 @@ import {
 import { listCourses } from "../services/catalog";
 import { courseTitle } from "../services/email-events";
 import { emailOn, notify, offeredLocale, pageUrl } from "../services/emails";
-import { currentCourse, type LearnerFacts, lastActive, learnerFacts } from "../services/learners";
+import {
+	currentCourse,
+	type LearnerFacts,
+	lastActive,
+	learnerFacts,
+	lessonsInCourses,
+} from "../services/learners";
 import { cleanSlug, linkStatus } from "../services/share-links";
 import { getSiteInfo } from "../services/site";
 import { csvLine } from "./certification-admin";
@@ -62,10 +69,12 @@ type CourseList = ReturnType<typeof listCourses>;
 export async function learnerList(
 	db: Db,
 	query: LearnerQuery,
+	/** The courses this person is limited to, or null: only their learners, and only that part. */
+	scope: string[] | null,
 	/** For a page that shows the courses too, so they're read once. */
 	courses: CourseList = listCourses(db, "en"),
 ) {
-	const [facts, list] = await Promise.all([learnerFacts(db), courses]);
+	const [facts, list] = await Promise.all([learnerFacts(db, { scope }), courses]);
 	const titles = new Map(list.map((c) => [c.id, c.title]));
 	const q = (query.q ?? "").trim().toLowerCase();
 	const filtered = facts
@@ -99,15 +108,16 @@ export async function learnerList(
 	};
 }
 
-/** One learner's side panel. */
+/** One learner's side panel. Null when there's no such learner in the courses of `scope`. */
 export async function learnerDetail(
 	env: AppEnv,
 	db: Db,
 	userId: string,
+	scope: string[] | null,
 	courses: CourseList = listCourses(db, "en"),
 ) {
 	const [[f], list, site, calls, questions] = await Promise.all([
-		learnerFacts(db, { userIds: [userId] }),
+		learnerFacts(db, { userIds: [userId], scope }),
 		courses,
 		getSiteInfo(db),
 		db
@@ -120,9 +130,9 @@ export async function learnerDetail(
 			.prepare(
 				`SELECT q.question, q.at_sec, l.slug AS lesson_slug, l.position, l.course_id, ch.position AS chapter
 			 FROM tutor_questions q LEFT JOIN lessons l ON l.id = q.lesson_id LEFT JOIN chapters ch ON ch.id = q.chapter_id
-				 WHERE q.user_id = ?1 ORDER BY q.created_at DESC LIMIT 8`,
+				 WHERE q.user_id = ?1${scope ? ` AND q.lesson_id IN ${lessonsInCourses("?2")}` : ""} ORDER BY q.created_at DESC LIMIT 8`,
 			)
-			.bind(userId)
+			.bind(userId, ...(scope ? [JSON.stringify(scope)] : []))
 			.all<{
 				question: string;
 				at_sec: number | null;
@@ -141,7 +151,7 @@ export async function learnerDetail(
 		source: f.source,
 		language: f.watchLocale,
 		newsOptIn: f.newsOptIn,
-		signedIn: !!f.lastSignInAt,
+		signedIn: f.signedIn,
 		createdAt: f.createdAt,
 		lastActive: lastActive(f),
 		minutesWatched: f.minutesWatched,
@@ -176,8 +186,11 @@ export async function learnerDetail(
 					url: `${siteOrigin(env)}/b/${f.booking.slug}`,
 				}
 			: null,
-		/** What they asked the host to focus on, for each booked call. */
-		callNotes: calls.map(({ meetingAt, focus }) => {
+		/**
+		 * What they asked the host to focus on, for each booked call. Calls go with one course, so a
+		 * limited editor has either all of them or no booking at all.
+		 */
+		callNotes: (scope && !f.booking ? [] : calls).map(({ meetingAt, focus }) => {
 			const f = focus as {
 				topics?: string[];
 				teamSize?: string;
@@ -197,17 +210,26 @@ export async function learnerDetail(
 }
 
 growth.get("/learners", requirePermission("learners.view"), async (c) => {
-	const res = await learnerList(c.get("db"), {
-		q: c.req.query("q"),
-		source: c.req.query("source"),
-		lang: c.req.query("lang"),
-		page: Number(c.req.query("page") ?? 1),
-	});
+	const res = await learnerList(
+		c.get("db"),
+		{
+			q: c.req.query("q"),
+			source: c.req.query("source"),
+			lang: c.req.query("lang"),
+			page: Number(c.req.query("page") ?? 1),
+		},
+		courseScope(c.get("session")!.user),
+	);
 	return c.json({ ok: true, ...res });
 });
 
 growth.get("/learners/:id", requirePermission("learners.view"), async (c) => {
-	const detail = await learnerDetail(c.env, c.get("db"), c.req.param("id"));
+	const detail = await learnerDetail(
+		c.env,
+		c.get("db"),
+		c.req.param("id"),
+		courseScope(c.get("session")!.user),
+	);
 	return detail ? c.json({ ok: true, learner: detail }) : apiError(c, 404, "not_found");
 });
 
@@ -264,7 +286,8 @@ const csvResponse = (body: string, name: string) =>
 
 growth.get("/learners.csv", requirePermission("exports.download"), async (c) => {
 	const db = c.get("db");
-	const [facts, list] = await Promise.all([learnerFacts(db), listCourses(db, "en")]);
+	const scope = courseScope(c.get("session")!.user);
+	const [facts, list] = await Promise.all([learnerFacts(db, { scope }), listCourses(db, "en")]);
 	await audit(db, c.get("session")!.user.id, "learners.export", null, { rows: facts.length });
 	return csvResponse(factsCsv(facts, new Map(list.map((x) => [x.id, x.title]))), "learners.csv");
 });
@@ -275,6 +298,9 @@ growth.post("/learners/invite", requirePermission("learners.view"), async (c) =>
 	const role = c.get("session")!.user.role;
 	if (role === "viewer" || role === "support") return apiError(c, 403, "forbidden");
 	const body = (await readJson<{ emails: string; courseId: string }>(c)) ?? {};
+	// Whether it exists or not: an editor limited to some courses doesn't learn about the others.
+	if (body.courseId && !canReachCourse(c.get("session")!.user, String(body.courseId)))
+		return apiError(c, 404, "course_not_found");
 	const emails = [
 		...new Set(
 			String(body.emails ?? "")

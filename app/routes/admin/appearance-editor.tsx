@@ -103,6 +103,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 	const template = new URL(request.url).searchParams.get("template");
 	return {
 		theme,
+		canEditHead: can(session?.user.role, "system.manage"),
 		fonts,
 		startTemplate: template && TEMPLATES.some((t) => t.id === template) ? template : null,
 		name: academy.name,
@@ -1024,12 +1025,21 @@ export default function AppearanceEditor({ loaderData: d }: Route.ComponentProps
 						<Field
 							label="Code in <head>"
 							htmlFor="head"
-							hint="Analytics or verification tags, on learner pages only."
+							hint={
+								d.canEditHead
+									? "Analytics or verification tags, on learner pages only."
+									: "Only the Owner can change this code, because it runs for everyone who opens the site."
+							}
 						>
 							<textarea
 								id="head"
 								spellCheck={false}
-								className={cn(textareaClass, "min-h-24 font-mono text-xs")}
+								className={cn(
+									textareaClass,
+									"min-h-24 font-mono text-xs",
+									!d.canEditHead && "bg-zinc-50 text-muted-foreground",
+								)}
+								readOnly={!d.canEditHead}
 								value={theme.head}
 								placeholder="<!-- Analytics or verification tags -->"
 								onChange={(e) => set("head", e.target.value)}

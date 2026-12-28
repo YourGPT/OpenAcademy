@@ -5,6 +5,7 @@
 import { eq, sql } from "drizzle-orm";
 import { events, users } from "../../db/schema";
 import { type Db, readTogether } from "../db";
+import { callsInCourses, inCourses, learnersOfCourses, lessonsInCourses } from "./learners";
 
 /** Events sent to connected tools, in the order the admin lists them. */
 export const TRACKED_EVENTS = {
@@ -80,12 +81,22 @@ function pctChange(now: number, before: number): number | null {
 	return Math.round(((now - before) / before) * 100);
 }
 
-/** Everything the Overview shows for the last `days` days. */
-export async function overview(db: Db, days: number, now = Date.now()) {
+/**
+ * Everything the Overview shows for the last `days` days. With a `scope`, the numbers are about
+ * those courses only.
+ */
+export async function overview(db: Db, days: number, scope: string[] | null, now = Date.now()) {
 	const from = now - days * DAY;
 	const prevFrom = from - days * DAY;
+	const list = scope ? [JSON.stringify(scope)] : [];
+	/** Adds a condition for the editor's courses, or nothing when there's no limit. */
+	const only = (condition: string) => (scope ? ` AND ${condition}` : "");
+	// Some events name the lesson only, such as a question to the tutor.
+	const eventsOfCourses = (table: string, at: string) =>
+		`(${inCourses(`${table}.course_id`, at)} OR ${table}.lesson_id IN ${lessonsInCourses(at)})`;
+	const questionsOfCourses = (at: string) => only(`lesson_id IN ${lessonsInCourses(at)}`);
 
-	const activeSql = `SELECT COUNT(DISTINCT e.user_id) AS n FROM events e JOIN users u ON u.id = e.user_id AND u.role IS NULL WHERE e.created_at >= ?1 AND e.created_at < ?2`;
+	const activeSql = `SELECT COUNT(DISTINCT e.user_id) AS n FROM events e JOIN users u ON u.id = e.user_id AND u.role IS NULL WHERE e.created_at >= ?1 AND e.created_at < ?2${only(eventsOfCourses("e", "?3"))}`;
 	type Count = { n: number };
 	type Finish = { user_id: string; course_id: string };
 	const [
@@ -125,50 +136,64 @@ export async function overview(db: Db, days: number, now = Date.now()) {
 		]
 	>(
 		db,
-		[activeSql, from, now],
-		[activeSql, prevFrom, from],
+		[activeSql, from, now, ...list],
+		[activeSql, prevFrom, from, ...list],
 		[
-			"SELECT COUNT(*) AS n FROM events WHERE type = 'video_halfway' AND created_at >= ?1",
+			`SELECT COUNT(*) AS n FROM events WHERE type = 'video_halfway' AND created_at >= ?1${only(inCourses("course_id", "?2"))}`,
 			from,
+			...list,
 		],
 		[
-			"SELECT COUNT(*) AS n FROM events WHERE type = 'video_halfway' AND created_at >= ?1 AND created_at < ?2",
+			`SELECT COUNT(*) AS n FROM events WHERE type = 'video_halfway' AND created_at >= ?1 AND created_at < ?2${only(inCourses("course_id", "?3"))}`,
 			prevFrom,
 			from,
+			...list,
 		],
-		["SELECT COUNT(*) AS n FROM tutor_questions WHERE created_at >= ?1", from],
-		["SELECT COUNT(*) AS n FROM users WHERE role IS NULL"],
 		[
-			"SELECT DISTINCT user_id, course_id FROM events WHERE type = 'course_started' AND created_at >= ?1 AND user_id IS NOT NULL",
+			`SELECT COUNT(*) AS n FROM tutor_questions WHERE created_at >= ?1${questionsOfCourses("?2")}`,
 			from,
+			...list,
+		],
+		[
+			`SELECT COUNT(*) AS n FROM users WHERE role IS NULL${only(`id IN ${learnersOfCourses("?1")}`)}`,
+			...list,
+		],
+		[
+			`SELECT DISTINCT user_id, course_id FROM events WHERE type = 'course_started' AND created_at >= ?1 AND user_id IS NOT NULL${only(inCourses("course_id", "?2"))}`,
+			from,
+			...list,
 		],
 		[
 			"SELECT DISTINCT user_id, course_id FROM events WHERE type = 'course_completed' AND user_id IS NOT NULL",
 		],
 		// Videos watched per day (past halfway).
 		[
-			"SELECT strftime('%Y-%m-%d', created_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM events WHERE type = 'video_halfway' AND created_at >= ?1 GROUP BY day",
+			`SELECT strftime('%Y-%m-%d', created_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM events WHERE type = 'video_halfway' AND created_at >= ?1${only(inCourses("course_id", "?2"))} GROUP BY day`,
 			from,
+			...list,
 		],
 		// Learners by the language they watched in.
 		[
 			`SELECT p.locale AS locale, COUNT(DISTINCT p.user_id) AS n FROM progress p JOIN users u ON u.id = p.user_id AND u.role IS NULL
-			 WHERE p.updated_at >= ?1 AND p.locale IS NOT NULL GROUP BY p.locale ORDER BY n DESC`,
+			 WHERE p.updated_at >= ?1 AND p.locale IS NOT NULL${only(`p.lesson_id IN ${lessonsInCourses("?2")}`)} GROUP BY p.locale ORDER BY n DESC`,
 			from,
+			...list,
 		],
 		// Booked calls: personal links made in the period.
 		[
 			`SELECT COUNT(*) AS bookings, SUM(CASE WHEN opened_at IS NOT NULL THEN 1 ELSE 0 END) AS opened,
 			 SUM(CASE WHEN cancel_clicked_at IS NOT NULL THEN 1 ELSE 0 END) AS cancelled
-			 FROM share_links WHERE kind = 'personal' AND created_at >= ?1`,
+			 FROM share_links WHERE kind = 'personal' AND created_at >= ?1${only(callsInCourses("?2"))}`,
 			from,
+			...list,
 		],
-		[CALL_STATS, from],
+		[callStatsSql(only(callsInCourses("?2")), questionsOfCourses("?2")), from, ...list],
 		// Top questions to the tutor.
 		[
 			`SELECT MIN(question) AS question, COUNT(*) AS n, MAX(lesson_id) AS lesson_id, MAX(chapter_id) AS chapter_id
-			 FROM tutor_questions WHERE created_at >= ?1 GROUP BY lower(trim(question)) ORDER BY n DESC LIMIT 5`,
+			 FROM tutor_questions WHERE created_at >= ?1${questionsOfCourses("?2")} GROUP BY lower(trim(question)) ORDER BY n DESC LIMIT 5`,
 			from,
+			...list,
 		],
 	);
 
@@ -216,11 +241,14 @@ interface CallStats {
 	askedTutor: number;
 }
 
-/** Of the calls booked since ?1: who watched every primer video, and who asked the tutor. */
-const CALL_STATS = `
+/**
+ * Of the calls booked since ?1: who watched every primer video, and who asked the tutor. The
+ * conditions limit the calls and the questions to an editor's courses.
+ */
+const callStatsSql = (callsOnly = "", questionsOnly = "") => `
 	WITH calls AS (
 		SELECT user_id FROM share_links
-		WHERE kind = 'personal' AND created_at >= ?1 AND user_id IS NOT NULL
+		WHERE kind = 'personal' AND created_at >= ?1 AND user_id IS NOT NULL${callsOnly}
 	), primer AS (
 		SELECT id FROM lessons WHERE status = 'published'
 		AND course_id = (SELECT json_extract(value, '$.courseId') FROM settings WHERE key = 'beforeCall')
@@ -232,10 +260,10 @@ const CALL_STATS = `
 		(SELECT COUNT(*) FROM calls JOIN watched ON watched.user_id = calls.user_id
 		 WHERE watched.n >= (SELECT COUNT(*) FROM primer)) AS watchedAll,
 		(SELECT COUNT(DISTINCT user_id) FROM tutor_questions
-		 WHERE user_id IN (SELECT user_id FROM calls)) AS askedTutor`;
+		 WHERE user_id IN (SELECT user_id FROM calls)${questionsOnly}) AS askedTutor`;
 
 export async function callStats(db: Db, from: number): Promise<CallStats> {
-	const [[stats]] = await readTogether<[CallStats[]]>(db, [CALL_STATS, from]);
+	const [[stats]] = await readTogether<[CallStats[]]>(db, [callStatsSql(), from]);
 	return stats;
 }
 

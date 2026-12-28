@@ -3,9 +3,10 @@
  * Editors may change content; Owners and Admins everything here.
  */
 
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, notExists } from "drizzle-orm";
 import { Hono } from "hono";
 import {
+	certificates,
 	chapters,
 	chapterTranslations,
 	courses,
@@ -26,6 +27,7 @@ import { getSetting, setSetting } from "../lib/settings";
 import { cleanCues } from "../lib/vtt";
 import { audit } from "../services/accounts";
 import { captionProgress, queueCaptions, readCaptions, saveCaptions } from "../services/captions";
+import { issuedCount } from "../services/certificates";
 import { announceVideo, uploadReady, uploadRejected } from "../services/email-events";
 import { refreshAllPages } from "../services/pages";
 import {
@@ -200,7 +202,15 @@ content.delete("/courses/:id", requirePermission("courses.edit"), async (c) => {
 		.where(eq(lessons.courseId, id))
 		.all();
 	if (count.length) return apiError(c, 409, "course_has_videos");
-	await db.delete(courses).where(eq(courses.id, id));
+	// Certificates go with their course, and their public links with them. The check is part of the
+	// delete, so one issued at this moment counts too.
+	const issued = db
+		.select({ id: certificates.id })
+		.from(certificates)
+		.where(eq(certificates.courseId, id));
+	await db.delete(courses).where(and(eq(courses.id, id), notExists(issued)));
+	const kept = await issuedCount(db, id);
+	if (kept) return apiError(c, 409, "course_has_certificates", { certificates: kept });
 	await audit(db, c.get("session")!.user.id, "course.delete", id);
 	return c.json({ ok: true });
 });

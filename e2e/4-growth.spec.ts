@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import { type APIRequestContext, type BrowserContext, expect, test } from "@playwright/test";
-import { open, reload } from "./helpers";
+import { open, reload, watchLesson } from "./helpers";
 
 // Runs after 2-learning.spec.ts, which publishes "Getting started" with one video.
 
@@ -90,11 +90,7 @@ test("an audience reaches an n8n webhook through the hourly job queue", async ({
 	).courseId;
 	const detail = await (await admin.request.get(`/api/admin/courses/${courseId}/exam`)).json();
 	const lessonId = detail.lessons[0].id as string;
-	const watched = await learner.request.post("/api/progress", {
-		data: { lessonId, positionSec: 30, watchedSec: 30, durationSec: 30 },
-		headers: baseHeaders(),
-	});
-	expect(watched.ok()).toBe(true);
+	await watchLesson(learner.request, lessonId, 30);
 
 	const page = await admin.newPage();
 	await open(page, "/admin/audiences");
@@ -241,11 +237,7 @@ test("a booked call gets a personal pre-call page that tracks watching without s
 	).courseId;
 	const lessonId = (await (await admin.request.get(`/api/admin/courses/${courseId}/exam`)).json())
 		.lessons[0].id;
-	const saved = await invitee.request.post("/api/progress", {
-		data: { lessonId, positionSec: 30, watchedSec: 30, durationSec: 30 },
-		headers: baseHeaders(),
-	});
-	expect(saved.ok()).toBe(true);
+	await watchLesson(invitee.request, lessonId, 30);
 	await reload(page);
 	await expect(page.getByText("1 of 1 watched")).toBeVisible();
 

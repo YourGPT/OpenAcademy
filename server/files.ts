@@ -1,14 +1,15 @@
 /**
  * Public files from R2: the academy's logo, the asset library, and certificate files (PDF, image for
- * posts, preview).
- * Mounted at /files by the Worker.
+ * posts, preview). Mounted at /files by the Worker. Course media is at /media, with signed links.
  */
 import { eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { certificates } from "../db/schema";
 import { getDb } from "./db";
 import type { AppEnv } from "./env";
-import { serveObject } from "./lib/media";
+import { ASSET_TYPES } from "./lib/asset-model";
+import { contentTypeFor } from "./lib/folder";
+import { mediaPolicy, serveObject, verifyMediaSignature } from "./lib/media";
 import { ensureFiles, normalizeCertificateId, previewKeyFor } from "./services/certificates";
 
 export const files = new Hono<{ Bindings: AppEnv }>();
@@ -35,10 +36,16 @@ async function serveUpload(c: Context<{ Bindings: AppEnv }>, key: string): Promi
 			// The current version's address can be kept for good. Any other must notice a replacement.
 			return c.req.query("v") === customMetadata.version ? FOREVER : "public, max-age=300";
 		},
+		// The library's files have no name in their key, or an old one after a replacement. The
+		// Worker read their type from the file itself, so it's one of the library's own.
+		({ customMetadata, httpMetadata }) => {
+			if (!customMetadata?.version) return contentTypeFor(key);
+			const type = httpMetadata?.contentType ?? "";
+			return Object.hasOwn(ASSET_TYPES, type) ? type : contentTypeFor(key);
+		},
 	);
 	const { headers } = response;
 	const type = headers.get("content-type") ?? "";
-	headers.set("x-content-type-options", "nosniff");
 	// Also with a 304: the browser takes its headers for the copy it kept.
 	if (type === "image/svg+xml") headers.set("content-security-policy", SVG_POLICY);
 	// Code components run in a sandbox without an origin, and fonts need permission to load there.
@@ -89,5 +96,35 @@ files.get("/certificates/:id/:file", async (c) => {
 		);
 		return new Response(response.body, { status: response.status, headers });
 	}
+	return response;
+});
+
+/** Course media from R2, with range requests for seeking. Links are signed by the pages. */
+export const media = new Hono<{ Bindings: AppEnv }>();
+
+media.get("/*", async (c) => {
+	const key = decodeURIComponent(new URL(c.req.url).pathname.slice("/media/".length));
+	const db = getDb(c.env.DB);
+	if (!key.startsWith("uploads/") || key.includes("..")) return c.notFound();
+	if (
+		!(await verifyMediaSignature(
+			c.env,
+			db,
+			key,
+			c.req.query("e") ?? null,
+			c.req.query("s") ?? null,
+		))
+	) {
+		return c.text("This link has expired. Reload the page.", 403);
+	}
+	// Captions can be edited in place, so browsers ask each time whether they changed.
+	const response = await serveObject(
+		c.env.FILES,
+		key,
+		c.req.raw,
+		key.endsWith(".vtt") ? "private, no-cache" : undefined,
+	);
+	const type = response.headers.get("content-type") ?? "";
+	response.headers.set("content-security-policy", mediaPolicy(type));
 	return response;
 });

@@ -251,6 +251,7 @@ id,question,answer_a,answer_b,answer_c,answer_d,correct,why,lesson,chapter
 - The exam unlocks when every published lesson is watched to 90%, and is offered in a language only when every question has it.
 - Learners who pass get a certificate with a random ID like `YGA-7K3M-92QD`. The ID is stored in D1, and looking it up is the proof. They can fix their name for 7 days, download the PDF and a 3508 × 2480 image, add it to their LinkedIn profile, and share it on LinkedIn, X or Facebook.
 - `/verify/YGA-…` is public: valid, expired, revoked (red) or unknown. Revoking keeps the record and emails the learner.
+- A course that has issued certificates can't be deleted, because they'd be deleted with it. Hide it instead: they stay valid.
 
 **Designs.** Four built-in templates (Classic, Modern, Badge, Minimal) or your own artwork with the fields dragged into place, in five colors, landscape or portrait, with your text in each language and up to two signatures. One design for every course, and any course can have its own. The Worker draws every certificate (Satori, then resvg for the image, then pdf-lib for the PDF) on first request and keeps the files in R2. Developers can add templates in code; see [certificates/README.md](certificates/README.md).
 
@@ -280,7 +281,7 @@ Give an audience a webhook URL (any tool that takes JSON, an n8n Webhook node, a
 
 ## Appearance, pages and components
 
-**Appearance** (Settings › Appearance) starts from a template: **Classic** (light, neutral), **Editorial** (warm, serif headings, centered header, dark footer) or **Studio** (dark, video first). The editor changes the site name, tagline, logo, dark logo and favicon; the colors (five themes, light, warm, dark or following the visitor's device), corners and fonts; the header (layout, sticky, announcement bar, search, language switcher, sign-in, a button); the footer (one line or columns, links, social links, "Powered by YourGPT"); the home page's sections; the header menu; custom CSS and code for `<head>`. Texts are written per language. The preview on the right is the real site with your unsaved changes on top, at desktop, tablet or phone width. Switching templates keeps your logo, menus, pages and translations. The published theme is cached in KV, so a change can take up to a minute to reach every region; Export and Import move a theme between academies as a JSON file.
+**Appearance** (Settings › Appearance) starts from a template: **Classic** (light, neutral), **Editorial** (warm, serif headings, centered header, dark footer) or **Studio** (dark, video first). The editor changes the site name, tagline, logo, dark logo and favicon; the colors (five themes, light, warm, dark or following the visitor's device), corners and fonts; the header (layout, sticky, announcement bar, search, language switcher, sign-in, a button); the footer (one line or columns, links, social links, "Powered by YourGPT"); the home page's sections; the header menu; custom CSS and code for `<head>` (only the Owner can change that code: it runs for everyone who opens the site). Texts are written per language. The preview on the right is the real site with your unsaved changes on top, at desktop, tablet or phone width. Switching templates keeps your logo, menus, pages and translations. The published theme is cached in KV, so a change can take up to a minute to reach every region; Export and Import move a theme between academies as a JSON file; its `<head>` code is taken over only when the Owner imports it.
 
 **Templates from the repo:** add a folder to `themes/` with a `theme.json` (see `themes/README.md` and the example `themes/midnight/`), and it shows up next to the built-in three after the next deploy.
 
@@ -366,7 +367,7 @@ The server speaks MCP 2026-07-28, 2025-11-25 and 2025-06-18. To add an operation
 | Support | Learners, tutor questions and certificates                     |
 | Viewer  | Reports and exports. Can't change anything.                    |
 
-Learners have no role and can't open the admin. Invite team members in Settings › Team members: they get an email with a sign-in link (valid 7 days) and their role when they sign in with that address. Editors can be limited to some courses; the API checks it on every course, video, upload, translation and exam change. Team activity lists what the team changed.
+Learners have no role and can't open the admin. Invite team members in Settings › Team members: they get an email with a sign-in link (valid 7 days) and their role when they sign in with that address. Editors can be limited to some courses; the API checks it on every course, video, upload, translation and exam change. They see only the learners and certificates of their courses, and of a learner only what's about those courses. A booked call goes with the course on the "Before your call" page. Team activity lists what the team changed.
 
 ## Local development
 
