@@ -126,7 +126,7 @@ export function CourseCards({
 					to={path(`/courses/${c.slug}`)}
 					className="flex flex-col overflow-hidden rounded-[14px] border bg-card text-foreground no-underline shadow-[0_1px_2px_rgba(0,0,0,0.05)] hover:shadow-md"
 				>
-					{/* The first lesson's poster, or the course's mark on a plain band. */}
+					{/* The course's cover, or its first lesson's, or the course's mark on a plain band. */}
 					<span
 						className="relative flex h-[148px] items-center justify-center bg-zinc-100 bg-cover bg-center"
 						style={c.posterUrl ? { backgroundImage: `url(${c.posterUrl})` } : undefined}

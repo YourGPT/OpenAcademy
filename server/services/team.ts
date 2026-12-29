@@ -329,6 +329,8 @@ const ACTION_TEXT: Record<string, string> = {
 	"course.create": "created a course",
 	"course.update": "edited a course",
 	"course.delete": "deleted a course",
+	"course.cover": "changed a course's cover",
+	"course.cover_remove": "removed a course's cover",
 	"lesson.publish": "changed a video's status",
 	"lesson.update": "edited a video",
 	"lesson.delete": "deleted a video",

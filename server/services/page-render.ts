@@ -79,8 +79,13 @@ export async function courseCards(
 	const withExam = new Set(examRows.map((e) => e.courseId));
 	return Promise.all(
 		list.map(async (c) => {
-			const detail = c.firstLessonSlug ? await getCourse(db, { id: c.id }, locale) : null;
-			const first = detail?.lessons.find((l) => l.slug === c.firstLessonSlug);
+			// The course's own cover, or its first video's.
+			let cover = c.coverKey;
+			if (!cover && c.firstLessonSlug) {
+				const detail = await getCourse(db, { id: c.id }, locale);
+				const first = detail?.lessons.find((l) => l.slug === c.firstLessonSlug);
+				cover = first?.posterKey ?? null;
+			}
 			return {
 				id: c.id,
 				slug: c.slug,
@@ -92,7 +97,7 @@ export async function courseCards(
 				durationSec: c.durationSec,
 				languages: c.languages.map((l) => l.code).filter((code) => locales.includes(code)),
 				first: c.firstLessonSlug,
-				posterUrl: first?.posterKey ? await signMediaUrl(env, db, first.posterKey) : null,
+				posterUrl: cover ? await signMediaUrl(env, db, cover) : null,
 				hasExam: withExam.has(c.id),
 			};
 		}),

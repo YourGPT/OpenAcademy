@@ -29,6 +29,7 @@ import { audit } from "../services/accounts";
 import { captionProgress, queueCaptions, readCaptions, saveCaptions } from "../services/captions";
 import { issuedCount } from "../services/certificates";
 import { freeCourseSlug, keepOldAddress } from "../services/course-address";
+import { setCourseCover } from "../services/course-cover";
 import { announceVideo, uploadReady, uploadRejected } from "../services/email-events";
 import { refreshAllPages } from "../services/pages";
 import { abortUnfinished, isPlayed } from "../services/upload-cleanup";
@@ -56,6 +57,7 @@ import {
 	startFile,
 	type VideoFileKind,
 } from "../services/video-files";
+import { answer, sentFile } from "./assets";
 import { allCourses, courseParam, lessonParam, uploadParam } from "./course-scope";
 import { apiError, type HonoEnv, readJson, requirePermission } from "./types";
 
@@ -210,11 +212,32 @@ content.delete("/courses/:id", requirePermission("courses.edit"), async (c) => {
 		.select({ id: certificates.id })
 		.from(certificates)
 		.where(eq(certificates.courseId, id));
-	await db.delete(courses).where(and(eq(courses.id, id), notExists(issued)));
+	const [deleted] = await db
+		.delete(courses)
+		.where(and(eq(courses.id, id), notExists(issued)))
+		.returning({ coverKey: courses.coverKey });
 	const kept = await issuedCount(db, id);
 	if (kept) return apiError(c, 409, "course_has_certificates", { certificates: kept });
+	if (deleted?.coverKey) await c.env.FILES.delete(deleted.coverKey);
 	await audit(db, c.get("session")!.user.id, "course.delete", id);
 	return c.json({ ok: true });
+});
+
+/** The course's cover, as form data. */
+content.put("/courses/:id/cover", requirePermission("courses.edit"), (c) =>
+	answer(c, async () => {
+		const { bytes } = await sentFile(c);
+		const actor = c.get("session")!.user.id;
+		return (await setCourseCover(c.env, c.get("db"), c.req.param("id"), bytes, actor))
+			? {}
+			: null;
+	}),
+);
+
+content.delete("/courses/:id/cover", requirePermission("courses.edit"), async (c) => {
+	const actor = c.get("session")!.user.id;
+	const found = await setCourseCover(c.env, c.get("db"), c.req.param("id"), null, actor);
+	return found ? c.json({ ok: true }) : apiError(c, 404, "not_found");
 });
 
 /** New order of a course's videos, top to bottom as shown. */

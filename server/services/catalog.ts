@@ -60,6 +60,7 @@ export interface CourseSummary {
 	/** Languages with audio (or the original) in every published lesson, and in some. */
 	languages: { code: string; every: boolean }[];
 	firstLessonSlug: string | null;
+	coverKey: string | null;
 	translatedLocales: string[];
 }
 
@@ -161,6 +162,7 @@ export async function listCourses(
 				.sort((a, b) => b[1] - a[1])
 				.map(([code, n]) => ({ code, every: n === published.length })),
 			firstLessonSlug: ordered[0]?.slug ?? null,
+			coverKey: c.coverKey,
 			translatedLocales: tr
 				.filter((x) => x.courseId === c.id && x.title)
 				.map((x) => x.locale),

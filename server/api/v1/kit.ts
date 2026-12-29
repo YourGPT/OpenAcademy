@@ -127,7 +127,10 @@ export function paging(input: Record<string, any>, total: number): Pagination {
 	};
 }
 
-export function pageOf<T>(rows: T[], input: Record<string, any>): Result {
+export function pageOf<T>(
+	rows: T[],
+	input: Record<string, any>,
+): { data: T[]; pagination: Pagination } {
 	const p = paging(input, rows.length);
 	return { data: rows.slice((p.page - 1) * p.perPage, p.page * p.perPage), pagination: p };
 }
