@@ -2,7 +2,11 @@
 
 This project uses [semantic versioning](https://semver.org). The admin's Settings › System page checks GitHub releases for a newer version.
 
-## 1.3.0 (unreleased): video delivery
+## 1.3.1
+
+- The home page says "Ask, and keep learning."
+
+## 1.3.0: video delivery
 
 - Settings › System › Video delivery: R2 (the default) or Cloudflare Stream. Stream needs `STREAM_API_TOKEN` and a "Check Stream", which finds the account and makes the key that signs playback tokens. The key is never exported.
 - With Stream chosen, a queue job copies each published video from R2 to Stream: Stream fetches a signed link, and a check job follows the copy until it's ready (hourly as a backstop). The R2 copy stays. "Send existing videos to Stream" copies the rest, and failed copies again.

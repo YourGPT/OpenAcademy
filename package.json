@@ -1,6 +1,6 @@
 {
 	"name": "yourgpt-academy",
-	"version": "1.3.0",
+	"version": "1.3.1",
 	"private": true,
 	"description": "An open-source video academy with an AI tutor beside every lesson. Runs on your own Cloudflare account.",
 	"license": "MIT",
