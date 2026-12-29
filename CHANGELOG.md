@@ -98,6 +98,13 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - `list_assets`, `upload_asset` and `delete_asset` in the API and MCP. A file can be sent as SVG code or Base64, or copied from a public https address. `update_appearance` takes `headingFont` and `bodyFont`.
 - Table `assets` (migration `0012`).
 
+### Course covers
+
+- A course can have its own cover: upload, replace or remove it on the course's Details tab. It shows on the course's card, on My learning, at the top of the course page, and as the picture of links shared to the course. Without one, cards show the first video's cover as before ([#27](https://github.com/YourGPT/OpenAcademy/issues/27)).
+- WebP, PNG or JPG. The browser makes a large picture smaller before it's sent, and it needs no R2 API token.
+- `update_course` in the API and MCP takes `coverUrl`: a public https address to copy the picture from, or a file in the asset library. `get_course` and `list_courses` return it.
+- The old file is deleted when a cover is replaced or removed, or its course is deleted.
+
 ### Fixes from the hands-on test
 
 - "Invited people only" now lets in only people invited under Learners, guests with a booked call, and the team. Before, anyone who signed in could watch. **After updating, everyone else is asked to get an invite if this setting is on.** People already invited or booked keep their access (column `users.invited_at`, migration `0011`).

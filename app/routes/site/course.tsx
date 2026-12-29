@@ -1,6 +1,7 @@
 import { isLocale, type Locale, localeName } from "@locales/index";
 import { getAppContext } from "@server/context";
 import { siteOrigin } from "@server/env";
+import { signMediaUrl } from "@server/lib/media";
 import { can } from "@server/lib/permissions";
 import { getSetting } from "@server/lib/settings";
 import { getCourse, lessonProgress, resolveLanguages } from "@server/services/catalog";
@@ -65,10 +66,13 @@ export async function loader({ params, context, request }: Route.LoaderArgs) {
 	});
 	const resume =
 		rows.find((r) => r.positionSec > 0) ?? rows.find((r) => !r.done) ?? rows[0] ?? null;
-	const [state, exam] = await Promise.all([
+	const { coverKey } = detail.course;
+	const [state, exam, coverUrl] = await Promise.all([
 		examState(db, detail.course.id, session?.user.id ?? null),
 		getExam(db, detail.course.id),
+		coverKey ? signMediaUrl(env, db, coverKey) : null,
 	]);
+	const origin = siteOrigin(env, request);
 	const codes = new Map<string, { audio: number; captions: number }>();
 	for (const l of lessons) {
 		for (const code of new Set([l.originalLocale, ...l.languages.audio])) {
@@ -94,6 +98,7 @@ export async function loader({ params, context, request }: Route.LoaderArgs) {
 			description: detail.description,
 			visibility: detail.course.visibility,
 			originalLocale: detail.course.originalLocale,
+			coverUrl,
 		},
 		lessons: rows,
 		resume,
@@ -103,7 +108,8 @@ export async function loader({ params, context, request }: Route.LoaderArgs) {
 		languages: [...codes.entries()]
 			.filter(([code]) => (site.locales as string[]).includes(code))
 			.map(([code, n]) => ({ code, ...n })),
-		url: `${siteOrigin(env, request)}${localizedPath(`/courses/${detail.course.slug}`, locale, site.defaultLocale)}`,
+		url: `${origin}${localizedPath(`/courses/${detail.course.slug}`, locale, site.defaultLocale)}`,
+		shareImage: coverUrl ? `${origin}${coverUrl}` : null,
 		exam: {
 			status: state.status,
 			watched: state.watched,
@@ -127,6 +133,12 @@ export function meta({ loaderData: d }: Route.MetaArgs) {
 		{ property: "og:title", content: d.course.title },
 		{ property: "og:description", content: description },
 		{ property: "og:url", content: d.url },
+		...(d.shareImage
+			? [
+					{ property: "og:image", content: d.shareImage },
+					{ name: "twitter:card", content: "summary_large_image" },
+				]
+			: []),
 		...(d.course.visibility !== "public" ? [{ name: "robots", content: "noindex" }] : []),
 		{
 			"script:ld+json": {
@@ -136,6 +148,7 @@ export function meta({ loaderData: d }: Route.MetaArgs) {
 				description,
 				inLanguage: d.course.originalLocale,
 				url: d.url,
+				image: d.shareImage ?? undefined,
 				hasCourseInstance: { "@type": "CourseInstance", courseMode: "online" },
 			},
 		},
@@ -148,6 +161,7 @@ export default function CoursePage({ loaderData: d }: Route.ComponentProps) {
 	const { site } = useRootData();
 	const path = (p: string) => localizedPath(p, locale, site.defaultLocale);
 	const pct = d.lessons.length ? Math.round((d.watched / d.lessons.length) * 100) : 0;
+	const resuming = d.started ? d.resume : null;
 	const resumeHref = d.resume ? path(`/courses/${d.course.slug}/${d.resume.slug}`) : null;
 
 	return (
@@ -214,27 +228,38 @@ export default function CoursePage({ loaderData: d }: Route.ComponentProps) {
 							</div>
 						) : null}
 					</div>
-					{d.started && d.resume ? (
-						<Link
-							to={resumeHref!}
-							className="flex flex-[1_1_320px] flex-col gap-3 rounded-xl border p-5 text-foreground no-underline hover:bg-zinc-50"
-						>
-							<span className="text-xs text-muted-foreground">
-								{d.resume.positionSec
-									? `${t("course.continue")} · ${formatTime(d.resume.positionSec)}`
-									: t("course.next")}
-							</span>
-							<span className="font-semibold">{d.resume.title}</span>
-							<span className="h-1.5 overflow-hidden rounded-full bg-zinc-100">
-								<span
-									className="block h-full rounded-full bg-zinc-900"
-									style={{ width: `${pct}%` }}
+					{d.course.coverUrl || resuming ? (
+						<div className="flex flex-[1_1_320px] flex-col gap-4">
+							{d.course.coverUrl ? (
+								<img
+									src={d.course.coverUrl}
+									alt=""
+									className="aspect-video w-full rounded-xl border object-cover"
 								/>
-							</span>
-							<span className="text-xs text-muted-foreground">
-								{t("course.progress", { percent: pct })}
-							</span>
-						</Link>
+							) : null}
+							{resuming ? (
+								<Link
+									to={resumeHref!}
+									className="flex flex-col gap-3 rounded-xl border p-5 text-foreground no-underline hover:bg-zinc-50"
+								>
+									<span className="text-xs text-muted-foreground">
+										{resuming.positionSec
+											? `${t("course.continue")} · ${formatTime(resuming.positionSec)}`
+											: t("course.next")}
+									</span>
+									<span className="font-semibold">{resuming.title}</span>
+									<span className="h-1.5 overflow-hidden rounded-full bg-zinc-100">
+										<span
+											className="block h-full rounded-full bg-zinc-900"
+											style={{ width: `${pct}%` }}
+										/>
+									</span>
+									<span className="text-xs text-muted-foreground">
+										{t("course.progress", { percent: pct })}
+									</span>
+								</Link>
+							) : null}
+						</div>
 					) : null}
 				</section>
 

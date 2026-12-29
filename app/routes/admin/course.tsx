@@ -31,6 +31,7 @@ import {
 	STATUS_TONE,
 	VISIBILITY,
 } from "@/components/admin/bits";
+import { CourseCover } from "@/components/admin/course-cover";
 import { AdminHeader } from "@/components/admin/shell";
 import {
 	Dialog,
@@ -68,7 +69,9 @@ export async function loader({ params, context }: Route.LoaderArgs) {
 		),
 	);
 	const original = detail.translations.find((t) => t.locale === detail.course.originalLocale);
-	const [learners, withoutSpeech, certificates] = await Promise.all([
+	const { coverKey } = detail.course;
+	const [coverUrl, learners, withoutSpeech, certificates] = await Promise.all([
+		coverKey ? signMediaUrl(env, db, coverKey) : null,
 		courseLearners(db, params.courseId),
 		lessonsWithoutSpeech(db),
 		issuedCount(db, params.courseId),
@@ -79,6 +82,7 @@ export async function loader({ params, context }: Route.LoaderArgs) {
 		lessons: detail.lessons,
 		withoutSpeech,
 		posters,
+		coverUrl,
 		details: {
 			title: original?.title ?? detail.title,
 			label: original?.label ?? "",
@@ -124,7 +128,9 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 	const [titleError, setTitleError] = useState(false);
 	const titleRef = useRef<HTMLInputElement>(null);
 	useEffect(() => setOrder(d.lessons.map((l) => l.id)), [d.lessons]);
-	useEffect(() => setDetails(d.details), [d.details]);
+	// Only when they changed on the server, so a new cover doesn't undo what's being typed.
+	const savedDetails = JSON.stringify(d.details);
+	useEffect(() => setDetails(JSON.parse(savedDetails)), [savedDetails]);
 
 	const lessons = order.map((id) => d.lessons.find((l) => l.id === id)!).filter(Boolean);
 	const published = d.lessons.filter((l) => l.status === "published");
@@ -770,129 +776,150 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 				) : null}
 
 				{tab === "Details" ? (
-					<form onSubmit={saveDetails} className="flex max-w-2xl flex-col gap-4">
-						<label className="flex flex-col gap-1.5">
-							<span className="font-medium">Course title</span>
-							<Input
-								ref={titleRef}
-								value={details.title}
-								maxLength={120}
-								aria-invalid={titleError || undefined}
-								aria-describedby={titleError ? "course-title-error" : undefined}
-								onChange={(e) => {
-									setDetails({ ...details, title: e.target.value });
-									if (e.target.value.trim()) setTitleError(false);
-								}}
-							/>
-							{titleError ? (
-								<span id="course-title-error" className="text-[13px] text-red-700">
-									Give the course a title.
-								</span>
-							) : null}
-						</label>
-						<label className="flex flex-col gap-1.5">
-							<span className="font-medium">Label</span>
-							<Input
-								value={details.label ?? ""}
-								maxLength={40}
-								placeholder="Start here"
-								onChange={(e) => setDetails({ ...details, label: e.target.value })}
-							/>
-							<span className="text-xs text-muted-foreground">
-								A short tag on the course card.
-							</span>
-						</label>
-						<label className="flex flex-col gap-1.5">
-							<span className="font-medium">Summary</span>
-							<Input
-								value={details.summary ?? ""}
-								maxLength={300}
-								onChange={(e) =>
-									setDetails({ ...details, summary: e.target.value })
-								}
-							/>
-							<span className="text-xs text-muted-foreground">
-								One line for course cards and search results.
-							</span>
-						</label>
-						<label className="flex flex-col gap-1.5">
-							<span className="font-medium">Description</span>
-							<Textarea
-								rows={4}
-								value={details.description ?? ""}
-								onChange={(e) =>
-									setDetails({ ...details, description: e.target.value })
-								}
-							/>
-						</label>
-						<p className="m-0 text-xs text-muted-foreground">
-							These are in {localeName(original as Locale)}, the course's original
-							language. Translate them in{" "}
-							<Link to="/admin/languages" className="font-medium text-foreground">
-								Languages
-							</Link>
-							.
-						</p>
-						<div className="flex flex-wrap items-center gap-2">
-							<button type="submit" className={buttonClass.primary} disabled={saving}>
-								Save details
-							</button>
-							<button
-								type="button"
-								className={cn(buttonClass.ghost, "text-red-700")}
-								onClick={deleteCourse}
-								disabled={d.lessons.length > 0 || d.certificates > 0}
-								aria-describedby={
-									d.lessons.length || d.certificates
-										? "delete-course-hint"
-										: undefined
-								}
-							>
-								Delete course
-							</button>
-							{d.certificates ? (
-								<span
-									id="delete-course-hint"
-									className="text-[13px] text-muted-foreground"
-								>
-									{d.certificates === 1
-										? "A learner has a certificate"
-										: `${d.certificates.toLocaleString("en")} learners have certificates`}{" "}
-									from this course, so it can't be deleted.{" "}
-									{d.course.visibility === "hidden" ? (
-										"It's hidden, and the certificates stay valid."
-									) : (
-										<>
-											Set it to Hidden in{" "}
-											<button
-												type="button"
-												className="font-medium text-foreground underline underline-offset-2"
-												onClick={() => setTab("Videos")}
-											>
-												Videos
-											</button>{" "}
-											instead: the certificates stay valid.
-										</>
-									)}
-								</span>
-							) : d.lessons.length ? (
-								<span
-									id="delete-course-hint"
-									className="text-[13px] text-muted-foreground"
-								>
-									Delete its videos first, in{" "}
-									<button
-										type="button"
-										className="font-medium text-foreground underline underline-offset-2"
-										onClick={() => setTab("Videos")}
+					<div className="flex flex-wrap items-start gap-6">
+						<form
+							onSubmit={saveDetails}
+							className="flex min-w-0 max-w-2xl flex-[999_1_480px] flex-col gap-4"
+						>
+							<label className="flex flex-col gap-1.5">
+								<span className="font-medium">Course title</span>
+								<Input
+									ref={titleRef}
+									value={details.title}
+									maxLength={120}
+									aria-invalid={titleError || undefined}
+									aria-describedby={titleError ? "course-title-error" : undefined}
+									onChange={(e) => {
+										setDetails({ ...details, title: e.target.value });
+										if (e.target.value.trim()) setTitleError(false);
+									}}
+								/>
+								{titleError ? (
+									<span
+										id="course-title-error"
+										className="text-[13px] text-red-700"
 									>
-										Videos
-									</button>
-									.
+										Give the course a title.
+									</span>
+								) : null}
+							</label>
+							<label className="flex flex-col gap-1.5">
+								<span className="font-medium">Label</span>
+								<Input
+									value={details.label ?? ""}
+									maxLength={40}
+									placeholder="Start here"
+									onChange={(e) =>
+										setDetails({ ...details, label: e.target.value })
+									}
+								/>
+								<span className="text-xs text-muted-foreground">
+									A short tag on the course card.
 								</span>
-							) : null}
-						</div>
-					</form>
+							</label>
+							<label className="flex flex-col gap-1.5">
+								<span className="font-medium">Summary</span>
+								<Input
+									value={details.summary ?? ""}
+									maxLength={300}
+									onChange={(e) =>
+										setDetails({ ...details, summary: e.target.value })
+									}
+								/>
+								<span className="text-xs text-muted-foreground">
+									One line for course cards and search results.
+								</span>
+							</label>
+							<label className="flex flex-col gap-1.5">
+								<span className="font-medium">Description</span>
+								<Textarea
+									rows={4}
+									value={details.description ?? ""}
+									onChange={(e) =>
+										setDetails({ ...details, description: e.target.value })
+									}
+								/>
+							</label>
+							<p className="m-0 text-xs text-muted-foreground">
+								These are in {localeName(original as Locale)}, the course's original
+								language. Translate them in{" "}
+								<Link to="/admin/languages" className="font-medium text-foreground">
+									Languages
+								</Link>
+								.
+							</p>
+							<div className="flex flex-wrap items-center gap-2">
+								<button
+									type="submit"
+									className={buttonClass.primary}
+									disabled={saving}
+								>
+									Save details
+								</button>
+								<button
+									type="button"
+									className={cn(buttonClass.ghost, "text-red-700")}
+									onClick={deleteCourse}
+									disabled={d.lessons.length > 0 || d.certificates > 0}
+									aria-describedby={
+										d.lessons.length || d.certificates
+											? "delete-course-hint"
+											: undefined
+									}
+								>
+									Delete course
+								</button>
+								{d.certificates ? (
+									<span
+										id="delete-course-hint"
+										className="text-[13px] text-muted-foreground"
+									>
+										{d.certificates === 1
+											? "A learner has a certificate"
+											: `${d.certificates.toLocaleString("en")} learners have certificates`}{" "}
+										from this course, so it can't be deleted.{" "}
+										{d.course.visibility === "hidden" ? (
+											"It's hidden, and the certificates stay valid."
+										) : (
+											<>
+												Set it to Hidden in{" "}
+												<button
+													type="button"
+													className="font-medium text-foreground underline underline-offset-2"
+													onClick={() => setTab("Videos")}
+												>
+													Videos
+												</button>{" "}
+												instead: the certificates stay valid.
+											</>
+										)}
+									</span>
+								) : d.lessons.length ? (
+									<span
+										id="delete-course-hint"
+										className="text-[13px] text-muted-foreground"
+									>
+										Delete its videos first, in{" "}
+										<button
+											type="button"
+											className="font-medium text-foreground underline underline-offset-2"
+											onClick={() => setTab("Videos")}
+										>
+											Videos
+										</button>
+										.
+									</span>
+								) : null}
+							</div>
+						</form>
+						<aside className="max-w-sm flex-[1_1_300px]">
+							<CourseCover
+								courseId={d.course.id}
+								url={d.coverUrl}
+								fallbackUrl={d.posters[published[0]?.id] ?? null}
+							/>
+						</aside>
+					</div>
 				) : null}
 
 				{tab === "Learners" ? <CourseLearners learners={d.learners} /> : null}

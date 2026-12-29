@@ -20,7 +20,7 @@ export const assetsAdmin = new Hono<HonoEnv>();
 const mayEdit = requirePermission("assets.edit");
 
 /** The form's file. A form that is far too large is refused before it's read. */
-async function sentFile(c: ApiContext) {
+export async function sentFile(c: ApiContext) {
 	if (Number(c.req.header("content-length") ?? 0) > MAX_ASSET_BYTES + 100_000)
 		throw new AssetError("file_too_large", { maxBytes: MAX_ASSET_BYTES });
 	const form = await c.req.formData().catch(() => null);
@@ -41,7 +41,7 @@ async function sentFile(c: ApiContext) {
 }
 
 /** Answers with what `run` returns, or with why it refused. */
-async function answer(c: ApiContext, run: () => Promise<Record<string, unknown> | null>) {
+export async function answer(c: ApiContext, run: () => Promise<Record<string, unknown> | null>) {
 	try {
 		const found = await run();
 		return found ? c.json({ ok: true, ...found }) : apiError(c, 404, "not_found");

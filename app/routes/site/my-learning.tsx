@@ -81,6 +81,7 @@ export async function loader({ params, context }: Route.LoaderArgs) {
 			.filter((x) => x.p && !x.p.completedAt)
 			.sort((a, b) => (b.p!.updatedAt?.getTime() ?? 0) - (a.p!.updatedAt?.getTime() ?? 0))[0];
 		const next = inProgress?.l ?? published.find((l) => !progress.get(l.id)?.completedAt)!;
+		const cover = c.coverKey ?? next.posterKey;
 		going.push({
 			course: c.slug,
 			courseTitle: c.title,
@@ -89,7 +90,7 @@ export async function loader({ params, context }: Route.LoaderArgs) {
 			positionSec: inProgress?.p?.positionSec ?? 0,
 			done: done.length,
 			total: published.length,
-			posterUrl: next.posterKey ? await signMediaUrl(env, db, next.posterKey) : null,
+			posterUrl: cover ? await signMediaUrl(env, db, cover) : null,
 			at: inProgress?.p?.updatedAt?.getTime() ?? 0,
 		});
 	}

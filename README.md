@@ -145,6 +145,10 @@ In the admin: **Courses › New course**, then **Add video**. Drop an MP4 or a c
 
 **Chapters, other languages and translated voices** can be added on the same page, or come together in a folder. To have one made for you, use **Copy prompt** on the review page and paste it into the chat in [CoAnimator](https://coanimator.com/download). The prompt has private links to the video and its captions that work for a day. Upload the folder it makes with **Replace video**, and have someone who speaks each language check the translation. The academy itself translates nothing.
 
+### A course's cover
+
+A course's card shows its first video's cover until you add one for the course itself: open the course, then **Details › Upload cover**. WebP, PNG or JPG, and 16:9 works best. It also shows at the top of the course page and as the picture of links shared to it. Each change is live at once.
+
 ### Changing a video later
 
 Choose **Edit video** in the video's menu, on its course. You can add or remove languages, audio, captions and chapters, change titles in every language, and pick a new cover, also while the video is published. New audio and pictures reach learners once they're uploaded, captions with **Save captions**, and titles and chapters with **Save changes**.
@@ -333,7 +337,7 @@ curl https://academy.example.com/api/v1/courses -H "Authorization: Bearer YOUR_A
 - Errors are `{ "ok": false, "error": "not_found", "message": "…" }` with a matching HTTP status. `invalid_input` adds `issues`, one per field. A 429 has a `Retry-After` header.
 - `PATCH` changes only the fields you send.
 
-`POST /assets` adds an image, PDF or font to the asset library, as SVG code (`svg`), Base64 (`data`, up to 4 MB) or a public https address to copy from (`url`). Put the `url` it answers with in an image field or a link.
+`POST /assets` adds an image, PDF or font to the asset library, as SVG code (`svg`), Base64 (`data`, up to 4 MB) or a public https address to copy from (`url`). Put the `url` it answers with in an image field or a link, or in a course's `coverUrl` (`PATCH /courses/{courseId}`), which also takes a public https address. The course keeps its own copy.
 
 Videos are uploaded in the admin, not through the API. So are logos and code for `<head>`: that code runs with each visitor's session, so a key can't read or change it.
 

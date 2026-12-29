@@ -46,8 +46,8 @@ const assetData = ({ createdAt, variable, uploadedBy: _, ...a }: AssetInfo) => (
 
 const placeData = (u: AssetUse) => without(u, "to", "needs", "courseId");
 
-/** Runs a change to the library, with its refusals as the API's. */
-async function run<T>(change: () => Promise<T>): Promise<T> {
+/** Runs a change to a file, with its refusals as the API's. */
+export async function changeFile<T>(change: () => Promise<T>): Promise<T> {
 	try {
 		return await change();
 	} catch (error) {
@@ -71,7 +71,10 @@ function publicUrl(address: string, base?: string): URL {
 }
 
 /** Downloads a file, up to the library's largest size. */
-async function download(address: string): Promise<{ bytes: Uint8Array; name: string }> {
+export async function download(
+	address: string,
+	maxBytes = MAX_ASSET_BYTES,
+): Promise<{ bytes: Uint8Array; name: string }> {
 	let url = publicUrl(address);
 	const signal = AbortSignal.timeout(20_000);
 	try {
@@ -93,8 +96,7 @@ async function download(address: string): Promise<{ bytes: Uint8Array; name: str
 			for await (const part of res.body) {
 				size += part.byteLength;
 				// Leaving the loop stops the download.
-				if (size > MAX_ASSET_BYTES)
-					throw new AssetError("file_too_large", { maxBytes: MAX_ASSET_BYTES });
+				if (size > maxBytes) throw new AssetError("file_too_large", { maxBytes });
 				parts.push(part);
 			}
 			const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
@@ -179,7 +181,7 @@ export const ASSET_OPERATIONS: Operation[] = [
 		async run({ env, db, user }, input) {
 			if (["url", "svg", "data"].filter((k) => input[k]).length !== 1)
 				refuse(["Send exactly one of url, svg and data."]);
-			return run(async () => {
+			return changeFile(async () => {
 				const file = input.url
 					? await download(input.url)
 					: {
@@ -208,7 +210,7 @@ export const ASSET_OPERATIONS: Operation[] = [
 		async run({ env, db, user }, input) {
 			const row = await getAsset(db, input.assetId);
 			if (!row) throw new OperationError(404, "not_found");
-			await run(() => deleteAsset(env, db, row, user.id));
+			await changeFile(() => deleteAsset(env, db, row, user.id));
 			return { data: { id: row.id, deleted: true } };
 		},
 	},

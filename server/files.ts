@@ -105,7 +105,7 @@ export const media = new Hono<{ Bindings: AppEnv }>();
 media.get("/*", async (c) => {
 	const key = decodeURIComponent(new URL(c.req.url).pathname.slice("/media/".length));
 	const db = getDb(c.env.DB);
-	if (!key.startsWith("uploads/") || key.includes("..")) return c.notFound();
+	if (!/^(uploads|courses)\//.test(key) || key.includes("..")) return c.notFound();
 	if (
 		!(await verifyMediaSignature(
 			c.env,

@@ -18,6 +18,7 @@ import {
 	lessonTranslations,
 } from "../../../db/schema";
 import { APP_VERSION, siteOrigin } from "../../env";
+import { ASSET_LIMITS, formatBytes } from "../../lib/asset-model";
 import { inChunks } from "../../lib/chunks";
 import { canReachCourse, courseScope, inScope } from "../../lib/course-access";
 import { getSettings } from "../../lib/settings";
@@ -25,6 +26,7 @@ import { overview } from "../../services/analytics";
 import { members, rulesOf } from "../../services/audiences";
 import { getCourse, getLesson, listCourses, listPaths } from "../../services/catalog";
 import { certificateStatus } from "../../services/certificates";
+import { setCourseCover } from "../../services/course-cover";
 import { learnerFacts } from "../../services/learners";
 import { getSiteInfo } from "../../services/site";
 import {
@@ -38,6 +40,7 @@ import { learnerDetail, learnerList, shareLinkList } from "../growth";
 import { APPEARANCE_OPERATIONS } from "./appearance";
 import { ASSET_OPERATIONS } from "./assets";
 import { COMPONENT_OPERATIONS } from "./components";
+import { coverFrom, coverUrl } from "./covers";
 import { EMAIL_OPERATIONS } from "./emails";
 import {
 	answered,
@@ -160,24 +163,32 @@ const ACADEMY_OPERATIONS: Operation[] = [
 	{
 		name: "list_courses",
 		title: "List courses",
-		description: "Courses with their visibility, number of lessons, length and languages.",
+		description:
+			"Courses with their visibility, number of lessons, length, languages and cover. A coverUrl opens for a few hours.",
 		method: "GET",
 		path: "/courses",
 		access: "read",
 		permission: "courses.edit",
 		input: { ...PAGES },
-		async run({ db, user }, input) {
-			return pageOf(
-				inScope(user, await listCourses(db, "en"), (c) => c.id),
-				input,
-			);
+		async run(ctx, input) {
+			const own = inScope(ctx.user, await listCourses(ctx.db, "en"), (c) => c.id);
+			const { data, pagination } = pageOf(own, input);
+			return {
+				data: await Promise.all(
+					data.map(async (c) => ({
+						...without(c, "coverKey"),
+						coverUrl: await coverUrl(ctx, c),
+					})),
+				),
+				pagination,
+			};
 		},
 	},
 	{
 		name: "get_course",
 		title: "Get a course",
 		description:
-			"One course: its texts and translations, and its lessons in the order learners see them.",
+			"One course: its texts and translations, its cover, and its lessons in the order learners see them. coverUrl opens for a few hours. It's null when the course has no cover of its own: cards then show the first lesson's.",
 		method: "GET",
 		path: "/courses/{courseId}",
 		access: "read",
@@ -198,6 +209,7 @@ const ACADEMY_OPERATIONS: Operation[] = [
 					newestFirst: d.course.newestFirst,
 					pathId: d.course.pathId,
 					originalLocale: d.course.originalLocale,
+					coverUrl: await coverUrl(ctx, d.course),
 					translations: d.translations.map((t) => without(t, "courseId")),
 					lessons: d.lessons.map((l) => without(l, "posterKey", "uploadId", "position")),
 				},
@@ -208,7 +220,7 @@ const ACADEMY_OPERATIONS: Operation[] = [
 		name: "create_course",
 		title: "Create a course",
 		description:
-			"Makes an empty, hidden course. Use update_course for its description and to show it to learners. Videos are uploaded in the admin.",
+			"Makes an empty, hidden course. Use update_course for its description and cover, and to show it to learners. Videos are uploaded in the admin.",
 		method: "POST",
 		path: "/courses",
 		access: "write",
@@ -242,12 +254,23 @@ const ACADEMY_OPERATIONS: Operation[] = [
 			newestFirst: flag("Show the newest lesson first."),
 			pathId: { ...id("Learning path ID, from get_academy."), nullable: true },
 			slug: needed("Address of the course page. Old links stop working.", 80),
+			coverUrl: clearable(
+				`The picture on the course's card, page and shared links: a public https address to copy it from, or the url of a file in the asset library (see upload_asset). WebP, PNG or JPEG, ${formatBytes(ASSET_LIMITS.image)} at most, 16:9 works best.`,
+				2000,
+			),
 		},
 		async run(ctx, input) {
-			await needCourse(ctx, input.courseId);
-			return answered(
-				await ctx.admin("PATCH", `/courses/${input.courseId}`, without(input, "courseId")),
-			);
+			const course = await needCourse(ctx, input.courseId);
+			// Read first, so a picture that can't be used changes nothing.
+			const picture = input.coverUrl ? await coverFrom(ctx, course, input.coverUrl) : null;
+			const { coverUrl: cover, ...rest } = without(input, "courseId");
+			const saved =
+				cover === undefined || Object.keys(rest).length
+					? await ctx.admin("PATCH", `/courses/${course.id}`, rest)
+					: {};
+			if (picture || (cover !== undefined && !cover))
+				await setCourseCover(ctx.env, ctx.db, course.id, picture, ctx.user.id);
+			return answered(saved);
 		},
 	},
 	{
