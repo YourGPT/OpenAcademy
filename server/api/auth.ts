@@ -70,7 +70,7 @@ auth.post("/code", async (c) => {
 	const ipLimit = `code:ip:${await ipKey(c.req.raw)}`;
 	const emailLimit = `code:email:${email}`;
 	const undelivered = `code:undelivered:${email}`;
-	const [blocked, wait] = await Promise.all([
+	const [blocked, { wait, usable }] = await Promise.all([
 		blockedFor(db, [
 			[ipLimit, LIMITS.codesPerIpPerHour],
 			[emailLimit, LIMITS.codesPerEmailPerHour],
@@ -81,7 +81,7 @@ auth.post("/code", async (c) => {
 	if (blocked) return apiError(c, 429, "rate_limited", { retryAfter: blocked });
 	if (wait) {
 		const { via } = await getSetting(db, "email.status");
-		return apiError(c, 429, "cooldown", { retryAfter: wait, sent: via !== "log" });
+		return apiError(c, 429, "cooldown", { retryAfter: wait, sent: via !== "log", usable });
 	}
 	// Only a request that gets a code counts. These still decide when several arrive at once.
 	for (const [key, max] of [

@@ -495,7 +495,13 @@ export const examAttempts = sqliteTable(
 		/** When the "you can try again" email went out. */
 		remindedAt: ts("reminded_at"),
 	},
-	(t) => [index("exam_attempts_user_idx").on(t.userId, t.examId, t.startedAt)],
+	(t) => [
+		index("exam_attempts_user_idx").on(t.userId, t.examId, t.startedAt),
+		/** One open attempt per learner and exam. */
+		uniqueIndex("exam_attempts_open_unique")
+			.on(t.examId, t.userId)
+			.where(sql`submitted_at IS NULL`),
+	],
 );
 
 /** Built-in and custom certificate designs. Fields are draggable in the designer. */

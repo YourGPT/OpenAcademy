@@ -16,7 +16,7 @@ import {
 import { isLocale } from "../../locales";
 import type { Db } from "../db";
 import type { AppEnv } from "../env";
-import type { FolderFile } from "../lib/folder";
+import { type FolderFile, MAX_FILE_BYTES } from "../lib/folder";
 import { completeMultipartUpload } from "../lib/r2";
 import {
 	fileKey,
@@ -39,6 +39,8 @@ export interface PendingFile {
 	locale: string | null;
 	/** R2's multipart upload ID, for a large file. */
 	multipart: string | null;
+	/** What the browser said, which is what the limit was checked against. */
+	size?: number;
 	at: number;
 	/** What the file was called and how long it is, to show which one is there. */
 	name?: string;
@@ -81,10 +83,16 @@ async function changeManifest(
 			.prepare(
 				`UPDATE uploads SET manifest = json_set(json_remove(manifest${unset}),
 					'$.files', json((SELECT json_group_array(json(value)) FROM json_each(manifest, '$.files')
-						WHERE json_extract(value, '$.path') NOT IN (SELECT value FROM json_each(?2))))${values})
+						WHERE json_extract(value, '$.path') NOT IN (SELECT value FROM json_each(?2))))${values}),
+					updated_at = ?${set.length + 3}
 				WHERE id = ?1`,
 			)
-			.bind(id, JSON.stringify(change.drop ?? []), ...set.map(([, v]) => JSON.stringify(v))),
+			.bind(
+				id,
+				JSON.stringify(change.drop ?? []),
+				...set.map(([, v]) => JSON.stringify(v)),
+				Date.now(),
+			),
 		d1
 			.prepare(
 				`UPDATE uploads SET manifest = json_set(manifest,
@@ -117,6 +125,7 @@ export async function startFile(
 	const mode = uploadMode(env);
 	if (mode === "off") return { ok: false, error: "uploads_off" };
 	if (!(input.size > 0)) return { ok: false, error: "empty_file" };
+	if (input.size > MAX_FILE_BYTES) return { ok: false, error: "too_large" };
 	const dot = input.name.lastIndexOf(".");
 	const ext = input.name.slice(dot + 1).toLowerCase();
 	const unique = crypto.randomUUID().slice(0, 8);
@@ -144,6 +153,7 @@ export async function startFile(
 		kind: input.kind,
 		locale: input.kind === "audio" ? input.locale! : null,
 		multipart: target.multipart?.uploadId ?? null,
+		size: input.size,
 		at: Date.now(),
 		name: (input.label || input.name).slice(0, 120),
 		...(input.durationSec && input.durationSec > 0 ? { durationSec: input.durationSec } : {}),
@@ -178,6 +188,11 @@ export async function finishFile(
 	}
 	const head = await env.FILES.head(key);
 	if (!head?.size) return { ok: false, error: "files_missing" };
+	if (head.size > (pending.size ?? MAX_FILE_BYTES)) {
+		await env.FILES.delete(key);
+		await changeManifest(db, upload.id, { unset: [pendingPath(path)] });
+		return { ok: false, error: "too_large" };
+	}
 
 	const { kind, locale } = pending;
 	const old = kind === "audio" ? m.audio[locale!] : kind === "poster" ? m.poster : null;

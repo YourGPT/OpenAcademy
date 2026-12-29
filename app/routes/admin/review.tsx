@@ -60,7 +60,7 @@ export async function loader({ params, request, context }: Route.LoaderArgs) {
 	const replaceId = new URL(request.url).searchParams.get("replace");
 	const course = upload.courseId ? await getCourse(db, { id: upload.courseId }, "en") : null;
 	// Without a video to replace, a lesson already made from this upload is edited in place.
-	const lessonId = replaceId ?? upload.lessonId;
+	const lessonId = replaceId ?? upload.lessonId ?? m.replaces;
 	const replacing = lessonId ? course?.lessons.find((l) => l.id === lessonId) : null;
 	const previous = replacing ? await getLesson(db, replacing.id, upload.originalLocale) : null;
 	const own = previous?.lesson.uploadId === upload.id;
@@ -263,14 +263,14 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 		})),
 	);
 	const estimated = rows.some((r) => r.estimated);
-	/** What only Save changes saves. For a new upload, everything is still to be published. */
+	/** What only Save changes saves. A new upload is no lesson yet, whatever was typed. */
 	const written = Object.entries(texts).filter(([, t]) => t.title.trim() || t.description.trim());
 	const unsaved = JSON.stringify([written, rows]);
 	const saved = useRef(unsaved);
 	const blocker = useLeaveGuard(
 		() =>
 			!leaving.current &&
-			(captions.dirty.length > 0 || files.busy || (d.own && saved.current !== unsaved)),
+			(!d.own || captions.dirty.length > 0 || files.busy || saved.current !== unsaved),
 	);
 	const showCaptions = (code: string) => {
 		setLang(code);
@@ -346,7 +346,7 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 
 	const times = rows.map((r) => parseClock(r.start));
 	const badTimes = times.some(
-		(t) => t === null || (d.upload.durationSec > 0 && t > d.upload.durationSec),
+		(t) => t === null || (d.upload.durationSec > 0 && t >= d.upload.durationSec),
 	);
 	const missingTitles = rows.some((r) => !r.titles[original]?.trim());
 	const offLanguages = languageCodes.filter(
@@ -358,7 +358,9 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 	function addChapter() {
 		const end = durationSec;
 		const taken = times.map((t) => t ?? 0).sort((a, b) => a - b);
-		let start = Math.floor(videoRef.current?.currentTime ?? 0);
+		// Before the end, also when the video has just finished.
+		const last = end ? Math.max(0, Math.ceil(end) - 1) : Number.POSITIVE_INFINITY;
+		let start = Math.min(last, Math.floor(videoRef.current?.currentTime ?? 0));
 		if (taken.some((t) => Math.abs(t - start) < 1)) {
 			const gaps = taken.map((t, i) => ({ t, long: (taken[i + 1] ?? end) - t }));
 			const { t, long } = gaps.reduce((a, b) => (b.long > a.long ? b : a));
@@ -397,7 +399,7 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 			return;
 		}
 		if (badTimes) {
-			toast.error("Check the chapter start times, such as 1:40.");
+			toast.error("Check the chapter start times, such as 1:40, before the video ends.");
 			return;
 		}
 		if (!hasCaptions && !noSpeech) {
@@ -442,9 +444,11 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 			toast.error(
 				error instanceof ApiError && error.code === "captions_needed"
 					? "Add the captions first, or say that nobody speaks in this video."
-					: error instanceof ApiError
-						? `Couldn't publish (${error.code}).`
-						: "Couldn't publish.",
+					: error instanceof ApiError && error.code === "chapter_after_end"
+						? "A chapter starts after the video ends. Check the start times."
+						: error instanceof ApiError
+							? `Couldn't publish (${error.code}).`
+							: "Couldn't publish.",
 			);
 			setBusy(false);
 		}
@@ -527,7 +531,9 @@ export default function Review({ loaderData: d }: Route.ComponentProps) {
 			<LeaveDialog blocker={blocker}>
 				{files.busy
 					? "A file is still uploading. It stops if you leave."
-					: "Your changes will be lost."}
+					: d.own
+						? "Your changes will be lost."
+						: "This video isn't published or saved for review yet, so learners don't see it. You can go on with it later from its course, but what you typed here is lost."}
 			</LeaveDialog>
 			<AdminHeader
 				sticky

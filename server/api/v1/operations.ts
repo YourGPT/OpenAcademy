@@ -241,7 +241,7 @@ const ACADEMY_OPERATIONS: Operation[] = [
 			),
 			newestFirst: flag("Show the newest lesson first."),
 			pathId: { ...id("Learning path ID, from get_academy."), nullable: true },
-			slug: needed("Address of the course page. Old links stop working.", 80),
+			slug: needed("Address of the course page. Old links open the new one.", 80),
 		},
 		async run(ctx, input) {
 			await needCourse(ctx, input.courseId);
@@ -536,7 +536,7 @@ const ACADEMY_OPERATIONS: Operation[] = [
 		name: "update_exam",
 		title: "Update an exam",
 		description:
-			"Changes an exam's rules, or turns it on or off. It can go live only when the bank has enough complete questions.",
+			"Changes an exam's rules, or turns it on or off. It can go live, and stay live, only when the bank has enough complete questions.",
 		method: "PATCH",
 		path: "/courses/{courseId}/exam",
 		access: "write",

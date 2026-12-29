@@ -74,7 +74,9 @@ if (import.meta.env.DEV) {
 	});
 }
 
-api.notFound((c) => apiError(c, 404, "not_found"));
+// Without this, an address that doesn't exist would get the website's page for it. (notFound() isn't
+// used here: this app is part of the Worker's.)
+api.all("*", (c) => apiError(c, 404, "not_found"));
 api.onError((error, c) => {
 	console.error("[api]", error);
 	return apiError(c, 500, "server_error");

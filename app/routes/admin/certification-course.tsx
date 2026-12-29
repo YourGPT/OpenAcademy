@@ -285,8 +285,9 @@ function ExamTab({ d }: { d: Data }) {
 						</label>
 					) : null}
 				</div>
-				{d.enableProblem && !exam?.enabled ? (
+				{d.enableProblem ? (
 					<p className="m-0 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+						{exam?.enabled ? "Learners can't see this exam. " : null}
 						{d.enableProblem}
 					</p>
 				) : null}

@@ -410,7 +410,8 @@ certificationAdmin.put("/courses/:id/exam", requirePermission("certification.edi
 	for (const k of ["shuffle", "reviewAfterPass", "answersAfterFail", "enabled"] as const) {
 		if (typeof body[k] === "boolean") flags[k] = body[k] as boolean;
 	}
-	if (flags.enabled) {
+	// A live exam its bank can't fill would disappear for learners.
+	if (flags.enabled ?? exam.enabled) {
 		const problem = enableProblem(
 			{ ...exam, ...(next as typeof DEFAULT_RULES) },
 			await loadBank(db, exam.id),

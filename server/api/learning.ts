@@ -3,15 +3,20 @@
  * and deletion. Plus the admin's Course tutor settings.
  */
 
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 import {
 	certificates,
 	chapters,
 	courses,
+	emailSends,
+	events,
+	examAttempts,
+	exams,
 	lessons,
 	progress,
 	sessions,
+	shareLinks,
 	tutorQuestions,
 	users,
 } from "../../db/schema";
@@ -299,24 +304,81 @@ learning.put("/admin/tutor", requirePermission("tutor.edit"), allCourses, async 
 /** Everything the academy keeps about the signed-in learner, as JSON. */
 learning.get("/me/export", requireUser, async (c) => {
 	const db = c.get("db");
-	const userId = c.get("session")!.user.id;
-	const [user, watch, certs, questions, devices] = await Promise.all([
-		db.select().from(users).where(eq(users.id, userId)).get(),
-		db.select().from(progress).where(eq(progress.userId, userId)).all(),
-		db.select().from(certificates).where(eq(certificates.userId, userId)).all(),
-		db.select().from(tutorQuestions).where(eq(tutorQuestions.userId, userId)).all(),
-		db
-			.select({
-				createdAt: sessions.createdAt,
-				lastUsedAt: sessions.lastUsedAt,
-				userAgent: sessions.userAgent,
-			})
-			.from(sessions)
-			.where(eq(sessions.userId, userId))
-			.all(),
-	]);
+	const { id: userId, email } = c.get("session")!.user;
+	const [user, watch, certs, questions, devices, attempts, activity, mail, calls] =
+		await Promise.all([
+			db.select().from(users).where(eq(users.id, userId)).get(),
+			db.select().from(progress).where(eq(progress.userId, userId)).all(),
+			db.select().from(certificates).where(eq(certificates.userId, userId)).all(),
+			db.select().from(tutorQuestions).where(eq(tutorQuestions.userId, userId)).all(),
+			db
+				.select({
+					createdAt: sessions.createdAt,
+					lastUsedAt: sessions.lastUsedAt,
+					userAgent: sessions.userAgent,
+				})
+				.from(sessions)
+				.where(eq(sessions.userId, userId))
+				.all(),
+			db
+				.select({
+					courseId: exams.courseId,
+					language: examAttempts.locale,
+					score: examAttempts.score,
+					total: examAttempts.total,
+					passed: examAttempts.passed,
+					startedAt: examAttempts.startedAt,
+					submittedAt: examAttempts.submittedAt,
+				})
+				.from(examAttempts)
+				.innerJoin(exams, eq(exams.id, examAttempts.examId))
+				.where(eq(examAttempts.userId, userId))
+				.orderBy(desc(examAttempts.startedAt))
+				.all(),
+			db
+				.select({
+					type: events.type,
+					courseId: events.courseId,
+					lessonId: events.lessonId,
+					language: events.locale,
+					data: events.data,
+					at: events.createdAt,
+				})
+				.from(events)
+				.where(eq(events.userId, userId))
+				.orderBy(desc(events.createdAt))
+				.all(),
+			db
+				.select({
+					kind: emailSends.kind,
+					email: emailSends.email,
+					language: emailSends.locale,
+					status: emailSends.status,
+					createdAt: emailSends.createdAt,
+				})
+				.from(emailSends)
+				.where(or(eq(emailSends.userId, userId), eq(emailSends.email, email)))
+				.orderBy(desc(emailSends.createdAt))
+				.all(),
+			db
+				.select({
+					name: shareLinks.recipientName,
+					email: shareLinks.recipientEmail,
+					bookedWith: shareLinks.bookingProvider,
+					meetingAt: shareLinks.meetingAt,
+					meeting: shareLinks.meeting,
+					focus: shareLinks.focus,
+					openedAt: shareLinks.openedAt,
+					cancelledAt: shareLinks.cancelledAt,
+					createdAt: shareLinks.createdAt,
+				})
+				.from(shareLinks)
+				.where(eq(shareLinks.userId, userId))
+				.orderBy(desc(shareLinks.createdAt))
+				.all(),
+		]);
 	const lessonRows = await inChunks(
-		watch.map((w) => w.lessonId),
+		[...new Set([...watch, ...activity].flatMap((w) => w.lessonId ?? []))],
 		(chunk) =>
 			db
 				.select({ id: lessons.id, slug: lessons.slug, courseId: lessons.courseId })
@@ -325,7 +387,7 @@ learning.get("/me/export", requireUser, async (c) => {
 				.all(),
 	);
 	const courseRows = await inChunks(
-		lessonRows.map((l) => l.courseId),
+		[...new Set([...lessonRows, ...attempts, ...activity].flatMap((r) => r.courseId ?? []))],
 		(chunk) =>
 			db
 				.select({ id: courses.id, slug: courses.slug })
@@ -333,13 +395,15 @@ learning.get("/me/export", requireUser, async (c) => {
 				.where(inArray(courses.id, chunk))
 				.all(),
 	);
+	const courseSlug = (id: string | null | undefined) =>
+		courseRows.find((cr) => cr.id === id)?.slug ?? null;
 	const data = {
 		exportedAt: new Date().toISOString(),
 		account: user,
 		progress: watch.map((w) => {
 			const lesson = lessonRows.find((l) => l.id === w.lessonId);
 			return {
-				course: courseRows.find((cr) => cr.id === lesson?.courseId)?.slug ?? null,
+				course: courseSlug(lesson?.courseId),
 				lesson: lesson?.slug ?? null,
 				positionSec: w.positionSec,
 				watchedSec: w.watchedSec,
@@ -353,6 +417,25 @@ learning.get("/me/export", requireUser, async (c) => {
 			question: q.question,
 			askedAt: q.createdAt,
 		})),
+		examAttempts: attempts.map(({ courseId, ...a }) => ({
+			course: courseSlug(courseId),
+			...a,
+		})),
+		// Without the host's own email address.
+		bookedCalls: calls.map(({ meeting, ...call }) => ({
+			...call,
+			meeting: meeting ? { ...meeting, hostEmail: undefined } : null,
+		})),
+		/** Kept for 90 days. */
+		activity: activity.map(({ courseId, lessonId, ...a }) => {
+			const lesson = lessonRows.find((l) => l.id === lessonId);
+			return {
+				course: courseSlug(courseId ?? lesson?.courseId),
+				lesson: lesson?.slug ?? null,
+				...a,
+			};
+		}),
+		emails: mail,
 		devices,
 	};
 	return c.body(JSON.stringify(data, null, 2), 200, {

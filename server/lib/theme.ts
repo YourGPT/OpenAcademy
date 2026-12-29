@@ -399,6 +399,15 @@ function uploadedFont(value: unknown): ThemeFont | null {
 
 const bool = (v: unknown, d: boolean) => (typeof v === "boolean" ? v : d);
 
+/**
+ * Whether this is a theme at all: an object with at least one of a theme's own keys. Anything else
+ * would come out of normalizeTheme() as the defaults, and replace the academy's design with them.
+ */
+export const isTheme = (raw: unknown): raw is Record<string, unknown> =>
+	!!raw &&
+	typeof raw === "object" &&
+	Object.keys(defaultTheme()).some((key) => Object.hasOwn(raw, key));
+
 /** Fills in and cleans a stored or imported theme. Unknown values fall back to the defaults. */
 export function normalizeTheme(raw: unknown, fallbackTemplate = "classic"): Theme {
 	const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -719,7 +728,6 @@ export function themeFile(theme: Theme): ThemeFile {
 export function readThemeFile(raw: unknown): Theme | null {
 	if (!raw || typeof raw !== "object") return null;
 	const r = raw as Record<string, unknown>;
-	if (r.format !== "yourgpt-academy-theme" || !r.theme || typeof r.theme !== "object")
-		return null;
+	if (r.format !== "yourgpt-academy-theme" || !isTheme(r.theme)) return null;
 	return normalizeTheme(r.theme);
 }
