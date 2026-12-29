@@ -298,7 +298,9 @@ export function examStanding(
 
 	const { certificateId, attempts } = mine;
 	const submitted = attempts.filter((a) => a.submittedAt);
-	const open = attempts.find((a) => !a.submittedAt);
+	// An open attempt can't be handed in once the tries are used (the limit was lowered meanwhile).
+	const open =
+		submitted.length < exam.maxAttempts ? attempts.find((a) => !a.submittedAt) : undefined;
 	const last = submitted[0];
 	const state: ExamState = {
 		...base,
@@ -331,18 +333,23 @@ export function pickLocale(languages: Locale[], wanted: unknown): Locale | null 
 	return languages.includes("en") ? "en" : (languages[0] ?? null);
 }
 
-/** Starts an attempt (or returns the open one). Call only when the state is "ready". */
+/**
+ * Starts an attempt, or returns the open one. Call only when the state is "ready", with the number
+ * of attempts it counted: null means one was handed in since, so the state has to be read again.
+ */
 export async function startAttempt(
 	db: Db,
 	exam: Exam,
 	userId: string,
 	locale: Locale,
-): Promise<Attempt> {
+	attemptsUsed: number,
+): Promise<string | null> {
 	const bank = await loadBank(db, exam.id);
+	const mine = and(eq(examAttempts.examId, exam.id), eq(examAttempts.userId, userId));
 	const previous = await db
 		.select({ questionIds: examAttempts.questionIds })
 		.from(examAttempts)
-		.where(and(eq(examAttempts.examId, exam.id), eq(examAttempts.userId, userId)))
+		.where(mine)
 		.all();
 	const seen = new Set(previous.flatMap((p) => p.questionIds));
 	const questionIds = drawQuestions(bank, exam.questionCount, seen, exam.shuffle);
@@ -350,19 +357,34 @@ export async function startAttempt(
 	if (exam.shuffle) {
 		for (const id of questionIds) optionOrder[id] = shuffled([0, 1, 2, 3]);
 	}
-	const [row] = await db
-		.insert(examAttempts)
-		.values({
-			examId: exam.id,
+	// One statement, so of several starts at once only one makes an attempt: the unique index
+	// refuses a second open one, and the count one that was checked before the last was handed in.
+	await db.$client
+		.prepare(
+			`INSERT INTO exam_attempts
+				(id, exam_id, user_id, locale, question_ids, option_order, answers, flags, started_at)
+			 SELECT ?1, ?2, ?3, ?4, ?5, ?6, '{}', '[]', ?7
+			 WHERE (SELECT count(*) FROM exam_attempts
+				WHERE exam_id = ?2 AND user_id = ?3 AND submitted_at IS NOT NULL) = ?8
+			 ON CONFLICT DO NOTHING`,
+		)
+		.bind(
+			crypto.randomUUID(),
+			exam.id,
 			userId,
 			locale,
-			questionIds,
-			optionOrder,
-			answers: {},
-			flags: [],
-		})
-		.returning();
-	return row;
+			JSON.stringify(questionIds),
+			JSON.stringify(optionOrder),
+			Date.now(),
+			attemptsUsed,
+		)
+		.run();
+	const open = await db
+		.select({ id: examAttempts.id })
+		.from(examAttempts)
+		.where(and(mine, isNull(examAttempts.submittedAt)))
+		.get();
+	return open?.id ?? null;
 }
 
 export interface AttemptQuestion {
@@ -447,8 +469,11 @@ export interface Missed {
 	startSec: number | null;
 }
 
-/** Scores an open attempt and closes it. */
-export async function submitAttempt(db: Db, exam: Exam, attempt: Attempt) {
+/**
+ * Scores an open attempt and closes it. Null when it was handed in already, or when the learner has
+ * no tries left. Both are checked in the update itself, so two submits at once can't both count.
+ */
+export async function submitAttempt(db: Db, exam: Exam, attempt: Attempt): Promise<Attempt | null> {
 	const bank = await loadBank(db, exam.id);
 	const byId = new Map(bank.map((q) => [q.id, q]));
 	let score = 0;
@@ -458,12 +483,19 @@ export async function submitAttempt(db: Db, exam: Exam, attempt: Attempt) {
 	}
 	const total = attempt.questionIds.length;
 	const passed = score >= exam.passMark;
-	const submittedAt = new Date();
-	await db
+	const [closed] = await db
 		.update(examAttempts)
-		.set({ score, total, passed, submittedAt })
-		.where(and(eq(examAttempts.id, attempt.id)));
-	return { ...attempt, score, total, passed, submittedAt };
+		.set({ score, total, passed, submittedAt: new Date() })
+		.where(
+			and(
+				eq(examAttempts.id, attempt.id),
+				isNull(examAttempts.submittedAt),
+				sql`(SELECT count(*) FROM exam_attempts used WHERE used.exam_id = ${exam.id}
+					AND used.user_id = ${attempt.userId} AND used.submitted_at IS NOT NULL) < ${exam.maxAttempts}`,
+			),
+		)
+		.returning();
+	return closed ?? null;
 }
 
 /** Questions the learner got wrong, with the right answer and where to rewatch it. */

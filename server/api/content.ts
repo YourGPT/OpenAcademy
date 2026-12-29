@@ -28,9 +28,11 @@ import { cleanCues } from "../lib/vtt";
 import { audit } from "../services/accounts";
 import { captionProgress, queueCaptions, readCaptions, saveCaptions } from "../services/captions";
 import { issuedCount } from "../services/certificates";
+import { freeCourseSlug, keepOldAddress } from "../services/course-address";
 import { setCourseCover } from "../services/course-cover";
 import { announceVideo, uploadReady, uploadRejected } from "../services/email-events";
 import { refreshAllPages } from "../services/pages";
+import { abortUnfinished, isPlayed } from "../services/upload-cleanup";
 import {
 	type ChapterInput,
 	deleteUploadFiles,
@@ -70,19 +72,6 @@ content.use("/uploads/:id/*", uploadParam);
 const VISIBILITIES = ["public", "link", "hidden"] as const;
 const STATUSES = ["draft", "review", "published"] as const;
 
-async function uniqueCourseSlug(db: HonoEnv["Variables"]["db"], base: string, exceptId?: string) {
-	let slug = base;
-	for (let i = 2; ; i++) {
-		const clash = await db
-			.select({ id: courses.id })
-			.from(courses)
-			.where(eq(courses.slug, slug))
-			.get();
-		if (!clash || clash.id === exceptId) return slug;
-		slug = `${base}-${i}`;
-	}
-}
-
 // --- Courses ----------------------------------------------------------------------------------
 
 content.post("/courses", requirePermission("courses.edit"), allCourses, async (c) => {
@@ -99,15 +88,17 @@ content.post("/courses", requirePermission("courses.edit"), allCourses, async (c
 		.from(courses)
 		.orderBy(asc(courses.position))
 		.all();
+	const slug = await freeCourseSlug(db, title);
 	await db.insert(courses).values({
 		id,
-		slug: await uniqueCourseSlug(db, slugify(title)),
+		slug,
 		originalLocale: original,
 		visibility: "hidden",
 		position: last.length ? Math.max(...last.map((r) => r.p)) + 1 : 0,
 		createdBy: c.get("session")!.user.id,
 	});
 	await db.insert(courseTranslations).values({ courseId: id, locale: original, title });
+	await keepOldAddress(db, id, slug);
 	await audit(db, c.get("session")!.user.id, "course.create", id, { title });
 	return c.json({ ok: true, id });
 });
@@ -150,10 +141,12 @@ content.patch("/courses/:id", requirePermission("courses.edit"), async (c) => {
 		patch.pathId = body.pathId || null;
 	}
 	if (body.slug !== undefined) {
-		const slug = slugify(String(body.slug));
-		patch.slug = await uniqueCourseSlug(db, slug, id);
+		if (!slugify(String(body.slug), "")) return apiError(c, 400, "address_required");
+		patch.slug = await freeCourseSlug(db, String(body.slug), id);
 	}
 	if (Object.keys(patch).length) await db.update(courses).set(patch).where(eq(courses.id, id));
+	if (patch.slug && patch.slug !== course.slug)
+		await keepOldAddress(db, id, patch.slug, course.slug);
 
 	const text: Partial<typeof courseTranslations.$inferInsert> = {};
 	if (body.title !== undefined) {
@@ -192,7 +185,7 @@ content.patch("/courses/:id", requirePermission("courses.edit"), async (c) => {
 			});
 	}
 	await audit(db, c.get("session")!.user.id, "course.update", id, { ...patch, ...text });
-	return c.json({ ok: true });
+	return c.json({ ok: true, slug: patch.slug ?? course.slug });
 });
 
 content.delete("/courses/:id", requirePermission("courses.edit"), async (c) => {
@@ -353,6 +346,7 @@ content.post("/uploads", requirePermission("videos.publish"), async (c) => {
 		files: FolderFile[];
 		/** The video's sound, when it has no captions for its own language. */
 		speech: SpeechInput;
+		replaceLessonId: string | null;
 	}>(c);
 	const files = Array.isArray(body?.files)
 		? body!.files!.map((f) => ({
@@ -371,6 +365,7 @@ content.post("/uploads", requirePermission("videos.publish"), async (c) => {
 		speech: Array.isArray(body?.speech?.pieces)
 			? { pieces: body!.speech!.pieces!, problem: body!.speech!.problem }
 			: undefined,
+		replaceLessonId: body?.replaceLessonId ? String(body.replaceLessonId) : null,
 	});
 	if (!result.ok) {
 		const status =
@@ -434,11 +429,14 @@ content.post("/uploads/:id/complete", requirePermission("videos.publish"), async
 		await uploadRejected(c.env, db, {
 			folder: upload.folder,
 			courseId: upload.courseId,
-			problems: done.missing.map(
-				(path) => `${path}: This file is missing. It didn't arrive.`,
-			),
+			problems: [
+				...done.missing.map((path) => `${path}: This file is missing. It didn't arrive.`),
+				...done.tooLarge.map((path) => `${path}: This file is larger than it should be.`),
+			],
 		});
-		return apiError(c, 422, "files_missing", { missing: done.missing });
+		return done.missing.length
+			? apiError(c, 422, "files_missing", { missing: done.missing })
+			: apiError(c, 422, "files_too_large", { files: done.tooLarge });
 	}
 	// The "ready for review" email waits for the captions, if they still have to be made.
 	if (upload.manifest.speech?.pieces.length) await queueCaptions(c.env, db, id);
@@ -641,9 +639,12 @@ content.delete("/uploads/:id", requirePermission("videos.publish"), async (c) =>
 	const db = c.get("db");
 	const upload = await getUpload(db, c.req.param("id"));
 	if (!upload) return apiError(c, 404, "not_found");
-	if (upload.status === "published") return apiError(c, 409, "already_published");
+	// What's left of a replaced or deleted video can go. One a lesson plays can't.
+	if (await isPlayed(db, upload.id)) return apiError(c, 409, "already_published");
 	await db.delete(uploads).where(eq(uploads.id, upload.id));
-	c.executionCtx.waitUntil(deleteUploadFiles(c.env, upload.id));
+	c.executionCtx.waitUntil(
+		abortUnfinished(c.env, upload).then(() => deleteUploadFiles(c.env, upload.id)),
+	);
 	return c.json({ ok: true });
 });
 

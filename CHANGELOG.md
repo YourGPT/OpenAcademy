@@ -125,6 +125,22 @@ This project uses [semantic versioning](https://semver.org). The admin's Setting
 - Hebrew names line up with the other languages on Languages and Review.
 - `/favicon.ico` serves the academy's favicon, or a default one, instead of a 404.
 
+### Fixes from the second round of GitHub issues
+
+- An exam can't be started or submitted more often than its tries allow, also when several requests arrive at once. Each learner has one open attempt per exam (migration `0013`, which also removes older duplicates that were never submitted) ([#29](https://github.com/YourGPT/OpenAcademy/issues/29)).
+- README: turn on R2 before you deploy ([#30](https://github.com/YourGPT/OpenAcademy/issues/30)).
+- **The hourly job now deletes uploads that were never published, with their files**: 7 days after their last change if they never finished, 30 days if they wait for review. It also clears what's left of replaced and deleted videos, which no longer show under Recent uploads. An upload whose files a video plays is never deleted ([#31](https://github.com/YourGPT/OpenAcademy/issues/31)).
+- An uploaded file can be at most 30 GB, and a folder 40 GB ([#31](https://github.com/YourGPT/OpenAcademy/issues/31)).
+- Saving the appearance with something that isn't a theme is refused, instead of putting the default theme on the site ([#31](https://github.com/YourGPT/OpenAcademy/issues/31)).
+- The rules of a live exam can't ask for more questions than its bank has, which hid the exam from learners. The admin says so when a live exam is already hidden ([#31](https://github.com/YourGPT/OpenAcademy/issues/31)).
+- A chapter can't start at or after the end of its video ([#31](https://github.com/YourGPT/OpenAcademy/issues/31)).
+- Names are saved without control and invisible characters, so a certificate and its verify page always show the same name ([#31](https://github.com/YourGPT/OpenAcademy/issues/31)).
+- "Download my data" also has exam attempts with scores, booked calls, activity and emails ([#31](https://github.com/YourGPT/OpenAcademy/issues/31)).
+- Unknown addresses under `/api/` answer with a JSON 404 ([#31](https://github.com/YourGPT/OpenAcademy/issues/31)).
+- Signing in again within a minute sends a new code when the last one was used. While you do have to wait, the page says so instead of saying a code was sent ([#32](https://github.com/YourGPT/OpenAcademy/issues/32)).
+- A course whose title has no letters from a to z gets the address `course`, not `video`. The course's Details tab has an **Address** field, and old links open the new address ([#32](https://github.com/YourGPT/OpenAcademy/issues/32)).
+- A video that was uploaded but never published is listed on its course, with **Continue** and **Delete**, and leaving its review page asks first ([#32](https://github.com/YourGPT/OpenAcademy/issues/32)).
+
 ### Fixes to Appearance and Pages
 
 - A renamed or deleted page is gone from its old address within about a minute, in every language. Before, a cached copy stayed public for up to a day.

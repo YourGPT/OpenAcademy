@@ -37,7 +37,9 @@ export interface FolderProblem {
 		| "original_audio_file"
 		| "unsupported_language"
 		| "ignored_file"
-		| "too_many_files";
+		| "too_many_files"
+		| "file_too_large"
+		| "folder_too_large";
 	message: string;
 	path?: string;
 }
@@ -65,6 +67,10 @@ export interface FolderManifest {
 }
 
 export const MAX_FOLDER_FILES = 200;
+const GB = 1000 ** 3;
+/** The most Cloudflare Stream takes for one video by default. */
+export const MAX_FILE_BYTES = 30 * GB;
+const MAX_FOLDER_BYTES = 40 * GB;
 export const DETAILS_FILE = "lesson.json";
 const LANG = /^[a-z]{2}(-[a-z]{2})?$/i;
 
@@ -126,6 +132,8 @@ export function analyzeFolder(
 
 	const videos: string[] = [];
 	const accept = (f: FolderFile) => {
+		if (f.size > MAX_FILE_BYTES)
+			problem("error", "file_too_large", "A file can be at most 30 GB.", f.path);
 		manifest.files.push(f);
 		manifest.totalBytes += f.size;
 	};
@@ -199,6 +207,8 @@ export function analyzeFolder(
 		}
 	}
 
+	if (manifest.totalBytes > MAX_FOLDER_BYTES)
+		problem("error", "folder_too_large", "A folder can be at most 40 GB.");
 	manifest.chapters.sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
 	if (videos.length === 0) {
 		problem("error", "missing_video", "Add the video: one .mp4 file at the top of the folder.");

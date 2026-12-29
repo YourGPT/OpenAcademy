@@ -100,7 +100,7 @@ const RECENT_STATUS: Record<
 > = {
 	uploading: { label: "Uploading", tone: "info" },
 	checking: { label: "Checking", tone: "info" },
-	ready: { label: "In review", tone: "warn" },
+	ready: { label: "Not published", tone: "warn" },
 	failed: { label: "Failed", tone: "error" },
 	published: { label: "Published", tone: "ok" },
 };
@@ -176,6 +176,7 @@ export default function Upload({ loaderData }: Route.ComponentProps) {
 				{
 					body: {
 						courseId: course.id,
+						replaceLessonId: replace?.id ?? null,
 						folder: manifest.folder,
 						files: [
 							...manifest.files.map((f) => ({ path: f.path, size: f.size })),

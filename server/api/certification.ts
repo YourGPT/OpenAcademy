@@ -134,8 +134,12 @@ certification.post("/courses/:slug/exam/start", requireUser, async (c) => {
 	if (name !== user.name) await db.update(users).set({ name }).where(eq(users.id, user.id));
 	const locale = pickLocale(state.languages, body.locale ?? user.locale);
 	if (!locale) return apiError(c, 409, "no_language");
-	const attempt = await startAttempt(db, exam, user.id, locale);
-	return c.json({ ok: true, attemptId: attempt.id });
+	const attemptId = await startAttempt(db, exam, user.id, locale, state.attemptsUsed);
+	if (!attemptId) {
+		const now = await examState(db, course.id, user.id);
+		return apiError(c, 409, now.status, { state: now });
+	}
+	return c.json({ ok: true, attemptId });
 });
 
 async function ownAttempt(db: Db, id: string, userId: string) {
@@ -207,13 +211,16 @@ certification.post("/exam-attempts/:id/submit", requireUser, async (c) => {
 	const { exam } = found;
 	let attempt: Attempt = found.attempt;
 	if (!attempt.submittedAt) {
-		attempt = await submitAttempt(db, exam, attempt);
-		await track(db, attempt.passed ? "exam_passed" : "exam_failed", {
-			userId: user.id,
-			courseId: exam.courseId,
-			locale: attempt.locale,
-			data: { score: attempt.score, total: attempt.total },
-		});
+		const closed = await submitAttempt(db, exam, attempt);
+		attempt = closed ?? (await ownAttempt(db, attempt.id, user.id))?.attempt ?? attempt;
+		if (!attempt.submittedAt) return apiError(c, 409, "out-of-tries");
+		if (closed)
+			await track(db, attempt.passed ? "exam_passed" : "exam_failed", {
+				userId: user.id,
+				courseId: exam.courseId,
+				locale: attempt.locale,
+				data: { score: attempt.score, total: attempt.total },
+			});
 		if (attempt.passed) {
 			const fresh = await db.select().from(users).where(eq(users.id, user.id)).get();
 			const name = fresh?.name || user.email.split("@")[0];

@@ -19,7 +19,7 @@ import {
 import { can, isRole } from "../lib/permissions";
 import { cleanFields } from "../lib/repo-components";
 import { getSetting, setSetting } from "../lib/settings";
-import { applyTemplate, readThemeFile, TEMPLATES, themeFile } from "../lib/theme";
+import { applyTemplate, isTheme, readThemeFile, TEMPLATES, themeFile } from "../lib/theme";
 import { audit } from "../services/accounts";
 import { withCurrentAddresses } from "../services/asset-addresses";
 import { cleanName, componentUsage, createComponent, getComponent } from "../services/components";
@@ -60,6 +60,7 @@ const headCode = (c: ApiContext) => can(c.get("session")!.user.role, "system.man
 customize.put("/appearance", requirePermission("settings.edit"), async (c) => {
 	const body = await readJson<{ theme: unknown; name: string; home: unknown }>(c);
 	if (!body?.theme) return apiError(c, 400, "invalid_body");
+	if (!isTheme(body.theme)) return apiError(c, 422, "not_a_theme");
 	const db = c.get("db");
 	const actor = c.get("session")!.user;
 	const theme = await publishTheme(c.env, db, body.theme, actor.id, { headCode: headCode(c) });
