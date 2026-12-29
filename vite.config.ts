@@ -8,6 +8,7 @@ import {
 	readGitHubRepo,
 	readMissingWorkflow,
 	readPackageVersion,
+	readWorkerName,
 } from "./scripts/read-wrangler.mjs";
 
 export default defineConfig({
@@ -49,7 +50,8 @@ export default defineConfig({
 		__R2_BUCKET__: JSON.stringify(readBucketName()),
 		__APP_VERSION__: JSON.stringify(readPackageVersion()),
 		__MIGRATIONS__: JSON.stringify(countMigrations()),
-		// For the link from Settings › System to the update workflow.
+		// For updating, in Settings › System: the prompt, and the link to the update workflow.
+		__WORKER_NAME__: JSON.stringify(readWorkerName()),
 		__GITHUB_REPO__: JSON.stringify(readGitHubRepo()),
 		__MISSING_WORKFLOW__: JSON.stringify(readMissingWorkflow()),
 	},

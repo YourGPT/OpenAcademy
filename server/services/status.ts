@@ -227,6 +227,16 @@ export interface EnvRow {
 	value: string;
 }
 
+/** The live values of the variables in wrangler.jsonc, for the update prompt. Never secrets. */
+export function liveVariables(env: AppEnv): Record<string, string> {
+	return Object.fromEntries(
+		getEnvRows(env)
+			.filter((row) => row.kind.startsWith("Variable"))
+			.map((row) => [row.name, String(env[row.name as keyof AppEnv] ?? "").trim()])
+			.filter(([, value]) => value),
+	);
+}
+
 /** The "Set at deploy" table. Secret values are never shown. */
 export function getEnvRows(env: AppEnv): EnvRow[] {
 	const shown = (v: string | undefined, placeholder: boolean) =>

@@ -508,6 +508,17 @@ describe("wrangler.jsonc", () => {
 	);
 	const read = (text) => parseJsonc(text).value;
 
+	test("gets the setting that keeps dashboard variables, and only new variables", () => {
+		const release = change(
+			shipped,
+			['"upload_source_maps": true,', '"upload_source_maps": true, "keep_vars": true,'],
+			['"R2_ACCOUNT_ID": ""', '"R2_ACCOUNT_ID": "", "NEW_ONE": "x"'],
+		);
+		const merged = read(mergeWrangler(shipped, own, release).text);
+		assert.equal(merged.keep_vars, true);
+		assert.deepEqual(merged.vars, { ...read(own).vars, NEW_ONE: "x" });
+	});
+
 	test("reads the shipped file, and leaves it alone when the release changed nothing", () => {
 		assert.equal(read(shipped).name, "yourgpt-academy");
 		assert.equal(mergeWrangler(shipped, own, shipped).text, own);

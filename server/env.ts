@@ -26,6 +26,7 @@ declare global {
 	const __APP_VERSION__: string;
 	const __MIGRATIONS__: number;
 	const __GITHUB_REPO__: string;
+	const __WORKER_NAME__: string;
 	const __MISSING_WORKFLOW__: string;
 }
 
@@ -37,6 +38,9 @@ export const BUNDLED_MIGRATIONS: number = typeof __MIGRATIONS__ === "number" ? _
 
 /** "owner/name" of the GitHub repo this was built from, or "" when the build couldn't tell. */
 export const GITHUB_REPO: string = typeof __GITHUB_REPO__ === "string" ? __GITHUB_REPO__ : "";
+
+/** `name` in wrangler.jsonc when this version was built. */
+export const WORKER_NAME: string = typeof __WORKER_NAME__ === "string" ? __WORKER_NAME__ : "";
 
 /** The update workflow for GitHub's new-file page, or "" when the repo has it. */
 export const MISSING_WORKFLOW: string =

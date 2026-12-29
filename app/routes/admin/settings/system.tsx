@@ -1,10 +1,21 @@
 import { getAppContext } from "@server/context";
-import { APP_VERSION, R2_BUCKET_NAME, siteOrigin } from "@server/env";
+import { APP_VERSION, R2_BUCKET_NAME, siteOrigin, WORKER_NAME } from "@server/env";
 import { can } from "@server/lib/permissions";
 import type { R2Check } from "@server/lib/r2";
 import { getSetting, getSettings } from "@server/lib/settings";
-import { getEnvRows, getHealth, getServices, type Tone } from "@server/services/status";
-import { addWorkflowUrl, checkForUpdate, updateWorkflowUrl } from "@server/services/updates";
+import {
+	getEnvRows,
+	getHealth,
+	getServices,
+	liveVariables,
+	type Tone,
+} from "@server/services/status";
+import {
+	addWorkflowUrl,
+	checkForUpdate,
+	ownRepo,
+	updateWorkflowUrl,
+} from "@server/services/updates";
 import { streamSummary } from "@server/services/video-delivery";
 import {
 	ArrowUpRight,
@@ -12,6 +23,7 @@ import {
 	CircleCheck,
 	CircleDashed,
 	CircleX,
+	Copy,
 	Download,
 	FileJson,
 	KeyRound,
@@ -27,6 +39,7 @@ import { toast } from "sonner";
 import { VideoDeliveryCard } from "@/components/admin/video-delivery-card";
 import { Switch } from "@/components/ui/switch";
 import { ApiError, api } from "@/lib/api";
+import { updatePrompt } from "@/lib/update-prompt";
 import { cn } from "@/lib/utils";
 import type { Route } from "./+types/system";
 
@@ -50,6 +63,9 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 		update,
 		updateWorkflow: updateWorkflowUrl(),
 		addWorkflow: addWorkflowUrl(),
+		repo: ownRepo(),
+		worker: WORKER_NAME,
+		variables: liveVariables(env),
 		env: getEnvRows(env),
 		services,
 		health,
@@ -198,6 +214,24 @@ export default function SystemSettings({ loaderData: d }: Route.ComponentProps) 
 		}
 	}
 
+	async function copyUpdatePrompt() {
+		try {
+			await navigator.clipboard.writeText(
+				updatePrompt({
+					current: d.update.current,
+					latest: d.update.latest!,
+					repo: d.repo,
+					worker: d.worker,
+					address: d.origin,
+					variables: d.variables,
+				}),
+			);
+			toast.success("Prompt copied. Paste it into your AI coding tool.");
+		} catch {
+			toast.error("Your browser didn't let us copy. Try again.");
+		}
+	}
+
 	async function sendTest() {
 		setTesting(true);
 		try {
@@ -237,7 +271,7 @@ export default function SystemSettings({ loaderData: d }: Route.ComponentProps) 
 			</div>
 
 			{d.update.newer ? (
-				<section className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl border border-info-line bg-info-soft p-5">
+				<section className="flex flex-wrap items-start gap-x-5 gap-y-3 rounded-xl border border-info-line bg-info-soft p-5">
 					<span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-white text-info">
 						<Rocket className="size-5" aria-hidden="true" />
 					</span>
@@ -249,72 +283,100 @@ export default function SystemSettings({ loaderData: d }: Route.ComponentProps) 
 							Your settings, videos and learners stay.
 						</span>
 						<ol className="m-0 mt-1.5 flex list-decimal flex-col gap-1 ps-5 text-[13px] leading-normal text-blue-800">
-							{d.addWorkflow ? (
-								<li>
-									Once:{" "}
-									<a
-										href={d.addWorkflow}
-										target="_blank"
-										rel="noreferrer"
-										className="font-medium text-info-ink underline"
-									>
-										add the update workflow
-									</a>{" "}
-									to your repo, and choose Commit changes.
-								</li>
-							) : null}
 							<li>
-								{d.updateWorkflow
-									? "Open the update workflow in your GitHub repo"
-									: "On GitHub, open your copy of the repo, then Actions › Update academy"}
-								, and choose Run workflow.
+								Copy the prompt and paste it into an AI coding tool on your
+								computer, such as Claude Code or Codex. It has no secrets.
 							</li>
-							<li>Read the pull request it opens, then merge it.</li>
 							<li>
-								Cloudflare builds and deploys it. Database changes run on their own.
+								It prepares the update in{" "}
+								{d.repo ? (
+									<span className="font-medium text-info-ink">{d.repo}</span>
+								) : (
+									"your copy of the repo"
+								)}
+								, and tells you what changes.
+							</li>
+							<li>
+								Say OK. Cloudflare deploys it to this same Worker and updates the
+								database.
 							</li>
 						</ol>
-						<span className="mt-1.5 text-[13px] leading-normal text-blue-800">
-							First time?{" "}
-							<a
-								href="https://github.com/YourGPT/OpenAcademy#updating"
-								target="_blank"
-								rel="noreferrer"
-								className="font-medium text-info-ink underline"
+						<span className="mt-3 flex flex-wrap gap-2">
+							<button
+								type="button"
+								onClick={copyUpdatePrompt}
+								className="flex h-8 items-center gap-1.5 rounded-lg bg-info px-3 text-[13px] font-medium text-white"
 							>
-								Allow it to open pull requests
-							</a>{" "}
-							once.
+								<Copy className="size-3.5" aria-hidden="true" />
+								Copy update prompt
+							</button>
+							{d.update.url ? (
+								<a
+									href={d.update.url}
+									target="_blank"
+									rel="noreferrer"
+									className="flex h-8 items-center gap-1.5 rounded-lg border border-info-line bg-white px-3 text-[13px] font-medium text-info-ink no-underline"
+								>
+									What's new
+									<ArrowUpRight className="size-3.5" aria-hidden="true" />
+								</a>
+							) : null}
 						</span>
-					</span>
-					<span className="flex flex-wrap gap-2">
-						{d.update.url ? (
-							<a
-								href={d.update.url}
-								target="_blank"
-								rel="noreferrer"
-								className={cn(
-									"flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium no-underline",
-									d.updateWorkflow
-										? "border border-info-line bg-white text-info-ink"
-										: "bg-info text-white",
-								)}
-							>
-								What's new
-								<ArrowUpRight className="size-3.5" aria-hidden="true" />
-							</a>
-						) : null}
-						{d.updateWorkflow ? (
-							<a
-								href={d.updateWorkflow}
-								target="_blank"
-								rel="noreferrer"
-								className="flex h-8 items-center gap-1.5 rounded-lg bg-info px-3 text-[13px] font-medium text-white no-underline"
-							>
-								Open the update workflow
-								<ArrowUpRight className="size-3.5" aria-hidden="true" />
-							</a>
-						) : null}
+						<details className="mt-3 text-[13px] leading-normal text-blue-800">
+							<summary className="w-fit cursor-pointer font-medium text-info-ink">
+								Or do it yourself on GitHub
+							</summary>
+							<ol className="m-0 mt-1.5 flex list-decimal flex-col gap-1 ps-5 text-[13px] leading-normal text-blue-800">
+								{d.addWorkflow ? (
+									<li>
+										Once:{" "}
+										<a
+											href={d.addWorkflow}
+											target="_blank"
+											rel="noreferrer"
+											className="font-medium text-info-ink underline"
+										>
+											add the update workflow
+										</a>{" "}
+										to your repo, and choose Commit changes.
+									</li>
+								) : null}
+								<li>
+									{d.updateWorkflow
+										? "Open the update workflow in your GitHub repo"
+										: "On GitHub, open your copy of the repo, then Actions › Update academy"}
+									, and choose Run workflow.
+								</li>
+								<li>Read the pull request it opens, then merge it.</li>
+								<li>
+									Cloudflare builds and deploys it. Database changes run on their
+									own.
+								</li>
+							</ol>
+							<span className="mt-1.5 block">
+								First time?{" "}
+								<a
+									href="https://github.com/YourGPT/OpenAcademy#updating"
+									target="_blank"
+									rel="noreferrer"
+									className="font-medium text-info-ink underline"
+								>
+									Allow it to open pull requests
+								</a>{" "}
+								once.
+							</span>
+							{d.updateWorkflow ? (
+								<a
+									href={d.updateWorkflow}
+									target="_blank"
+									rel="noreferrer"
+									className="mt-2 flex h-8 w-fit items-center gap-1.5 rounded-lg border border-info-line bg-white px-3 font-medium text-info-ink no-underline"
+								>
+									Open the update workflow
+									<ArrowUpRight className="size-3.5" aria-hidden="true" />
+								</a>
+							) : null}
+						</details>
 					</span>
 				</section>
 			) : null}

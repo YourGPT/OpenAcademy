@@ -3,14 +3,18 @@ import { describe, expect, it } from "vitest";
 import { splitLinks } from "../app/components/linked-text";
 import { type Frame, matchFrame, placeChapters, titleSpokenAt } from "../app/lib/chapter-times";
 import { localizedPath, safeNext, splitLocale } from "../app/lib/paths";
+import { updatePrompt } from "../app/lib/update-prompt";
 import { translate } from "../locales";
+import pkg from "../package.json";
 import { getDb } from "../server/db";
+import { type AppEnv, WORKER_NAME } from "../server/env";
 import { emailSenders, sendEmail } from "../server/lib/email";
 import { can, canManageRole, PERMISSIONS, ROLES } from "../server/lib/permissions";
 import { presignPut, r2KeyPresence } from "../server/lib/r2";
 import { hit } from "../server/lib/rate-limit";
 import { parseWidgetId } from "../server/lib/tutor";
-import { addWorkflowUrl, updateWorkflowUrl } from "../server/services/updates";
+import { liveVariables } from "../server/services/status";
+import { addWorkflowUrl, ownRepo, updateWorkflowUrl } from "../server/services/updates";
 
 describe("roles", () => {
 	it("follows the design's permission grid", () => {
@@ -280,5 +284,67 @@ describe("the update workflow's address", () => {
 		expect(addWorkflowUrl()).toBe("https://github.com/acme/academy/new/main?filename=a.yml");
 		expect(addWorkflowUrl("")).toBe("https://github.com/YourGPT/OpenAcademy#updating");
 		expect(addWorkflowUrl("acme/academy", "")).toBeNull();
+	});
+});
+
+describe("the update prompt", () => {
+	const input = {
+		current: "1.3.1",
+		latest: "1.4.0",
+		repo: ownRepo(),
+		worker: WORKER_NAME,
+		address: "https://learn.acme.com",
+		variables: { SITE_URL: "https://learn.acme.com", R2_ACCOUNT_ID: "abc123" },
+	};
+
+	it("names the academy's own repo, Worker and live variables", () => {
+		const prompt = updatePrompt(input);
+		expect(prompt).toContain("from version 1.3.1 to the latest release, which was 1.4.0");
+		expect(prompt).toContain('gh pr create --repo acme/academy"');
+		expect(prompt).toContain('"name" must be "acme-academy"');
+		expect(prompt).toContain("- SITE_URL: https://learn.acme.com\n- R2_ACCOUNT_ID: abc123\n");
+		expect(prompt).not.toMatch(/undefined|null/);
+	});
+
+	it("keeps variables that are only in the Cloudflare dashboard", () => {
+		expect(updatePrompt(input)).toContain('"keep_vars" must be true');
+	});
+
+	it("asks for the repo when it isn't known, and never uses ours", () => {
+		const prompt = updatePrompt({ ...input, repo: ownRepo("YourGPT/OpenAcademy") });
+		expect(prompt).toContain("- Code: ask me for it.");
+		expect(prompt).not.toContain("--repo");
+		expect(prompt).not.toMatch(/undefined|null/);
+	});
+
+	it("only runs scripts that exist", () => {
+		const used = [...updatePrompt(input).matchAll(/npm run ([\w:]+)/g)].map((m) => m[1]);
+		expect(new Set(used)).toEqual(new Set(["build", "deploy"]));
+		for (const name of used) expect(pkg.scripts).toHaveProperty(name!);
+	});
+
+	it("never has a secret", () => {
+		const names = Object.keys(
+			liveVariables({
+				...env,
+				SITE_URL: "https://learn.acme.com",
+				R2_ACCOUNT_ID: "abc123",
+				R2_ACCESS_KEY_ID: "secret",
+				R2_SECRET_ACCESS_KEY: "secret",
+				SMTP_URL: "secret",
+				STREAM_API_TOKEN: "secret",
+				TURNSTILE_SECRET: "secret",
+				TURNSTILE_SITE_KEY: "public",
+			} as unknown as AppEnv),
+		);
+		expect(names).toEqual(
+			expect.arrayContaining([
+				"ADMIN_EMAIL",
+				"SITE_URL",
+				"R2_ACCOUNT_ID",
+				"TURNSTILE_SITE_KEY",
+			]),
+		);
+		for (const name of names) expect(name).not.toMatch(/SECRET|TOKEN|KEY_ID|SMTP/);
 	});
 });

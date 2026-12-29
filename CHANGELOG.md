@@ -2,6 +2,11 @@
 
 This project uses [semantic versioning](https://semver.org). The admin's Settings › System page checks GitHub releases for a newer version.
 
+## Unreleased
+
+- **Settings › System › Copy update prompt**: paste it into an AI coding tool, such as Claude Code or Codex, and it updates the academy through your own repo. It keeps your Worker, database and variables, and asks before anything goes live. Updating on GitHub yourself works as before.
+- Deploys keep variables that are only in the Cloudflare dashboard (`keep_vars`).
+
 ## 1.3.1
 
 - The home page says "Ask, and keep learning."

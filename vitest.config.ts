@@ -32,6 +32,7 @@ export default defineConfig(async () => {
 			__APP_VERSION__: JSON.stringify("0.0.0-test"),
 			__MIGRATIONS__: JSON.stringify(migrations.length),
 			__GITHUB_REPO__: JSON.stringify("acme/academy"),
+			__WORKER_NAME__: JSON.stringify("acme-academy"),
 			__MISSING_WORKFLOW__: JSON.stringify("filename=a.yml"),
 		},
 		test: {

@@ -50,6 +50,11 @@ export function readBucketName() {
 	return config.r2_buckets?.find((b) => b.binding === "FILES")?.bucket_name ?? "";
 }
 
+/** The Worker's name, as the Deploy button wrote it into wrangler.jsonc. */
+export function readWorkerName() {
+	return readWranglerConfig().name ?? "";
+}
+
 export function readPackageVersion() {
 	return JSON.parse(readFileSync(`${root}package.json`, "utf8")).version;
 }

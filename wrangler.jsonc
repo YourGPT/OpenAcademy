@@ -16,6 +16,9 @@
 	},
 	"upload_source_maps": true,
 
+	/** A deploy keeps variables that are only in the Cloudflare dashboard. The ones below win. */
+	"keep_vars": true,
+
 	/**
 	 * Set at deploy. ADMIN_EMAIL, SITE_URL and EMAIL_FROM are required; R2_ACCOUNT_ID is needed
 	 * for uploads and can be added after deploy. For local development, .dev.vars overrides these.

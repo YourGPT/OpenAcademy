@@ -3,10 +3,15 @@ import { APP_VERSION, type AppEnv, GITHUB_REPO, MISSING_WORKFLOW } from "../env"
 /** Where releases are published. Forks check this repo for newer versions. */
 export const UPSTREAM_REPO = "YourGPT/OpenAcademy";
 
+/** The deployer's own repo, or null when it isn't known. Never ours. */
+export function ownRepo(repo = GITHUB_REPO): string | null {
+	return repo && repo.toLowerCase() !== UPSTREAM_REPO.toLowerCase() ? repo : null;
+}
+
 /** The "Update academy" workflow in the deployer's own repo, or null when it isn't known. */
 export function updateWorkflowUrl(repo = GITHUB_REPO): string | null {
-	if (!repo || repo.toLowerCase() === UPSTREAM_REPO.toLowerCase()) return null;
-	return `https://github.com/${repo}/actions/workflows/update-academy.yml`;
+	const own = ownRepo(repo);
+	return own && `https://github.com/${own}/actions/workflows/update-academy.yml`;
 }
 
 /**
