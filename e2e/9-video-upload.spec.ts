@@ -283,7 +283,11 @@ test("a video without sound asks for captions, or for a word that it needs none"
 }) => {
 	const admin = await browser.newContext({ storageState: adminState() });
 	const page = await admin.newPage();
+	// The connection drops once: the file is sent again.
+	let drops = 1;
+	await page.route(SENDING, (route) => (drops-- > 0 ? route.abort() : route.continue()));
 	await upload(page, NO_SOUND);
+	expect(drops).toBeLessThan(0);
 	await expect(page.getByText("This video has no sound.")).toBeVisible();
 	await page.getByRole("button", { name: "Publish", exact: true }).click();
 	await expect(page.getByText("Add the captions first")).toBeVisible();
@@ -291,5 +295,38 @@ test("a video without sound asks for captions, or for a word that it needs none"
 	await page.getByRole("button", { name: "Publish", exact: true }).click();
 	await expect(page.getByRole("row", { name: /^Move No sound up/ })).toContainText("Published");
 	await expect(page.getByText("has no original captions")).toHaveCount(0);
+	await admin.close();
+});
+
+test("an old tab can't bring back a video that was replaced", async ({ browser }) => {
+	const admin = await browser.newContext({ storageState: adminState() });
+	const old = await admin.newPage();
+	const page = await admin.newPage();
+	const edit = async (tab: Page) => {
+		await open(tab, courseUrl);
+		await tab.getByRole("button", { name: "More for No sound" }).click();
+	};
+	await edit(old);
+	await old.getByRole("menuitem", { name: "Edit video", exact: true }).click();
+	await expect(old.getByRole("heading", { name: "Edit the video" })).toBeVisible();
+	const oldUrl = old.url();
+
+	await edit(page);
+	await page.getByRole("menuitem", { name: /^Replace/ }).click();
+	await page.locator('input[accept="video/mp4,.mp4"]').setInputFiles(NO_SOUND);
+	await page.getByRole("button", { name: "Upload and review" }).click();
+	await expect(page.getByText("This video has no sound.")).toBeVisible({ timeout: 30_000 });
+	await page.getByRole("checkbox", { name: /Nobody speaks in this video/ }).click();
+	const newUrl = page.url().replace(/\?.*/, "");
+	await page.getByRole("button", { name: "Publish", exact: true }).click();
+	await expect(page.getByRole("row", { name: /^Move No sound up/ })).toContainText("Published");
+
+	await old.getByRole("button", { name: "Save changes" }).click();
+	await expect(old.getByText("This video was replaced or deleted in the meantime")).toBeVisible();
+	// The old address opens the video that's there now, and that one still plays.
+	await open(old, oldUrl);
+	await expect(old).toHaveURL(newUrl);
+	const video = await old.locator("video").first().getAttribute("src");
+	expect((await admin.request.get(new URL(video!, oldUrl).toString())).ok()).toBe(true);
 	await admin.close();
 });

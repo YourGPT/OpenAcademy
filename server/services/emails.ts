@@ -253,7 +253,9 @@ export interface EmailEvent {
 	replyTo?: string | null;
 }
 
-export type DeliveryStatus = EmailSend["status"] | "off" | "duplicate";
+/** "waiting": the sender's daily limit is reached, so the hourly job sends it later. */
+type Delivered = EmailSend["status"] | "waiting";
+export type DeliveryStatus = Delivered | "off" | "duplicate";
 
 function rowOf(e: EmailEvent) {
 	return {
@@ -340,16 +342,16 @@ export async function notify(
 
 /** Refusals that another try won't change. */
 const PERMANENT = /E_RECIPIENT_SUPPRESSED|E_VALIDATION_ERROR|E_CONTENT_TOO_LARGE/;
+/** Email Sending's limits. They say nothing about the email, so such a try doesn't count. */
+const DAILY_LIMIT = /E_DAILY_LIMIT_EXCEEDED/;
+const RATE_LIMIT = /E_RATE_LIMIT_EXCEEDED/;
 
 /**
  * Sends one row. Only one caller can claim it, so two queue messages for a row send one email.
- * Returns the row's new status ("queued" means try again), or null when it was already handled.
+ * Returns the row's new status ("queued" means try again, "waiting" that the hourly job will), or
+ * null when it was already handled.
  */
-export async function deliver(
-	env: AppEnv,
-	db: Db,
-	id: string,
-): Promise<EmailSend["status"] | null> {
+export async function deliver(env: AppEnv, db: Db, id: string): Promise<Delivered | null> {
 	const queued = await db.select().from(emailSends).where(eq(emailSends.id, id)).get();
 	if (queued?.status !== "queued") return null;
 	const [row] = await db
@@ -415,15 +417,30 @@ export async function deliver(
 	);
 	if (result.via !== "log") return finish("sent");
 	if (emailSenders(env).length === 1) return finish("logged");
-	const error = result.errors.join(" · ").slice(0, 500);
+	const reasons = result.errors.join(" · ");
+	const limited = DAILY_LIMIT.test(reasons);
+	const error = limited
+		? "The daily email limit is reached. This one is sent when the limit allows more."
+		: reasons.slice(0, 500);
+	if (limited || RATE_LIMIT.test(reasons)) {
+		await db
+			.update(emailSends)
+			.set({ status: "queued", attempts: row.attempts - 1, error })
+			.where(eq(emailSends.id, id));
+		return limited ? "waiting" : "queued";
+	}
 	const stop = row.attempts >= MAX_ATTEMPTS || PERMANENT.test(error);
 	return finish(stop ? "failed" : "queued", error);
 }
 
+/** Emails the hourly job queues at a time, and how many a queue takes in one call. */
+const SWEEP_LIMIT = 1000;
+const SEND_BATCH = 100;
+
 /**
- * Hourly: queues rows whose message was lost, and closes ones a crash left half sent. Those aren't
- * tried again, since the email may have gone out. Addresses go after 90 days; the row stays, so its
- * event still can't send again.
+ * Hourly: queues rows that wait for the daily limit or whose message was lost, and closes ones a
+ * crash left half sent. Those aren't tried again, since the email may have gone out. Addresses go
+ * after 90 days; the row stays, so its event still can't send again.
  */
 export async function sweepEmails(env: AppEnv, db: Db, now = Date.now()): Promise<string> {
 	await db.$client
@@ -438,15 +455,18 @@ export async function sweepEmails(env: AppEnv, db: Db, now = Date.now()): Promis
 		)
 		.bind(now - 90 * 24 * HOUR)
 		.run();
-	const lost = await db.$client
+	const waiting = await db.$client
 		.prepare(
-			"SELECT id FROM email_sends WHERE status = 'queued' AND updated_at < ?1 AND email != '' ORDER BY updated_at LIMIT 100",
+			"SELECT id FROM email_sends WHERE status = 'queued' AND updated_at < ?1 AND email != '' ORDER BY updated_at LIMIT ?2",
 		)
-		.bind(now - HOUR)
+		// Less than an hour, so one tried just after the last run isn't left for the next.
+		.bind(now - 50 * 60_000, SWEEP_LIMIT)
 		.all<{ id: string }>();
-	if (!lost.results.length) return "No emails were waiting.";
-	await env.JOBS.sendBatch(lost.results.map((r) => ({ body: message(r.id) })));
-	return `Queued ${lost.results.length} waiting emails again.`;
+	const ids = waiting.results.map((r) => r.id);
+	if (!ids.length) return "No emails were waiting.";
+	for (let i = 0; i < ids.length; i += SEND_BATCH)
+		await env.JOBS.sendBatch(ids.slice(i, i + SEND_BATCH).map((id) => ({ body: message(id) })));
+	return `Queued ${ids.length} waiting emails again.`;
 }
 
 /** Which emails have an edited template, for the list. */

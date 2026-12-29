@@ -48,7 +48,7 @@ Cloudflare measures real traffic first, so it can take about 15 minutes to have 
 
 ### Turn on uploads
 
-Admins upload videos from their browser straight to R2, through links that work for 15 minutes. The Deploy button can't create the R2 API token this needs, so add it yourself:
+Admins upload videos from their browser straight to R2, through links that work for 15 minutes. A longer upload gets new links as it goes, and a part that doesn't arrive is sent again. The Deploy button can't create the R2 API token this needs, so add it yourself:
 
 1. In the Cloudflare dashboard, open **R2 › Overview**, choose **Manage** next to **API Tokens**, then **Create Account API token**. Choose **Admin Read & Write** so the academy can set the bucket's CORS rule for `SITE_URL` itself. (With **Object Read & Write** on the bucket only, the admin shows the CORS rule for you to paste into the bucket's settings.)
 2. Set `R2_ACCOUNT_ID` (a variable), and `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` (secrets). [Where to set them](#all-variables-and-secrets) is different for the two.
@@ -308,7 +308,7 @@ Give an audience a webhook URL (any tool that takes JSON, an n8n Webhook node, a
 - **The editor** builds an email from blocks (heading, text, button, image, two columns, highlight, divider, space, logo) that you drag into order, with text per language and a live preview at desktop and phone width. Variables such as `{name}` and `{course}` fill in when it's sent; a line whose variable is empty is left out. "Send me a test" sends what's on screen, with sample values, to you only. "Reset to default" brings back the built-in version, which exists in all four languages.
 - **Look and timing** sets the colors, logo, footer and the days before the inactivity reminder for every email. Email apps don't show SVG, so an SVG logo is replaced by the academy's name.
 - **Unsubscribe.** Every course news email has a link that turns course news off without signing in, and a List-Unsubscribe header for the email app's own button (when `SITE_URL` is https). Learners can turn it back on there or under My learning.
-- **Sending.** Each event is stored once in `email_sends` under a key that names it, so an event that repeats doesn't send twice. Each email has its own queue message: one that fails is tried four times and doesn't hold up the rest. An email that was cut off mid-send is marked failed rather than risking a second copy. "Recent emails" shows the last 15. Addresses are removed from the log after 90 days.
+- **Sending.** Each event is stored once in `email_sends` under a key that names it, so an event that repeats doesn't send twice. Each email has its own queue message: one that fails is tried four times and doesn't hold up the rest. When Email Sending's daily limit is reached, the rest wait and the hourly job sends them once the limit allows more. An email that was cut off mid-send is marked failed rather than risking a second copy. "Recent emails" shows the last 15. Addresses are removed from the log after 90 days.
 
 Team notices go to the contact email in Settings › General. The default texts are in `locales/emails/`.
 

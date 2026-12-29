@@ -3,7 +3,7 @@
  * presigned URLs, then the folder is checked, reviewed and published as a lesson. A video without
  * captions comes with its sound in pieces, for services/captions.ts to make them from.
  */
-import { and, asc, desc, eq, max, min, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, max, min, or, sql } from "drizzle-orm";
 import {
 	chapters,
 	chapterTranslations,
@@ -173,6 +173,9 @@ export async function startUpload(
 	return { ok: true, uploadId, mode, targets, manifest };
 }
 
+const workerUrl = (uploadId: string, path: string) =>
+	`/api/admin/uploads/${uploadId}/file?path=${encodeURIComponent(path)}`;
+
 /** Where the browser sends one file. */
 export async function uploadTarget(
 	env: AppEnv,
@@ -184,7 +187,7 @@ export async function uploadTarget(
 	const contentType = contentTypeFor(f.path);
 	const target: UploadTarget = { path: f.path, key, size: f.size, contentType };
 	if (mode === "worker") {
-		target.url = `/api/admin/uploads/${uploadId}/file?path=${encodeURIComponent(f.path)}`;
+		target.url = workerUrl(uploadId, f.path);
 	} else if (f.size > MULTIPART_THRESHOLD) {
 		const r2UploadId = await createMultipartUpload(env, key, contentType);
 		const parts = Math.ceil(f.size / PART_SIZE);
@@ -196,6 +199,34 @@ export async function uploadTarget(
 		target.url = await presignPut(env, key, contentType);
 	}
 	return target;
+}
+
+/**
+ * A new link for a file that's still on its way, or for one part of it. Links work for 15 minutes,
+ * and a long upload takes longer. Null when that file or part isn't expected.
+ */
+export async function renewLink(
+	env: AppEnv,
+	upload: { id: string; status: string; manifest: StoredManifest },
+	path: string,
+	part: number | null,
+): Promise<string | null> {
+	const m = upload.manifest;
+	const added = Object.hasOwn(m.pending ?? {}, path) ? m.pending![path] : null;
+	const expected =
+		added ||
+		(upload.status === "uploading" &&
+			[...m.files, ...(m.speech?.pieces ?? [])].some((f) => f.path === path));
+	const mode = uploadMode(env);
+	if (!expected || mode === "off") return null;
+	if (mode === "worker") return workerUrl(upload.id, path);
+	const key = fileKey(upload.id, path);
+	const type = contentTypeFor(path);
+	const r2UploadId = added ? added.multipart : (m.multipart?.[path] ?? null);
+	if (!r2UploadId) return part === null ? presignPut(env, key, type) : null;
+	// R2 takes at most 10,000 parts.
+	if (part === null || !Number.isInteger(part) || part < 1 || part > 10_000) return null;
+	return presignUploadPart(env, key, r2UploadId, part, type);
 }
 
 /** One language's audio or captions of a lesson: replaces what it had. */
@@ -273,6 +304,30 @@ export async function getUpload(db: Db, id: string) {
 	const row = await db.select().from(uploads).where(eq(uploads.id, id)).get();
 	if (!row) return null;
 	return { ...row, manifest: row.manifest as unknown as StoredManifest };
+}
+
+/**
+ * Whether this upload was published and no lesson plays it any more: its video was replaced, or its
+ * lesson deleted. Its files are gone then, so nothing may be changed in it or published from it.
+ */
+export async function isRetired(db: Db, id: string): Promise<boolean> {
+	const row = await db
+		.select({ status: uploads.status, lessonId: lessons.id })
+		.from(uploads)
+		.leftJoin(lessons, eq(lessons.uploadId, uploads.id))
+		.where(eq(uploads.id, id))
+		.get();
+	return row?.status === "published" && !row.lessonId;
+}
+
+/** The upload a lesson plays now. */
+export async function lessonUpload(db: Db, lessonId: string): Promise<string | null> {
+	const lesson = await db
+		.select({ uploadId: lessons.uploadId })
+		.from(lessons)
+		.where(eq(lessons.id, lessonId))
+		.get();
+	return lesson?.uploadId ?? null;
 }
 
 /** Checks that every file arrived, reads the captions, and marks the folder ready for review. */
@@ -393,6 +448,7 @@ export async function publishUpload(
 	if (!upload) return { ok: false, error: "upload_not_found" };
 	if (upload.status !== "ready" && upload.status !== "published")
 		return { ok: false, error: "upload_not_ready" };
+	if (await isRetired(db, uploadId)) return { ok: false, error: "upload_replaced" };
 	const course = await db.select().from(courses).where(eq(courses.id, input.courseId)).get();
 	if (!course) return { ok: false, error: "course_not_found" };
 	const m = upload.manifest;
@@ -440,15 +496,9 @@ export async function publishUpload(
 		if (input.status === "same") status = existing.status;
 		previousUploadId = existing.uploadId;
 		if (existing.publishedAt) firstPublish = false;
-		// A new video replaces the old one: its Stream copy is out of date. That includes a copy
-		// still starting (claimed, no UID yet): forgetting the claim stops it being saved.
-		if (
-			(existing.streamUid || existing.streamStatus) &&
-			existing.videoKey !== fileKey(uploadId, m.video)
-		)
-			await forgetStreamCopy(env, db, existing);
-		await db.delete(lessonMedia).where(eq(lessonMedia.lessonId, lessonId));
-		await db
+		// Only while the lesson still has the video read above. Another tab may have replaced it
+		// since, and the files deleted at the end would then be the ones it plays.
+		const [saved] = await db
 			.update(lessons)
 			.set({
 				status,
@@ -462,7 +512,29 @@ export async function publishUpload(
 				publishedAt:
 					status === "published" ? (existing.publishedAt ?? now) : existing.publishedAt,
 			})
-			.where(eq(lessons.id, lessonId));
+			.where(
+				and(
+					eq(lessons.id, lessonId),
+					or(
+						eq(lessons.uploadId, uploadId),
+						already
+							? undefined
+							: existing.uploadId
+								? eq(lessons.uploadId, existing.uploadId)
+								: isNull(lessons.uploadId),
+					),
+				),
+			)
+			.returning({ id: lessons.id });
+		if (!saved) return { ok: false, error: already ? "upload_replaced" : "lesson_changed" };
+		// A new video replaces the old one: its Stream copy is out of date. That includes a copy
+		// still starting (claimed, no UID yet): forgetting the claim stops it being saved.
+		if (
+			(existing.streamUid || existing.streamStatus) &&
+			existing.videoKey !== fileKey(uploadId, m.video)
+		)
+			await forgetStreamCopy(env, db, existing);
+		await db.delete(lessonMedia).where(eq(lessonMedia.lessonId, lessonId));
 	} else {
 		const bounds = await db
 			.select({ lo: min(lessons.position), hi: max(lessons.position) })
