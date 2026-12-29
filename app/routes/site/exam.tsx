@@ -18,7 +18,7 @@ import {
 	Save,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { data, Link, redirect, useNavigate, useRevalidator } from "react-router";
+import { Link, redirect, useNavigate, useRevalidator } from "react-router";
 import { toast } from "sonner";
 import { MissedList, type MissedResult } from "@/components/certification/missed-list";
 import { SiteHeader } from "@/components/site-header";
@@ -34,6 +34,7 @@ import { Input } from "@/components/ui/input";
 import { useTimeZone } from "@/hooks/use-time-zone";
 import { ApiError, api } from "@/lib/api";
 import { useDir, useLocale, useRootData, useT } from "@/lib/i18n";
+import { courseNotHere } from "@/lib/moved-course";
 import { localizedPath } from "@/lib/paths";
 import { cn } from "@/lib/utils";
 import type { Route } from "./+types/exam";
@@ -41,7 +42,8 @@ import type { Route } from "./+types/exam";
 export const handle = { footer: false };
 
 export async function loader({ params, context, request }: Route.LoaderArgs) {
-	const { env, db, session, site } = getAppContext(context);
+	const ctx = getAppContext(context);
+	const { env, db, session, site } = ctx;
 	const locale: Locale = params.lang && isLocale(params.lang) ? params.lang : site.defaultLocale;
 	const path = (p: string) => localizedPath(p, locale, site.defaultLocale);
 	const detail = await getCourse(db, { slug: params.courseSlug }, locale);
@@ -49,7 +51,7 @@ export async function loader({ params, context, request }: Route.LoaderArgs) {
 		!detail ||
 		(detail.course.visibility === "hidden" && !can(session?.user.role, "admin.access"))
 	) {
-		throw data(null, { status: 404 });
+		throw await courseNotHere(ctx, request, params.courseSlug, locale, "/exam");
 	}
 	if (!session) {
 		const next = path(`/courses/${detail.course.slug}/exam`);
@@ -509,9 +511,11 @@ function ExamRunner({ d, attempt }: { d: Data; attempt: AttemptData }) {
 				setConfirming(false);
 				revalidator.revalidate();
 			}
-		} catch {
+		} catch (error) {
 			toast.error(t("errors.generic"));
 			setSubmitting(false);
+			// Handed in elsewhere, or out of tries: show where they stand now.
+			if (error instanceof ApiError && error.status === 409) revalidator.revalidate();
 		}
 	}
 

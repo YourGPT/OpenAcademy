@@ -21,6 +21,7 @@ import {
 } from "../services/emails";
 import { forwardEvents } from "../services/events-forward";
 import { getSiteInfo } from "../services/site";
+import { cleanUploads } from "../services/upload-cleanup";
 import {
 	checkStreamCopy,
 	deleteStreamCopy,
@@ -98,8 +99,8 @@ const handlers: Record<
 	JobKind,
 	(env: AppEnv, db: Db, msg: Partial<JobMessage>) => Promise<string>
 > = {
-	/** Expired codes, rate-limit windows and old sessions; raw events after 90 days. */
-	async cleanup(_env, db) {
+	/** Expired codes, rate-limit windows, old sessions and uploads; raw events after 90 days. */
+	async cleanup(env, db) {
 		await pruneCodes(db);
 		await pruneRateLimits(db);
 		const now = Date.now();
@@ -115,7 +116,8 @@ const handlers: Record<
 			.prepare("DELETE FROM job_runs WHERE started_at <= ?1")
 			.bind(now - 30 * DAY)
 			.run();
-		return "Removed expired codes, sessions and old events.";
+		const uploads = await cleanUploads(env, db);
+		return `Removed expired codes, sessions, old events and ${uploads} old uploads.`;
 	},
 
 	/** Rolls yesterday's raw events into daily_stats. Safe to run every hour. */

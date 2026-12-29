@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { users } from "../../db/schema";
 import { isLocale } from "../../locales";
+import { plainName } from "../lib/names";
 import { toSessionUser } from "../services/accounts";
 import { apiError, type HonoEnv, readJson, requireUser } from "./types";
 
@@ -20,7 +21,7 @@ me.patch("/", requireUser, async (c) => {
 	}
 	if (body.newsOptIn !== undefined) patch.newsOptIn = body.newsOptIn === true;
 	if (body.name !== undefined) {
-		const name = body.name === null ? null : String(body.name).trim().slice(0, 120);
+		const name = body.name === null ? null : plainName(String(body.name)).slice(0, 120);
 		patch.name = name || null;
 	}
 	const session = c.get("session")!;

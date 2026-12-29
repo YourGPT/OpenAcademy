@@ -38,6 +38,7 @@ import { audioFile, frameOf, pictureOf } from "@/lib/video-file.client";
 type FileInput = { kind: "audio" | "poster" | "chapter"; locale?: string };
 
 const FILE_ERRORS: Record<string, string> = {
+	too_large: "A file can be at most 30 GB.",
 	uploads_off: "Uploads are off until the R2 API token is set. See Settings › System.",
 	files_missing: "The file didn't arrive. Try again.",
 	not_found: "This has changed in the meantime. Reload the page.",

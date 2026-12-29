@@ -118,6 +118,21 @@ export async function completeMultipartUpload(
 	if (!res.ok) throw new Error(`R2 couldn't finish the upload (${res.status})`);
 }
 
+/** Drops a multipart upload that was never finished, and its parts. */
+export async function abortMultipartUpload(
+	env: AppEnv,
+	key: string,
+	uploadId: string,
+): Promise<void> {
+	const res = await client(env).fetch(
+		`${bucketEndpoint(env)}/${encodeKey(key)}?uploadId=${encodeURIComponent(uploadId)}`,
+		{ method: "DELETE" },
+	);
+	// 404: it was finished, or dropped already.
+	if (!res.ok && res.status !== 404)
+		throw new Error(`R2 couldn't stop the upload (${res.status})`);
+}
+
 export type R2CheckState =
 	| "missing" // keys not set
 	| "no-bucket" // bucket name unknown at build time

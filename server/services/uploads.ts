@@ -75,6 +75,8 @@ export interface StoredManifest extends FolderManifest {
 	noSpeech?: boolean;
 	/** Files being added on the review page, by path (video-files.ts). */
 	pending?: Record<string, PendingFile>;
+	/** The lesson whose video this one is meant to replace. */
+	replaces?: string;
 	/** Languages the admin removed, so lesson.json doesn't bring them back. */
 	dropped?: string[];
 }
@@ -109,6 +111,8 @@ export async function startUpload(
 		folder?: string;
 		userId: string;
 		speech?: SpeechInput;
+		/** Remembered with the upload, for when it's published later. */
+		replaceLessonId?: string | null;
 	},
 ): Promise<
 	| {
@@ -142,6 +146,14 @@ export async function startUpload(
 	manifest.multipart = {};
 	if (!manifest.captions[manifest.originalLocale])
 		manifest.speech = speechState(opts.speech ?? { pieces: [] });
+	if (opts.replaceLessonId) {
+		const lesson = await db
+			.select({ id: lessons.id })
+			.from(lessons)
+			.where(and(eq(lessons.id, opts.replaceLessonId), eq(lessons.courseId, course.id)))
+			.get();
+		if (lesson) manifest.replaces = lesson.id;
+	}
 	for (const f of [...manifest.files, ...(manifest.speech?.pieces ?? [])]) {
 		const target = await uploadTarget(env, mode, uploadId, f);
 		if (target.multipart) manifest.multipart[f.path] = target.multipart.uploadId;
@@ -281,8 +293,10 @@ export async function patchManifest(
 	const entries = Object.entries(changes);
 	const set = entries.map(([path], i) => `'${path}', json(?${i + 2})`).join(", ");
 	await db.$client
-		.prepare(`UPDATE uploads SET manifest = json_set(manifest, ${set}) WHERE id = ?1`)
-		.bind(id, ...entries.map(([, value]) => JSON.stringify(value)))
+		.prepare(
+			`UPDATE uploads SET manifest = json_set(manifest, ${set}), updated_at = ?${entries.length + 2} WHERE id = ?1`,
+		)
+		.bind(id, ...entries.map(([, value]) => JSON.stringify(value)), Date.now())
 		.run();
 }
 
@@ -322,17 +336,22 @@ export async function finishUpload(
 	db: Db,
 	id: string,
 	opts: { durationSec?: number | null },
-): Promise<{ ok: true; missing: [] } | { ok: false; missing: string[] }> {
+): Promise<{ ok: true; missing: [] } | { ok: false; missing: string[]; tooLarge: string[] }> {
 	const upload = await getUpload(db, id);
-	if (!upload) return { ok: false, missing: ["upload"] };
+	if (!upload) return { ok: false, missing: ["upload"], tooLarge: [] };
 	const missing: string[] = [];
+	/** Larger than the browser said, which is what the limits were checked against. */
+	const tooLarge: string[] = [];
 	for (const f of [...upload.manifest.files, ...(upload.manifest.speech?.pieces ?? [])]) {
 		const head = await env.FILES.head(fileKey(id, f.path));
 		if (!head) missing.push(f.path);
+		else if (head.size > f.size) tooLarge.push(f.path);
 	}
-	if (missing.length) {
+	if (missing.length || tooLarge.length) {
 		await db.update(uploads).set({ status: "failed" }).where(eq(uploads.id, id));
-		return { ok: false, missing };
+		// Only while it's new: a lesson may play the files of one that was finished before.
+		if (tooLarge.length && upload.status === "uploading") await deleteUploadFiles(env, id);
+		return { ok: false, missing, tooLarge };
 	}
 	let duration = opts.durationSec && opts.durationSec > 0 ? opts.durationSec : null;
 	if (!duration) {
@@ -388,7 +407,7 @@ export async function readDetails(
 		: null;
 }
 
-export function slugify(value: string): string {
+export function slugify(value: string, fallback = "video"): string {
 	const slug = value
 		.normalize("NFKD")
 		.replace(/[\u0300-\u036f]/g, "")
@@ -396,7 +415,7 @@ export function slugify(value: string): string {
 		.replace(/[^a-z0-9]+/g, "-")
 		.replace(/^-+|-+$/g, "")
 		.slice(0, 60);
-	return slug || "video";
+	return slug || fallback;
 }
 
 /** Lesson slugs that would clash with a course's own pages (/courses/:slug/exam). */
@@ -442,6 +461,9 @@ export async function publishUpload(
 	// Checked for every status, because a saved lesson can be published from the course page.
 	const noSpeech = !m.captions[original] && Boolean(input.noSpeech);
 	if (!m.captions[original] && !noSpeech) return { ok: false, error: "captions_needed" };
+	const end = upload.durationSec;
+	if (end && input.chapters.some((ch) => ch.startSec >= end))
+		return { ok: false, error: "chapter_after_end" };
 	const now = new Date();
 
 	// Transcripts from each language's captions.
@@ -735,7 +757,10 @@ export async function lessonsWithoutSpeech(db: Db): Promise<string[]> {
 	return rows.map((r) => r.id);
 }
 
-/** The latest uploads, for an editor limited to some courses (`scope`) only those of their courses. */
+/**
+ * The latest uploads, without videos that were replaced or whose lesson was deleted. For an editor
+ * limited to some courses (`scope`), only those of their courses.
+ */
 export async function recentUploads(db: Db, scope: string[] | null, limit = 8) {
 	return db
 		.select({
@@ -749,9 +774,12 @@ export async function recentUploads(db: Db, scope: string[] | null, limit = 8) {
 		})
 		.from(uploads)
 		.where(
-			scope
-				? sql`${uploads.courseId} IN (SELECT value FROM json_each(${JSON.stringify(scope)}))`
-				: undefined,
+			and(
+				sql`(${uploads.status} <> 'published' OR EXISTS (SELECT 1 FROM lessons l WHERE l.upload_id = ${uploads.id}))`,
+				scope
+					? sql`${uploads.courseId} IN (SELECT value FROM json_each(${JSON.stringify(scope)}))`
+					: undefined,
+			),
 		)
 		.orderBy(desc(uploads.createdAt))
 		.limit(limit)

@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { auditLog, users } from "../../db/schema";
 import { isLocale } from "../../locales";
 import type { Db } from "../db";
+import { plainName } from "../lib/names";
 import type { Role } from "../lib/permissions";
 import type { SessionUser } from "../lib/session";
 import { getSiteInfo } from "./site";
@@ -85,9 +86,10 @@ export async function ensureLearner(
 ): Promise<typeof users.$inferSelect> {
 	const existing = await db.select().from(users).where(eq(users.email, email)).get();
 	const invitedAt = new Date();
+	const name = plainName(opts.name ?? "") || null;
 	if (existing) {
 		const missing = {
-			...(!existing.name && opts.name ? { name: opts.name } : {}),
+			...(!existing.name && name ? { name } : {}),
 			...(existing.invitedAt ? {} : { invitedAt }),
 		};
 		if (Object.keys(missing).length)
@@ -101,7 +103,7 @@ export async function ensureLearner(
 			.insert(users)
 			.values({
 				email,
-				name: opts.name ?? null,
+				name,
 				locale,
 				source: opts.source,
 				sourceLinkId: opts.sourceLinkId ?? null,

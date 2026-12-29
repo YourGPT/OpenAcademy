@@ -149,7 +149,13 @@ export function SignInFlow({
 			}
 			if (err instanceof ApiError && err.code === "cooldown") {
 				setSent(err.data.sent !== false);
-				if (step === "email") setStep("code");
+				// The last code can be typed in. One that ran out of tries can't: say how long to wait.
+				if (step === "email" && err.data.usable !== false) {
+					setCode("");
+					setCodeError(null);
+					setNeedsNewCode(false);
+					setStep("code");
+				}
 			}
 		} finally {
 			setBusy(false);
@@ -442,9 +448,18 @@ export function SignInFlow({
 				</Button>
 			)}
 
-			{variant !== "sheet" || !sent ? (
-				<div className="flex justify-between gap-2 text-[13px] text-muted-foreground">
-					<span>{variant === "page" ? t("signIn.validFor") : t("signIn.pasteHint")}</span>
+			{variant === "sheet" && needsNewCode ? null : (
+				<div
+					className={cn(
+						"flex gap-2 text-[13px] text-muted-foreground",
+						variant === "sheet" ? "justify-center" : "justify-between",
+					)}
+				>
+					{variant === "sheet" ? null : (
+						<span>
+							{variant === "page" ? t("signIn.validFor") : t("signIn.pasteHint")}
+						</span>
+					)}
 					{needsNewCode ? null : secondsLeft > 0 ? (
 						<span aria-live="polite">
 							{t("signIn.resendIn", { time: countdown(secondsLeft) })}
@@ -460,7 +475,7 @@ export function SignInFlow({
 						</button>
 					)}
 				</div>
-			) : null}
+			)}
 
 			<p
 				className={cn(

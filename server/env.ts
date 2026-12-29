@@ -1,8 +1,5 @@
-/**
- * The Worker's environment: bindings and vars from wrangler.jsonc (typed by `wrangler types`)
- * plus secrets, which are optional until the admin sets them.
- */
-export type AppEnv = Omit<Env, "SESSION_SECRET" | "R2_ACCOUNT_ID" | "TURNSTILE_SITE_KEY"> & {
+/** Secrets and vars that are optional until the admin sets them. */
+interface OptionalEnv {
 	/** Signs session cookies. Made by `npm run deploy`; a D1-stored key stands in until then. */
 	SESSION_SECRET?: string;
 	R2_ACCOUNT_ID?: string;
@@ -14,7 +11,14 @@ export type AppEnv = Omit<Env, "SESSION_SECRET" | "R2_ACCOUNT_ID" | "TURNSTILE_S
 	STREAM_API_TOKEN?: string;
 	TURNSTILE_SITE_KEY?: string;
 	TURNSTILE_SECRET?: string;
-};
+}
+
+/**
+ * The Worker's environment: bindings and vars from wrangler.jsonc (typed by `wrangler types`)
+ * plus the optional ones. Those stay optional when they're in a developer's .dev.vars, which
+ * `wrangler types` reads too.
+ */
+export type AppEnv = Omit<Env, keyof OptionalEnv> & OptionalEnv;
 
 declare global {
 	/** Replaced at build time (vite.config.ts `define`). */
