@@ -6,6 +6,7 @@ import { can } from "@server/lib/permissions";
 import { getCourse, listPaths } from "@server/services/catalog";
 import { issuedCount } from "@server/services/certificates";
 import { courseLearners } from "@server/services/learners";
+import { UNPUBLISHED_DAYS, unpublishedUploads } from "@server/services/upload-cleanup";
 import { lessonsWithoutSpeech } from "@server/services/uploads";
 import {
 	ArrowDown,
@@ -31,7 +32,9 @@ import {
 	STATUS_TONE,
 	VISIBILITY,
 } from "@/components/admin/bits";
+import { CourseAddress } from "@/components/admin/course-address";
 import { AdminHeader } from "@/components/admin/shell";
+import { UnpublishedUploads } from "@/components/admin/unpublished-uploads";
 import {
 	Dialog,
 	DialogContent,
@@ -58,7 +61,11 @@ export async function loader({ params, context }: Route.LoaderArgs) {
 	const { env, db, session, site } = getAppContext(context);
 	if (!can(session?.user.role, "courses.edit")) throw data(null, { status: 403 });
 	if (!canReachCourse(session?.user, params.courseId)) throw data(null, { status: 403 });
-	const detail = await getCourse(db, { id: params.courseId });
+	const canUpload = can(session?.user.role, "videos.publish");
+	const [detail, unpublished] = await Promise.all([
+		getCourse(db, { id: params.courseId }),
+		canUpload ? unpublishedUploads(db, params.courseId) : [],
+	]);
 	if (!detail) throw data(null, { status: 404 });
 	const posters = Object.fromEntries(
 		await Promise.all(
@@ -88,7 +95,14 @@ export async function loader({ params, context }: Route.LoaderArgs) {
 		paths: await listPaths(db, "en"),
 		locales: site.locales as string[],
 		defaultLocale: site.defaultLocale,
-		canUpload: can(session?.user.role, "videos.publish"),
+		canUpload,
+		unpublished: unpublished.map((u) => ({
+			id: u.id,
+			name: u.folder || "Untitled video",
+			replaces: detail.lessons.find((l) => l.id === u.replaces)?.title ?? null,
+			uploaded: ago(u.createdAt.getTime()),
+		})),
+		unpublishedDays: UNPUBLISHED_DAYS,
 		certificates,
 		learners: {
 			count: learners.count,
@@ -309,6 +323,7 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 				{tab === "Videos" ? (
 					<div className="flex flex-wrap items-start gap-6">
 						<div className="flex min-w-0 flex-[999_1_620px] flex-col gap-6">
+							<UnpublishedUploads uploads={d.unpublished} days={d.unpublishedDays} />
 							<section className="overflow-hidden rounded-xl border">
 								<div className="flex flex-col gap-1 px-5 pb-3 pt-5">
 									<h2 className="m-0 text-base font-semibold">Videos</h2>
@@ -893,6 +908,10 @@ export default function CourseEditor({ loaderData: d }: Route.ComponentProps) {
 							) : null}
 						</div>
 					</form>
+				) : null}
+
+				{tab === "Details" ? (
+					<CourseAddress courseId={d.course.id} slug={d.course.slug} />
 				) : null}
 
 				{tab === "Learners" ? <CourseLearners learners={d.learners} /> : null}

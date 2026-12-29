@@ -195,6 +195,9 @@ async function main() {
 		process.exit(2);
 	}
 	const files = new Map();
+	const GB = 1000 ** 3;
+	const tooLarge = [];
+	let total = 0;
 	const walk = async (dir) => {
 		for (const entry of await readdir(dir, { withFileTypes: true })) {
 			if (
@@ -215,6 +218,8 @@ async function main() {
 			const bytes = new Uint8Array(whole ? size : Math.min(size, 64));
 			await file.read(bytes, 0, bytes.length, 0);
 			await file.close();
+			total += size;
+			if (size > 30 * GB) tooLarge.push(`${entry.name} is larger than 30 GB.`);
 			files.set(relative(folder, path).split(sep).join("/"), bytes);
 		}
 	};
@@ -223,6 +228,8 @@ async function main() {
 		original,
 		languages: [...new Set([original, ...languages])],
 	});
+	if (total > 40 * GB) tooLarge.push("The folder is larger than 40 GB.");
+	errors.push(...tooLarge);
 	for (const w of warnings) console.log(`Note: ${w}`);
 	for (const e of errors) console.log(`Fix: ${e}`);
 	console.log(errors.length ? `\n${errors.length} to fix.` : "\nThe folder is ready to upload.");

@@ -14,12 +14,13 @@ An open-source video academy with an AI tutor beside every lesson. It runs entir
 ## What you need
 
 - **A Cloudflare account on Workers Paid** ($5 a month). It's required: server-rendered pages and certificate images need more CPU time and a larger Worker than the Free plan allows, and Cloudflare Email Sending can only reach verified addresses on Free.
+- **R2 turned on in that account**, before you deploy. It stores every file: videos, captions, pictures and certificates. It's a separate subscription that needs a payment method and [has a free tier](https://developers.cloudflare.com/r2/pricing/), where a small academy usually stays.
 - **A way to send email**, for sign-in codes. Either your domain on Cloudflare DNS with [Email Sending](https://developers.cloudflare.com/email-service/), or any SMTP provider. Until one works, codes are written to the Worker's logs, so you can still finish setup.
 - **A GitHub account**. The button copies this repo into it, and Cloudflare redeploys whenever that copy changes.
 
 ## Deploy
 
-1. Click **Deploy to Cloudflare** above.
+1. If the account has never used R2, turn it on first: in the Cloudflare dashboard, open **Storage & databases › R2 › Overview** and complete the checkout. Without it, the deploy stops with "Please enable R2 through the Cloudflare Dashboard". Then click **Deploy to Cloudflare** above.
 2. Fill in the variables it asks for:
 
     | Variable             | What to enter                                                                   |
@@ -179,6 +180,8 @@ what-shipped-2026-07/
   ]
 }
 ```
+
+A file can be at most 30 GB, and a folder 40 GB with up to 200 files.
 
 To check a folder before you upload it, download `/tools/check-video-folder.mjs` from your academy and run `node check-video-folder.mjs "my-video" --original en --languages en,es`.
 

@@ -16,6 +16,7 @@ import {
 import type { CertificateView } from "../certificates/templates";
 import type { Db } from "../db";
 import { type AppEnv, siteOrigin } from "../env";
+import { plainName } from "../lib/names";
 import { getSetting } from "../lib/settings";
 import { track } from "./analytics";
 import { pick } from "./catalog";
@@ -356,7 +357,7 @@ export async function clearFiles(
 
 export function cleanName(input: unknown): string | null {
 	if (typeof input !== "string") return null;
-	const name = input.replace(/\s+/g, " ").trim();
+	const name = plainName(input);
 	if (name.length < 2 || name.length > 80) return null;
 	return name;
 }

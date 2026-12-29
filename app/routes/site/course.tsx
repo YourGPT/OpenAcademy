@@ -14,25 +14,27 @@ import {
 	PlaySquare,
 	Sparkle,
 } from "lucide-react";
-import { data, Link } from "react-router";
+import { Link } from "react-router";
 import { ExamCard } from "@/components/certification/exam-card";
 import { LinkedText } from "@/components/linked-text";
 import { formatTime } from "@/components/player/video-player";
 import { SiteHeader } from "@/components/site-header";
 import { useLocale, useRootData, useT } from "@/lib/i18n";
+import { courseNotHere } from "@/lib/moved-course";
 import { localizedPath } from "@/lib/paths";
 import { cn } from "@/lib/utils";
 import type { Route } from "./+types/course";
 
 export async function loader({ params, context, request }: Route.LoaderArgs) {
-	const { db, session, site, env } = getAppContext(context);
+	const ctx = getAppContext(context);
+	const { db, session, site, env } = ctx;
 	const locale: Locale = params.lang && isLocale(params.lang) ? params.lang : site.defaultLocale;
 	const detail = await getCourse(db, { slug: params.courseSlug }, locale);
 	if (
 		!detail ||
 		(detail.course.visibility === "hidden" && !can(session?.user.role, "admin.access"))
 	) {
-		throw data(null, { status: 404 });
+		throw await courseNotHere(ctx, request, params.courseSlug, locale);
 	}
 	const mode = await getSetting(db, "languages.fallback");
 	const lessons = detail.lessons.filter(

@@ -23,6 +23,7 @@ import {
 import { useSignIn } from "@/components/sign-in/sign-in-provider";
 import { SiteHeader } from "@/components/site-header";
 import { useLocale, useRootData, useT } from "@/lib/i18n";
+import { courseNotHere } from "@/lib/moved-course";
 import { localizedPath } from "@/lib/paths";
 import { cn } from "@/lib/utils";
 import type { Route } from "./+types/lesson";
@@ -30,14 +31,17 @@ import type { Route } from "./+types/lesson";
 export const handle = { footer: false };
 
 export async function loader({ params, context, request }: Route.LoaderArgs) {
-	const { env, db, session, site } = getAppContext(context);
+	const ctx = getAppContext(context);
+	const { env, db, session, site } = ctx;
 	const locale: Locale = params.lang && isLocale(params.lang) ? params.lang : site.defaultLocale;
 	if (!site.locales.includes(locale)) throw data(null, { status: 404 });
 	const offered = new Set<string>(site.locales);
 	const staff = can(session?.user.role, "admin.access");
 	const detail = await getCourse(db, { slug: params.courseSlug }, locale);
-	if (!detail || (detail.course.visibility === "hidden" && !staff))
-		throw data(null, { status: 404 });
+	if (!detail || (detail.course.visibility === "hidden" && !staff)) {
+		const lessonPath = `/${encodeURIComponent(params.lessonSlug)}`;
+		throw await courseNotHere(ctx, request, params.courseSlug, locale, lessonPath);
+	}
 	const summary = detail.lessons.find((l) => l.slug === params.lessonSlug);
 	if (!summary || (summary.status !== "published" && !staff)) throw data(null, { status: 404 });
 

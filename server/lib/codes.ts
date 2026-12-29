@@ -20,17 +20,31 @@ async function hashCode(env: AppEnv, db: Db, email: string, purpose: string, cod
 export type IssueResult =
 	{ ok: true; code: string; id: string } | { ok: false; reason: "cooldown"; retryAfter: number };
 
-/** Seconds until another code can go to `email`, or 0. */
-export async function resendWait(db: Db, email: string, purpose: CodePurpose): Promise<number> {
+/**
+ * Seconds until another code can go to `email` (0: now), and whether the last one still works. One
+ * that signed someone in doesn't count: they need a new one to sign in again. One that ran out of
+ * tries does.
+ */
+export async function resendWait(
+	db: Db,
+	email: string,
+	purpose: CodePurpose,
+): Promise<{ wait: number; usable: boolean }> {
 	const latest = await db
-		.select({ createdAt: loginCodes.createdAt })
+		.select({
+			createdAt: loginCodes.createdAt,
+			consumedAt: loginCodes.consumedAt,
+			attempts: loginCodes.attempts,
+		})
 		.from(loginCodes)
 		.where(and(eq(loginCodes.email, email), eq(loginCodes.purpose, purpose)))
 		.orderBy(desc(loginCodes.createdAt))
 		.get();
-	if (!latest) return 0;
+	const usable = Boolean(latest && !latest.consumedAt);
+	if (!latest || (latest.consumedAt && latest.attempts < CODE_MAX_ATTEMPTS))
+		return { wait: 0, usable };
 	const elapsed = (Date.now() - latest.createdAt.getTime()) / 1000;
-	return Math.max(0, Math.ceil(RESEND_COOLDOWN_SEC - elapsed));
+	return { wait: Math.max(0, Math.ceil(RESEND_COOLDOWN_SEC - elapsed)), usable };
 }
 
 /** Makes a new code for `email`, replacing any earlier one still waiting. */
@@ -39,7 +53,7 @@ export async function issueCode(
 	db: Db,
 	opts: { email: string; purpose: CodePurpose; newsOptIn?: boolean; locale?: string },
 ): Promise<IssueResult> {
-	const wait = await resendWait(db, opts.email, opts.purpose);
+	const { wait } = await resendWait(db, opts.email, opts.purpose);
 	if (wait) return { ok: false, reason: "cooldown", retryAfter: wait };
 	const now = Date.now();
 
