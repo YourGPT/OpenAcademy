@@ -54,6 +54,11 @@ export function readPackageVersion() {
 	return JSON.parse(readFileSync(`${root}package.json`, "utf8")).version;
 }
 
+/** The public keys that sign releases. Empty until a maintainer makes one: one-click updates are off. */
+export function readReleaseKeys() {
+	return JSON.parse(readFileSync(`${root}server/release-keys.json`, "utf8"));
+}
+
 /** How many migrations ship with this version, for the System screen's health check. */
 export function countMigrations() {
 	return readdirSync(`${root}db/migrations`).filter((f) => f.endsWith(".sql")).length;

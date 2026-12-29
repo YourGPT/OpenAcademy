@@ -56,12 +56,14 @@ describe("setup wizard API", () => {
 			["R2_SECRET_ACCESS_KEY", "uploads", "secret"],
 			["SMTP_URL", "optional", "secret"],
 			["STREAM_API_TOKEN", "optional", "secret"],
+			["CLOUDFLARE_API_TOKEN", "optional", "secret"],
 			["TURNSTILE_SITE_KEY", "optional", "variable"],
 			["TURNSTILE_SECRET", "optional", "secret"],
 		]);
 		const state = Object.fromEntries(variables.map((v) => [v.name, v.state]));
 		expect(state).toMatchObject({ ADMIN_EMAIL: "set", R2_ACCOUNT_ID: "missing" });
 		expect(text).not.toContain("owner@academy.test");
+		expect(text).not.toContain(env.CLOUDFLARE_API_TOKEN);
 
 		const example = getSetupVariables({
 			...env,

@@ -270,15 +270,17 @@ describe("chapter times from the video", () => {
 
 describe("the update workflow's address", () => {
 	it("points to the deployer's own repo, never ours", () => {
-		expect(updateWorkflowUrl()).toBe(
+		expect(updateWorkflowUrl("acme/academy")).toBe(
 			"https://github.com/acme/academy/actions/workflows/update-academy.yml",
 		);
 		expect(updateWorkflowUrl("yourgpt/openacademy")).toBeNull();
 		expect(updateWorkflowUrl("")).toBeNull();
 	});
 	it("adds the workflow only when the repo doesn't have it", () => {
-		expect(addWorkflowUrl()).toBe("https://github.com/acme/academy/new/main?filename=a.yml");
-		expect(addWorkflowUrl("")).toBe("https://github.com/YourGPT/OpenAcademy#updating");
+		expect(addWorkflowUrl("acme/academy")).toBe(
+			"https://github.com/acme/academy/new/main?filename=a.yml",
+		);
+		expect(addWorkflowUrl("")).toBe("https://github.com/YourGPT/OpenAcademy#through-github");
 		expect(addWorkflowUrl("acme/academy", "")).toBeNull();
 	});
 });

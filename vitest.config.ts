@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
@@ -5,6 +6,8 @@ import { defineConfig } from "vitest/config";
 // queue, through Miniflare. Browser flows are in e2e/ (Playwright).
 export default defineConfig(async () => {
 	const migrations = await readD1Migrations("./db/migrations");
+	// Signs the releases that tests/one-click.test.ts makes.
+	const releaseKey = generateKeyPairSync("ed25519");
 	return {
 		plugins: [
 			cloudflareTest({
@@ -22,7 +25,14 @@ export default defineConfig(async () => {
 						SMTP_URL: "",
 						SESSION_SECRET: "test-session-secret-0123456789abcdef",
 						R2_ACCOUNT_ID: "",
+						CLOUDFLARE_API_TOKEN: "test-cloudflare-token",
+						TEST_RELEASE_KEY: releaseKey.privateKey.export({ format: "jwk" }) as Record<
+							string,
+							string
+						>,
 					},
+					// Has no tables, to run the migrations on.
+					d1Databases: { EMPTY_DB: "empty" },
 				},
 			}),
 		],
@@ -33,6 +43,13 @@ export default defineConfig(async () => {
 			__MIGRATIONS__: JSON.stringify(migrations.length),
 			__GITHUB_REPO__: JSON.stringify("acme/academy"),
 			__MISSING_WORKFLOW__: JSON.stringify("filename=a.yml"),
+			__RELEASE_KEYS__: JSON.stringify([
+				Buffer.from(
+					releaseKey.publicKey.export({ format: "jwk" }).x ?? "",
+					"base64url",
+				).toString("base64"),
+			]),
+			__SOURCE_HASH__: JSON.stringify("source-of-this-build"),
 		},
 		test: {
 			include: ["tests/**/*.test.ts"],

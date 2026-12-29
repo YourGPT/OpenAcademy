@@ -11,6 +11,13 @@ interface OptionalEnv {
 	STREAM_API_TOKEN?: string;
 	TURNSTILE_SITE_KEY?: string;
 	TURNSTILE_SECRET?: string;
+	/** Cloudflare API token with Workers Scripts: Edit, for one-click updates. */
+	CLOUDFLARE_API_TOKEN?: string;
+	/** Set by a one-click update, because a release's files are the same for every academy. */
+	R2_BUCKET_NAME?: string;
+	GITHUB_REPO?: string;
+	/** For testing: the tag of a test release to update to, instead of the latest one. */
+	UPDATE_RELEASE?: string;
 }
 
 /**
@@ -27,16 +34,28 @@ declare global {
 	const __MIGRATIONS__: number;
 	const __GITHUB_REPO__: string;
 	const __MISSING_WORKFLOW__: string;
+	const __RELEASE_KEYS__: string[];
+	const __SOURCE_HASH__: string;
 }
 
-/** The R2 bucket's name, read from wrangler.jsonc at build time. */
-export const R2_BUCKET_NAME: string = typeof __R2_BUCKET__ === "string" ? __R2_BUCKET__ : "";
+/** The R2 bucket's name: from wrangler.jsonc at build time, or set by a one-click update. */
+export function bucketName(env: AppEnv): string {
+	return (typeof __R2_BUCKET__ === "string" && __R2_BUCKET__) || env.R2_BUCKET_NAME || "";
+}
 export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0";
 /** Migrations in db/migrations when this version was built. */
 export const BUNDLED_MIGRATIONS: number = typeof __MIGRATIONS__ === "number" ? __MIGRATIONS__ : 0;
 
-/** "owner/name" of the GitHub repo this was built from, or "" when the build couldn't tell. */
-export const GITHUB_REPO: string = typeof __GITHUB_REPO__ === "string" ? __GITHUB_REPO__ : "";
+/** "owner/name" of this academy's own GitHub repo, or "" when it isn't known. */
+export function githubRepo(env: AppEnv): string {
+	return (typeof __GITHUB_REPO__ === "string" && __GITHUB_REPO__) || env.GITHUB_REPO || "";
+}
+
+/** Public keys that sign releases (server/release-keys.json). None: one-click updates are off. */
+export const RELEASE_KEYS: string[] = typeof __RELEASE_KEYS__ === "object" ? __RELEASE_KEYS__ : [];
+
+/** A fingerprint of the code this was built from (scripts/release/source-hash.mjs). */
+export const SOURCE_HASH: string = typeof __SOURCE_HASH__ === "string" ? __SOURCE_HASH__ : "";
 
 /** The update workflow for GitHub's new-file page, or "" when the repo has it. */
 export const MISSING_WORKFLOW: string =

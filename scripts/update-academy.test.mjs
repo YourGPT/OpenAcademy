@@ -313,6 +313,7 @@ describe("the update", () => {
 			releases({
 				".github/workflows/ci.yml": "name: CI 2\n",
 				".github/workflows/extra.yml": "name: Extra\n",
+				".github/workflows/release.yml": "name: Release\n",
 			}),
 		);
 		assert.equal(
@@ -322,6 +323,8 @@ describe("the update", () => {
 		const text = describeUpdate(result);
 		assert.match(text, /`\.github\/workflows\/ci\.yml` \(changed\)/);
 		assert.match(text, /`\.github\/workflows\/extra\.yml` \(new\)/);
+		// Only our own repo publishes releases.
+		assert.doesNotMatch(text, /release\.yml/);
 	});
 
 	test("puts odd file names in the pull request as plain text", () => {

@@ -90,5 +90,6 @@
 	 * - R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY: an R2 API token, needed for uploads.
 	 * - Optional: SMTP_URL, TURNSTILE_SECRET, and STREAM_API_TOKEN (an API token with Stream: Edit)
 	 *   to play lessons from Cloudflare Stream (Settings › System).
+	 * - Optional: CLOUDFLARE_API_TOKEN (an API token with Workers Scripts: Edit) for one-click updates.
 	 */
 }

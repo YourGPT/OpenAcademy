@@ -69,6 +69,15 @@ export interface SettingValues {
 		ok: boolean;
 		error: string | null;
 	};
+	/** The last check of CLOUDFLARE_API_TOKEN, for one-click updates. Never the token itself. */
+	"update.token": {
+		/** When a check was queued that hasn't answered yet. */
+		checking: number | null;
+		checkedAt: number | null;
+		error: string | null;
+		/** The Worker it can update. */
+		worker: string | null;
+	};
 	/** Stands in for SESSION_SECRET until it is set as a Worker secret. */
 	"auth.fallbackSecret": string | null;
 	/** The academy's certificate design (see server/certificates/design.ts). Courses can override it. */
@@ -135,6 +144,7 @@ export const SETTING_DEFAULTS: SettingValues = {
 		ok: false,
 		error: null,
 	},
+	"update.token": { checking: null, checkedAt: null, error: null, worker: null },
 	"auth.fallbackSecret": null,
 	"certificates.design": null,
 	beforeCall: {

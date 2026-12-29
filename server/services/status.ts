@@ -11,7 +11,7 @@ import {
 	EXAMPLE_VALUES,
 	isPlaceholderEmail,
 	isPlaceholderSiteUrl,
-	R2_BUCKET_NAME,
+	RELEASE_KEYS,
 } from "../env";
 import { emailSenders } from "../lib/email";
 import { r2KeyPresence } from "../lib/r2";
@@ -231,7 +231,7 @@ export interface EnvRow {
 export function getEnvRows(env: AppEnv): EnvRow[] {
 	const shown = (v: string | undefined, placeholder: boolean) =>
 		v ? (placeholder ? `${v} (example value)` : v) : "";
-	return [
+	const rows = [
 		{
 			name: "ADMIN_EMAIL",
 			kind: "Variable · required",
@@ -302,6 +302,13 @@ export function getEnvRows(env: AppEnv): EnvRow[] {
 			value: env.STREAM_API_TOKEN ? "hidden" : "",
 		},
 		{
+			name: "CLOUDFLARE_API_TOKEN",
+			kind: "Secret · optional",
+			what: "Lets the Owner update the academy with one click, in Settings › System.",
+			set: Boolean(env.CLOUDFLARE_API_TOKEN),
+			value: env.CLOUDFLARE_API_TOKEN ? "hidden" : "",
+		},
+		{
 			name: "TURNSTILE_SITE_KEY",
 			kind: "Variable · optional",
 			what: "Turnstile's public site key, shown on the sign-in form.",
@@ -316,6 +323,8 @@ export function getEnvRows(env: AppEnv): EnvRow[] {
 			value: env.TURNSTILE_SECRET ? "hidden" : "",
 		},
 	];
+	// No use to anyone while this build knows no key that signs releases.
+	return RELEASE_KEYS.length ? rows : rows.filter((r) => r.name !== "CLOUDFLARE_API_TOKEN");
 }
 
 export interface SetupVariable {
@@ -415,5 +424,3 @@ export async function getHealth(env: AppEnv, db: Db): Promise<HealthRow[]> {
 		},
 	];
 }
-
-export { R2_BUCKET_NAME };

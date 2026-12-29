@@ -345,6 +345,9 @@ const ACTION_TEXT: Record<string, string> = {
 	"share_link.update": "edited a share link",
 	"learners.invite": "invited learners",
 	"learners.export": "exported learners",
+	"system.update_start": "started an update",
+	"system.update_done": "updated the academy",
+	"system.update_failed": "started an update that failed",
 };
 
 export interface ActivityItem {
