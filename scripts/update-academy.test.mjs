@@ -313,7 +313,6 @@ describe("the update", () => {
 			releases({
 				".github/workflows/ci.yml": "name: CI 2\n",
 				".github/workflows/extra.yml": "name: Extra\n",
-				".github/workflows/release.yml": "name: Release\n",
 			}),
 		);
 		assert.equal(
@@ -323,8 +322,6 @@ describe("the update", () => {
 		const text = describeUpdate(result);
 		assert.match(text, /`\.github\/workflows\/ci\.yml` \(changed\)/);
 		assert.match(text, /`\.github\/workflows\/extra\.yml` \(new\)/);
-		// Only our own repo publishes releases.
-		assert.doesNotMatch(text, /release\.yml/);
 	});
 
 	test("puts odd file names in the pull request as plain text", () => {
@@ -510,6 +507,17 @@ describe("wrangler.jsonc", () => {
 		['"R2_ACCOUNT_ID": ""', '"R2_ACCOUNT_ID": "account-id"'],
 	);
 	const read = (text) => parseJsonc(text).value;
+
+	test("gets the setting that keeps dashboard variables, and only new variables", () => {
+		const release = change(
+			shipped,
+			['"upload_source_maps": true,', '"upload_source_maps": true, "keep_vars": true,'],
+			['"R2_ACCOUNT_ID": ""', '"R2_ACCOUNT_ID": "", "NEW_ONE": "x"'],
+		);
+		const merged = read(mergeWrangler(shipped, own, release).text);
+		assert.equal(merged.keep_vars, true);
+		assert.deepEqual(merged.vars, { ...read(own).vars, NEW_ONE: "x" });
+	});
 
 	test("reads the shipped file, and leaves it alone when the release changed nothing", () => {
 		assert.equal(read(shipped).name, "yourgpt-academy");

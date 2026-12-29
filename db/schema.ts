@@ -939,39 +939,3 @@ export const jobRuns = sqliteTable(
 	},
 	(t) => [index("job_runs_kind_idx").on(t.kind, t.startedAt)],
 );
-
-/**
- * One-click updates (server/services/one-click.ts). A retry goes on with the same row. The old and
- * the new version both use this table during an update, so only add nullable columns to it.
- */
-export const updates = sqliteTable(
-	"updates",
-	{
-		id: id(),
-		fromVersion: text("from_version").notNull(),
-		toVersion: text("to_version").notNull(),
-		status: text("status", { enum: ["running", "done", "failed"] }).notNull(),
-		step: text("step").notNull(),
-		/** New on every start, so messages from an earlier try are ignored. */
-		runToken: text("run_token").notNull(),
-		/** Why it failed or is waiting, in words for the Owner. */
-		message: text("message"),
-		/** The Cloudflare account and Worker, found by the first step. */
-		accountId: text("account_id"),
-		workerName: text("worker_name"),
-		/** Cloudflare's IDs of the Worker version that was live before, and of the new one. */
-		fromVersionId: text("from_version_id"),
-		toVersionId: text("to_version_id"),
-		/** Just before the first database change: the time to restore the database to. */
-		restoreAt: ts("restore_at"),
-		startedBy: text("started_by"),
-		startedAt: createdAt("started_at"),
-		/** The last sign of life. A run that's silent for long has died. */
-		updatedAt: updatedAt(),
-		finishedAt: ts("finished_at"),
-	},
-	(t) => [
-		// Only one update at a time, also when two clicks arrive together.
-		uniqueIndex("updates_one_running").on(t.status).where(sql`${t.status} = 'running'`),
-	],
-);

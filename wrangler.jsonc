@@ -16,6 +16,9 @@
 	},
 	"upload_source_maps": true,
 
+	/** A deploy keeps variables that are only in the Cloudflare dashboard. The ones below win. */
+	"keep_vars": true,
+
 	/**
 	 * Set at deploy. ADMIN_EMAIL, SITE_URL and EMAIL_FROM are required; R2_ACCOUNT_ID is needed
 	 * for uploads and can be added after deploy. For local development, .dev.vars overrides these.
@@ -90,6 +93,5 @@
 	 * - R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY: an R2 API token, needed for uploads.
 	 * - Optional: SMTP_URL, TURNSTILE_SECRET, and STREAM_API_TOKEN (an API token with Stream: Edit)
 	 *   to play lessons from Cloudflare Stream (Settings › System).
-	 * - Optional: CLOUDFLARE_API_TOKEN (an API token with Workers Scripts: Edit) for one-click updates.
 	 */
 }

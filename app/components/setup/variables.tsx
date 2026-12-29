@@ -31,24 +31,6 @@ const R2_TOKEN_STEPS = [
 	</>,
 ];
 
-/** Cloudflare's page for a new token, with the one permission it needs already chosen. */
-const updateToken = `api-tokens&permissionGroupKeys=${encodeURIComponent('[{"key":"workers_scripts","type":"edit"}]')}&name=Academy%20updates`;
-
-/** How to make CLOUDFLARE_API_TOKEN: here and in Settings › System. */
-export const UPDATE_TOKEN_STEPS = [
-	<>
-		In the Cloudflare account your academy runs in, open{" "}
-		<Out href={dash(updateToken)}>a new API token</Out>. The permission{" "}
-		<b>Workers Scripts: Edit</b> is already chosen. Create the token and copy it.
-	</>,
-	<>
-		Open <Out href={dash("workers-and-pages")}>Workers &amp; Pages</Out>, then your Worker ›
-		Settings › Variables and Secrets › Add. Choose the type <b>Secret</b>, name it{" "}
-		<code className={code}>CLOUDFLARE_API_TOKEN</code>, paste the token and deploy.
-	</>,
-	"The token can change every Worker in that account, with their settings and secrets. If you run other Workers, keep the academy in an account of its own.",
-];
-
 /** Where each value comes from, as steps. */
 function howTo(name: string, origin: string): React.ReactNode[] {
 	switch (name) {
@@ -127,8 +109,6 @@ function howTo(name: string, origin: string): React.ReactNode[] {
 				</>,
 				"Then turn Stream on in Settings › System.",
 			];
-		case "CLOUDFLARE_API_TOKEN":
-			return UPDATE_TOKEN_STEPS;
 		case "TURNSTILE_SITE_KEY":
 			return [
 				<>

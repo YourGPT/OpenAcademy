@@ -2,11 +2,10 @@
 
 This project uses [semantic versioning](https://semver.org). The admin's Settings › System page checks GitHub releases for a newer version.
 
-## Unreleased: one-click updates
+## Unreleased
 
-- **Settings › System › Update now** installs a signed release from the admin, without GitHub, and shows a restore point. Settings, secrets, videos, learners and variables changed in Cloudflare stay. Only the Owner can start it.
-- It needs a new optional secret, `CLOUDFLARE_API_TOKEN`. The setup wizard and Settings › System say how to make it.
-- An academy whose code was changed updates through GitHub, as before. An academy on 1.3 needs one last update that way to get the button.
+- **Settings › System › Copy update prompt**: paste it into an AI coding tool, such as Claude Code or Codex, and it updates the academy through your own repo. It keeps your Worker, database and variables, and asks before anything goes live. Updating on GitHub yourself works as before.
+- Deploys keep variables that are only in the Cloudflare dashboard (`keep_vars`).
 
 ## 1.3.1
 

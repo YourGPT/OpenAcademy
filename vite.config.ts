@@ -8,13 +8,8 @@ import {
 	readGitHubRepo,
 	readMissingWorkflow,
 	readPackageVersion,
-	readReleaseKeys,
+	readWorkerName,
 } from "./scripts/read-wrangler.mjs";
-import { hashSource } from "./scripts/release/source-hash.mjs";
-
-// The files of a release run in every academy, so nothing in them is about one copy. The update
-// gives the Worker these values as variables instead (server/env.ts).
-const release = process.env.ACADEMY_RELEASE === "1";
 
 export default defineConfig({
 	plugins: [
@@ -52,15 +47,13 @@ export default defineConfig({
 	cacheDir: process.env.ACADEMY_STATE_DIR ? "node_modules/.vite-e2e" : undefined,
 	define: {
 		// The R2 binding doesn't expose its bucket's name, and presigned URLs and CORS need it.
-		__R2_BUCKET__: JSON.stringify(release ? "" : readBucketName()),
+		__R2_BUCKET__: JSON.stringify(readBucketName()),
 		__APP_VERSION__: JSON.stringify(readPackageVersion()),
 		__MIGRATIONS__: JSON.stringify(countMigrations()),
-		// For the link from Settings › System to the update workflow.
-		__GITHUB_REPO__: JSON.stringify(release ? "" : readGitHubRepo()),
-		__MISSING_WORKFLOW__: JSON.stringify(release ? "" : readMissingWorkflow()),
-		// For one-click updates: whose releases to trust, and whether this copy's code was changed.
-		__RELEASE_KEYS__: JSON.stringify(readReleaseKeys()),
-		__SOURCE_HASH__: JSON.stringify(hashSource()),
+		// For updating, in Settings › System: the prompt, and the link to the update workflow.
+		__WORKER_NAME__: JSON.stringify(readWorkerName()),
+		__GITHUB_REPO__: JSON.stringify(readGitHubRepo()),
+		__MISSING_WORKFLOW__: JSON.stringify(readMissingWorkflow()),
 	},
 	// Finds every package at the start. Found later, one makes the page reload, which loses what was
 	// typed, such as in the setup wizard on a fresh copy.

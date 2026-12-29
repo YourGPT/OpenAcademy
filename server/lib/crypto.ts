@@ -16,11 +16,6 @@ export function toBase64(buf: ArrayBuffer): string {
 	return btoa(binary);
 }
 
-/** Bytes from plain Base64. Throws when the text isn't Base64. */
-export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
-	return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-}
-
 export function toBase64Url(buf: ArrayBuffer | Uint8Array): string {
 	const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
 	let bin = "";

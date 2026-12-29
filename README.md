@@ -85,27 +85,21 @@ The setup wizard's first step lists every one of them, says which are set, and w
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Secrets          | For uploads  | An R2 API token                                        |
 | `SMTP_URL`                                 | Secret           | Optional     | Any email provider                                     |
 | `STREAM_API_TOKEN`                         | Secret           | Optional     | Lets lessons play from Cloudflare Stream (see below)   |
-| `CLOUDFLARE_API_TOKEN`                     | Secret           | Optional     | One-click updates (see below)                          |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET`   | Variable, secret | Optional     | A bot check on the sign-in form                        |
 
 ## Updating
 
-**Settings › System** says when a newer release is out. Your settings, secrets, videos and learners stay. If you never changed the code, update with [one click](#one-click). If you did, update [through GitHub](#through-github), which keeps your changes. An academy on 1.3 needs one last update through GitHub to get the button.
+**Settings › System** says when a newer release is out. You update from your own copy of the repo on GitHub, and your settings, videos and learners stay.
 
-### One click
+### With an AI coding tool
 
-Once, give the academy an API token:
+1. In **Settings › System**, choose **Copy update prompt**. Paste it into an AI coding tool that runs commands on your computer, such as Claude Code or Codex.
+2. It makes the update in your repo, tests it, opens a pull request and tells you what changes. It uses your own GitHub sign-in, so a private repo works too.
+3. Say OK. It merges the pull request, and Cloudflare deploys to the same Worker and database.
 
-1. In the Cloudflare account your academy runs in, open [a new API token](https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%5D&name=Academy%20updates). The permission **Workers Scripts: Edit** is already chosen. Create the token and copy it.
-2. In **Workers & Pages**, open your Worker, then **Settings › Variables and Secrets › Add**. Choose the type **Secret**, name it `CLOUDFLARE_API_TOKEN`, paste the token and deploy.
+The prompt has your repo, your Worker's name and the variables in use, so the update keeps them. It has no secrets. It works on a new computer too, and if your repo is gone, it has the AI make a new one for the same Worker and database.
 
-Then the Owner opens **Settings › System** and chooses **Update now**. The page shows each step. If one fails before the switch to the new version, the old one keeps running and the page says why.
-
-**The token can change every Worker in that Cloudflare account**, with their settings and secrets. The academy never shows it or saves it anywhere else. If you run other Workers, keep the academy in an account of its own.
-
-**Disconnect your GitHub repo** after the first one-click update, or its next push puts the old version back: in Cloudflare, open the Worker, then **Settings › Builds › Disconnect**. From then on, change variables in the Worker's settings, not in `wrangler.jsonc`.
-
-### Through GitHub
+### Yourself, on GitHub
 
 **Once, before your first update:**
 
@@ -124,22 +118,22 @@ What the update does with your copy:
 - **Your own code changes** stay. Where you and the release changed the same lines, the pull request is marked as having conflicts, and the file shows both versions. Builds and deploys stop until you fix them and delete `UPDATE-CONFLICTS.md`, so your live academy isn't affected.
 - **Files in `.github/workflows`** are never changed, because GitHub doesn't let an Action do that. The pull request lists the ones to copy yourself.
 
-**Dashboard variables:** each deploy replaces the variables set in the Cloudflare dashboard with the ones under `vars` in `wrangler.jsonc`. If you changed one there, such as `SITE_URL` or `R2_ACCOUNT_ID`, put the same value in `wrangler.jsonc` before you merge. Secrets aren't affected.
+**Dashboard variables:** each deploy replaces the variables set in the Cloudflare dashboard with the ones under `vars` in `wrangler.jsonc`. If you changed one there, such as `SITE_URL` or `R2_ACCOUNT_ID`, put the same value in `wrangler.jsonc` before you merge. Secrets aren't affected, and neither are variables that `wrangler.jsonc` doesn't list. The AI prompt does this for you.
 
 If your repo isn't on GitHub, run `node scripts/update-academy.mjs` in a clone of it. It makes a local branch with the same update, for you to push and merge.
 
 ### Going back
 
-Migrations run before the new version goes live, and going back to older code doesn't undo them. A one-click update saves a restore point, and **Settings › System** shows it. Before you merge an update that changes the database, save one yourself. `YOUR_DATABASE` is the `database_name` in your `wrangler.jsonc`:
+Migrations run before the new version goes live, and going back to older code doesn't undo them. Before you merge an update that changes the database, save a restore point. `YOUR_DATABASE` is the `database_name` in your `wrangler.jsonc`:
 
 ```bash
 npx wrangler d1 time-travel info YOUR_DATABASE
 ```
 
-It prints a bookmark. If something goes wrong after the update:
+It prints a bookmark. Without one, use the time just before the update instead: `--timestamp=2026-01-31T10:00:00Z`. If something goes wrong after the update:
 
-1. In the Cloudflare dashboard, open your Worker's **Deployments** and roll back to the version before. If you updated through GitHub, revert the pull request too, or the next build deploys it again. Often this is enough.
-2. If the older version doesn't work with the changed database, restore the database as well (after a one-click update, with `--timestamp=RESTORE_POINT` instead):
+1. In the Cloudflare dashboard, open your Worker's **Deployments** and roll back to the version before. Revert the pull request on GitHub too, or the next build deploys it again. Often this is enough.
+2. If the older version doesn't work with the changed database, restore the database as well:
 
     ```bash
     npx wrangler d1 time-travel restore YOUR_DATABASE --bookmark=BOOKMARK
@@ -150,12 +144,6 @@ It prints a bookmark. If something goes wrong after the update:
 ### Publishing a release
 
 For maintainers. The update compares two release tags, so each release needs a tag that matches `version` in `package.json`, such as `v1.4.0`. Change `version` only in the commit you release, and tag it right away: a copy made in between calls itself up to date until the release after it. The update works out which commit of `main` such a copy came from, and stops if the copy looks older than its version. When you change the update workflow, change `scripts/update-academy.yml` and the link under "Updating" too. A test checks both.
-
-**One-click updates** need signed files. Once, make a GitHub environment named `release` that only `v*` tags can use, run `node scripts/release/new-key.mjs FILE`, and follow the steps it prints. After that, each tag gets a draft release with four signed files. Publish it when they're all there.
-
-- Migrations run while the version before is still live, so it must keep working with them. D1 stops a migration file after 30 seconds: split a big change over several files.
-- A release that needs a new database, bucket, namespace or queue can't be installed with one click. The page then points to GitHub.
-- To test a release, tag it like `v1.4.0-rc.1` and publish it as a pre-release. On a separate test academy, set the variable `UPDATE_RELEASE` to that tag.
 
 ## Adding a video
 

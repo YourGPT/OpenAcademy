@@ -451,10 +451,7 @@ export function prepareUpdate({ cwd, upstream, latest, lock = rebuildLock }) {
 			}
 			return list;
 		};
-		// Copies don't publish releases, so they have no use for that one.
-		result.workflows = changed([WORKFLOWS]).filter(
-			(f) => f.path !== `${WORKFLOWS}/release.yml`,
-		);
+		result.workflows = changed([WORKFLOWS]);
 		result.migrations = changed(["db/migrations"])
 			.filter((f) => f.status === "A" && f.path.endsWith(".sql"))
 			.map((f) => f.path);

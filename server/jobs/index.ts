@@ -20,7 +20,6 @@ import {
 	sweepEmails,
 } from "../services/emails";
 import { forwardEvents } from "../services/events-forward";
-import { runTokenCheck, runUpdateStep, type UpdateMessage } from "../services/one-click";
 import { getSiteInfo } from "../services/site";
 import { cleanUploads } from "../services/upload-cleanup";
 import {
@@ -45,7 +44,7 @@ export const JOB_KINDS = [
 /**
  * Plus jobs queued by other jobs or by the admin: one audience's send, and copying a lesson's
  * video to Cloudflare Stream (copy, check until ready, delete), one email, a new video's emails,
- * captions for a video uploaded without them, and the steps of a one-click update.
+ * and captions for a video uploaded without them.
  */
 export type JobKind =
 	| (typeof JOB_KINDS)[number]
@@ -55,11 +54,9 @@ export type JobKind =
 	| "stream-delete"
 	| "email-send"
 	| "email-new-video"
-	| "captions-make"
-	| "update-check"
-	| "update-step";
+	| "captions-make";
 
-export interface JobMessage extends UpdateMessage {
+export interface JobMessage {
 	kind: JobKind;
 	runId: string;
 	queuedAt: number;
@@ -77,7 +74,7 @@ export interface JobMessage extends UpdateMessage {
 	streamUid?: string;
 	/** For stream-delete: the Stream account the video is in. */
 	accountId?: string;
-	/** For stream-check and update-step: checks so far. */
+	/** For stream-check: checks so far. */
 	checks?: number;
 	/** Filled in by the consumer: 1 on the first try. */
 	attempts?: number;
@@ -275,14 +272,6 @@ const handlers: Record<
 	async "stream-delete"(env, db, msg) {
 		return deleteStreamCopy(env, db, { streamUid: msg.streamUid, accountId: msg.accountId });
 	},
-	/** Whether CLOUDFLARE_API_TOKEN can update this Worker. */
-	async "update-check"(env, db, msg) {
-		return runTokenCheck(env, db, msg);
-	},
-	/** One step of a one-click update. Queues the next one itself. */
-	async "update-step"(env, db, msg) {
-		return runUpdateStep(env, db, msg);
-	},
 	/** Hourly: follows copies, releases dead claims, and finds videos deleted on Stream. */
 	async "stream-sync"(env, db) {
 		return syncStreamCopies(env, db);
@@ -325,7 +314,6 @@ export async function queue(batch: MessageBatch<unknown>, env: AppEnv): Promise<
 		}
 		const runId = body.runId ?? crypto.randomUUID();
 		body.attempts = message.attempts;
-		body.queue = batch.queue;
 		try {
 			// email_sends already records each email, so thousands don't fill the job log.
 			if (body.kind !== "email-send")

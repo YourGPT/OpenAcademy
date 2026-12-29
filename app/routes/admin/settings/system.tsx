@@ -1,32 +1,45 @@
 import { getAppContext } from "@server/context";
-import { APP_VERSION, bucketName, RELEASE_KEYS, siteOrigin } from "@server/env";
+import { APP_VERSION, R2_BUCKET_NAME, siteOrigin, WORKER_NAME } from "@server/env";
 import { can } from "@server/lib/permissions";
 import type { R2Check } from "@server/lib/r2";
 import { getSetting, getSettings } from "@server/lib/settings";
-import { getTokenStatus, getUpdateState } from "@server/services/one-click";
-import { getEnvRows, getHealth, getServices, type Tone } from "@server/services/status";
-import { checkForUpdate, githubUpdate } from "@server/services/updates";
+import {
+	getEnvRows,
+	getHealth,
+	getServices,
+	liveVariables,
+	type Tone,
+} from "@server/services/status";
+import {
+	addWorkflowUrl,
+	checkForUpdate,
+	ownRepo,
+	updateWorkflowUrl,
+} from "@server/services/updates";
 import { streamSummary } from "@server/services/video-delivery";
 import {
+	ArrowUpRight,
 	ChevronRight,
 	CircleCheck,
 	CircleDashed,
 	CircleX,
+	Copy,
 	Download,
 	FileJson,
 	KeyRound,
 	Loader2,
 	Mail,
 	RefreshCw,
+	Rocket,
 	TriangleAlert,
 } from "lucide-react";
 import { useState } from "react";
 import { data, Link, useRevalidator } from "react-router";
 import { toast } from "sonner";
-import { UpdateCard, UpdateTokenCard } from "@/components/admin/update-card";
 import { VideoDeliveryCard } from "@/components/admin/video-delivery-card";
 import { Switch } from "@/components/ui/switch";
 import { ApiError, api } from "@/lib/api";
+import { updatePrompt } from "@/lib/update-prompt";
 import { cn } from "@/lib/utils";
 import type { Route } from "./+types/system";
 
@@ -34,7 +47,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 	const { env, db, session } = getAppContext(context);
 	// Deploy settings belong to the Owner.
 	if (!can(session?.user.role, "system.manage")) throw data(null, { status: 403 });
-	const [services, health, info, r2Status, componentScripts, video, summary, update, token] =
+	const [services, health, update, r2Status, componentScripts, video, summary] =
 		await Promise.all([
 			getServices(env, db),
 			getHealth(env, db),
@@ -43,20 +56,21 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 			getSetting(db, "components.scripts"),
 			getSettings(db, ["video.delivery", "video.stream"]),
 			streamSummary(db),
-			getUpdateState(db),
-			getTokenStatus(env, db),
 		]);
 	const stream = video["video.stream"];
 	return {
 		version: APP_VERSION,
-		updates: { info, update, token, github: githubUpdate(env) },
-		// Until a maintainer makes a key for releases, one-click updates don't exist.
-		oneClick: RELEASE_KEYS.length > 0,
+		update,
+		updateWorkflow: updateWorkflowUrl(),
+		addWorkflow: addWorkflowUrl(),
+		repo: ownRepo(),
+		worker: WORKER_NAME,
+		variables: liveVariables(env),
 		env: getEnvRows(env),
 		services,
 		health,
 		r2Status,
-		bucket: bucketName(env),
+		bucket: R2_BUCKET_NAME,
 		origin: siteOrigin(env, request),
 		email: session!.user.email,
 		componentScripts,
@@ -200,6 +214,24 @@ export default function SystemSettings({ loaderData: d }: Route.ComponentProps) 
 		}
 	}
 
+	async function copyUpdatePrompt() {
+		try {
+			await navigator.clipboard.writeText(
+				updatePrompt({
+					current: d.update.current,
+					latest: d.update.latest!,
+					repo: d.repo,
+					worker: d.worker,
+					address: d.origin,
+					variables: d.variables,
+				}),
+			);
+			toast.success("Prompt copied. Paste it into your AI coding tool.");
+		} catch {
+			toast.error("Your browser didn't let us copy. Try again.");
+		}
+	}
+
 	async function sendTest() {
 		setTesting(true);
 		try {
@@ -238,19 +270,128 @@ export default function SystemSettings({ loaderData: d }: Route.ComponentProps) 
 				</p>
 			</div>
 
-			<UpdateCard data={d.updates} />
+			{d.update.newer ? (
+				<section className="flex flex-wrap items-start gap-x-5 gap-y-3 rounded-xl border border-info-line bg-info-soft p-5">
+					<span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-white text-info">
+						<Rocket className="size-5" aria-hidden="true" />
+					</span>
+					<span className="flex flex-[1_1_320px] flex-col gap-0.5">
+						<span className="font-semibold text-info-ink">
+							Version {d.update.latest} is out. You're on {d.update.current}.
+						</span>
+						<span className="text-[13px] leading-normal text-blue-800">
+							Your settings, videos and learners stay.
+						</span>
+						<ol className="m-0 mt-1.5 flex list-decimal flex-col gap-1 ps-5 text-[13px] leading-normal text-blue-800">
+							<li>
+								Copy the prompt and paste it into an AI coding tool on your
+								computer, such as Claude Code or Codex. It has no secrets.
+							</li>
+							<li>
+								It prepares the update in{" "}
+								{d.repo ? (
+									<span className="font-medium text-info-ink">{d.repo}</span>
+								) : (
+									"your copy of the repo"
+								)}
+								, and tells you what changes.
+							</li>
+							<li>
+								Say OK. Cloudflare deploys it to this same Worker and updates the
+								database.
+							</li>
+						</ol>
+						<span className="mt-3 flex flex-wrap gap-2">
+							<button
+								type="button"
+								onClick={copyUpdatePrompt}
+								className="flex h-8 items-center gap-1.5 rounded-lg bg-info px-3 text-[13px] font-medium text-white"
+							>
+								<Copy className="size-3.5" aria-hidden="true" />
+								Copy update prompt
+							</button>
+							{d.update.url ? (
+								<a
+									href={d.update.url}
+									target="_blank"
+									rel="noreferrer"
+									className="flex h-8 items-center gap-1.5 rounded-lg border border-info-line bg-white px-3 text-[13px] font-medium text-info-ink no-underline"
+								>
+									What's new
+									<ArrowUpRight className="size-3.5" aria-hidden="true" />
+								</a>
+							) : null}
+						</span>
+						<details className="mt-3 text-[13px] leading-normal text-blue-800">
+							<summary className="w-fit cursor-pointer font-medium text-info-ink">
+								Or do it yourself on GitHub
+							</summary>
+							<ol className="m-0 mt-1.5 flex list-decimal flex-col gap-1 ps-5 text-[13px] leading-normal text-blue-800">
+								{d.addWorkflow ? (
+									<li>
+										Once:{" "}
+										<a
+											href={d.addWorkflow}
+											target="_blank"
+											rel="noreferrer"
+											className="font-medium text-info-ink underline"
+										>
+											add the update workflow
+										</a>{" "}
+										to your repo, and choose Commit changes.
+									</li>
+								) : null}
+								<li>
+									{d.updateWorkflow
+										? "Open the update workflow in your GitHub repo"
+										: "On GitHub, open your copy of the repo, then Actions › Update academy"}
+									, and choose Run workflow.
+								</li>
+								<li>Read the pull request it opens, then merge it.</li>
+								<li>
+									Cloudflare builds and deploys it. Database changes run on their
+									own.
+								</li>
+							</ol>
+							<span className="mt-1.5 block">
+								First time?{" "}
+								<a
+									href="https://github.com/YourGPT/OpenAcademy#updating"
+									target="_blank"
+									rel="noreferrer"
+									className="font-medium text-info-ink underline"
+								>
+									Allow it to open pull requests
+								</a>{" "}
+								once.
+							</span>
+							{d.updateWorkflow ? (
+								<a
+									href={d.updateWorkflow}
+									target="_blank"
+									rel="noreferrer"
+									className="mt-2 flex h-8 w-fit items-center gap-1.5 rounded-lg border border-info-line bg-white px-3 font-medium text-info-ink no-underline"
+								>
+									Open the update workflow
+									<ArrowUpRight className="size-3.5" aria-hidden="true" />
+								</a>
+							) : null}
+						</details>
+					</span>
+				</section>
+			) : null}
 
 			<div className="flex flex-wrap items-start gap-6">
 				<section className="min-w-0 flex-[999_1_520px] overflow-hidden rounded-xl border">
 					<div className="flex flex-col gap-1 px-5 pb-2 pt-5">
 						<h2 className="m-0 text-base font-semibold">Set at deploy</h2>
 						<p className="m-0 text-sm leading-normal text-muted-foreground">
-							Asked for by the Deploy to Cloudflare button. Change a secret in your
-							Worker's settings on Cloudflare. After a one-click update, change a
-							variable there too. Before that, change it under{" "}
+							Asked for by the Deploy to Cloudflare button. Change a variable under{" "}
 							<code className="font-mono text-[13px]">vars</code> in{" "}
 							<code className="font-mono text-[13px]">wrangler.jsonc</code>, in your
-							copy of the repo, or the next deploy puts the old value back.
+							copy of the repo. Change a secret in your Worker's settings on
+							Cloudflare. A variable changed there goes back to the file's value on
+							the next deploy.
 						</p>
 					</div>
 					<div className="overflow-x-auto">
@@ -413,9 +554,8 @@ export default function SystemSettings({ loaderData: d }: Route.ComponentProps) 
 						</li>
 						<li>
 							In <code className="font-mono">wrangler.jsonc</code>, set{" "}
-							<code className="font-mono">R2_ACCOUNT_ID</code> and commit (after a
-							one-click update, add it as a variable in your Worker's settings). In
-							your Worker's Settings › Variables and Secrets, add the secrets{" "}
+							<code className="font-mono">R2_ACCOUNT_ID</code> and commit. In your
+							Worker's Settings › Variables and Secrets, add the secrets{" "}
 							<code className="font-mono">R2_ACCESS_KEY_ID</code> and{" "}
 							<code className="font-mono">R2_SECRET_ACCESS_KEY</code>.
 						</li>
@@ -436,8 +576,6 @@ export default function SystemSettings({ loaderData: d }: Route.ComponentProps) 
 					Check keys and set CORS
 				</button>
 			</Card>
-
-			{d.oneClick ? <UpdateTokenCard initial={d.updates.token} /> : null}
 
 			<VideoDeliveryCard d={d.videoDelivery} />
 

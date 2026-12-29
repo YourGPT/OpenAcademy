@@ -12,12 +12,6 @@ import {
 } from "../lib/settings";
 import { audit } from "../services/accounts";
 import { sendCode } from "../services/emails";
-import {
-	getTokenStatus,
-	getUpdateState,
-	queueTokenCheck,
-	startUpdate,
-} from "../services/one-click";
 import { checkStream, sendExistingToStream, streamSummary } from "../services/video-delivery";
 import { apiError, type HonoEnv, readJson, requirePermission } from "./types";
 
@@ -122,31 +116,6 @@ admin.post("/system/stream/send-existing", requirePermission("system.manage"), a
 	return c.json({ ok: true, queued });
 });
 
-// One-click updates. Only here: the management API and MCP have no operation for them.
-
-/** Where the last update and the token check are. The System screen asks while one is running. */
-admin.get("/system/update", requirePermission("system.manage"), async (c) => {
-	const db = c.get("db");
-	const [update, token] = await Promise.all([getUpdateState(db), getTokenStatus(c.env, db)]);
-	return c.json({ ok: true, update, token });
-});
-
-admin.post("/system/update", requirePermission("system.manage"), async (c) => {
-	const body = await readJson<{ version: string }>(c);
-	if (typeof body?.version !== "string") return apiError(c, 400, "invalid_version");
-	const db = c.get("db");
-	const error = await startUpdate(c.env, db, c.get("session")!.user.id, body.version);
-	if (error) return apiError(c, 409, error);
-	return c.json({ ok: true, update: await getUpdateState(db) });
-});
-
-admin.post("/system/update/check-token", requirePermission("system.manage"), async (c) => {
-	if (!c.env.CLOUDFLARE_API_TOKEN) return apiError(c, 409, "no_token");
-	const db = c.get("db");
-	await queueTokenCheck(c.env, db, c.get("session")!.user.id);
-	return c.json({ ok: true, token: await getTokenStatus(c.env, db) });
-});
-
 /** Sends a test code to the signed-in Owner, to check that email reaches an inbox. */
 admin.post("/system/test-email", requirePermission("system.manage"), async (c) => {
 	const db = c.get("db");
@@ -171,8 +140,7 @@ const EXPORTED_SETTINGS = (Object.keys(SETTING_DEFAULTS) as SettingKey[]).filter
 		k !== "auth.fallbackSecret" &&
 		k !== "email.status" &&
 		k !== "r2.status" &&
-		k !== "video.stream" &&
-		k !== "update.token",
+		k !== "video.stream",
 );
 
 /** Settings as JSON, to import into another academy like a theme. No secrets. */

@@ -11,7 +11,7 @@ import {
 	EXAMPLE_VALUES,
 	isPlaceholderEmail,
 	isPlaceholderSiteUrl,
-	RELEASE_KEYS,
+	R2_BUCKET_NAME,
 } from "../env";
 import { emailSenders } from "../lib/email";
 import { r2KeyPresence } from "../lib/r2";
@@ -227,11 +227,21 @@ export interface EnvRow {
 	value: string;
 }
 
+/** The live values of the variables in wrangler.jsonc, for the update prompt. Never secrets. */
+export function liveVariables(env: AppEnv): Record<string, string> {
+	return Object.fromEntries(
+		getEnvRows(env)
+			.filter((row) => row.kind.startsWith("Variable"))
+			.map((row) => [row.name, String(env[row.name as keyof AppEnv] ?? "").trim()])
+			.filter(([, value]) => value),
+	);
+}
+
 /** The "Set at deploy" table. Secret values are never shown. */
 export function getEnvRows(env: AppEnv): EnvRow[] {
 	const shown = (v: string | undefined, placeholder: boolean) =>
 		v ? (placeholder ? `${v} (example value)` : v) : "";
-	const rows = [
+	return [
 		{
 			name: "ADMIN_EMAIL",
 			kind: "Variable · required",
@@ -302,13 +312,6 @@ export function getEnvRows(env: AppEnv): EnvRow[] {
 			value: env.STREAM_API_TOKEN ? "hidden" : "",
 		},
 		{
-			name: "CLOUDFLARE_API_TOKEN",
-			kind: "Secret · optional",
-			what: "Lets the Owner update the academy with one click, in Settings › System.",
-			set: Boolean(env.CLOUDFLARE_API_TOKEN),
-			value: env.CLOUDFLARE_API_TOKEN ? "hidden" : "",
-		},
-		{
 			name: "TURNSTILE_SITE_KEY",
 			kind: "Variable · optional",
 			what: "Turnstile's public site key, shown on the sign-in form.",
@@ -323,8 +326,6 @@ export function getEnvRows(env: AppEnv): EnvRow[] {
 			value: env.TURNSTILE_SECRET ? "hidden" : "",
 		},
 	];
-	// No use to anyone while this build knows no key that signs releases.
-	return RELEASE_KEYS.length ? rows : rows.filter((r) => r.name !== "CLOUDFLARE_API_TOKEN");
 }
 
 export interface SetupVariable {
@@ -424,3 +425,5 @@ export async function getHealth(env: AppEnv, db: Db): Promise<HealthRow[]> {
 		},
 	];
 }
+
+export { R2_BUCKET_NAME };

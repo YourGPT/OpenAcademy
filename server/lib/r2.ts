@@ -5,7 +5,7 @@
  */
 import { AwsClient } from "aws4fetch";
 import type { Db } from "../db";
-import { type AppEnv, bucketName } from "../env";
+import { type AppEnv, R2_BUCKET_NAME } from "../env";
 import { setSetting } from "./settings";
 
 /** Presigned URLs work for 15 minutes and for one object key only. */
@@ -39,7 +39,7 @@ function client(env: AppEnv): AwsClient {
 	});
 }
 
-export function bucketEndpoint(env: AppEnv, bucket = bucketName(env)): string {
+export function bucketEndpoint(env: AppEnv, bucket = R2_BUCKET_NAME): string {
 	return `https://${env.R2_ACCOUNT_ID!.trim()}.r2.cloudflarestorage.com/${bucket}`;
 }
 
@@ -186,7 +186,7 @@ export async function checkR2AndCors(env: AppEnv, origin: string, db?: Db): Prom
 	const base: R2Check = {
 		state: "missing",
 		keys,
-		bucket: bucketName(env),
+		bucket: R2_BUCKET_NAME,
 		origin,
 		corsSet: false,
 		message: null,
@@ -194,11 +194,11 @@ export async function checkR2AndCors(env: AppEnv, origin: string, db?: Db): Prom
 	};
 	const result = await (async (): Promise<R2Check> => {
 		if (!keys.all) return base;
-		if (!bucketName(env)) {
+		if (!R2_BUCKET_NAME) {
 			return {
 				...base,
 				state: "no-bucket",
-				message: "The bucket name isn't known.",
+				message: "The bucket name is missing from wrangler.jsonc.",
 			};
 		}
 		try {
@@ -216,7 +216,7 @@ export async function checkR2AndCors(env: AppEnv, origin: string, db?: Db): Prom
 				return {
 					...base,
 					state: "invalid",
-					message: `R2 can't find the bucket ${bucketName(env)}.`,
+					message: `R2 can't find the bucket ${R2_BUCKET_NAME}.`,
 				};
 			}
 			if (!list.ok)

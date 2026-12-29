@@ -50,13 +50,13 @@ export function readBucketName() {
 	return config.r2_buckets?.find((b) => b.binding === "FILES")?.bucket_name ?? "";
 }
 
-export function readPackageVersion() {
-	return JSON.parse(readFileSync(`${root}package.json`, "utf8")).version;
+/** The Worker's name, as the Deploy button wrote it into wrangler.jsonc. */
+export function readWorkerName() {
+	return readWranglerConfig().name ?? "";
 }
 
-/** The public keys that sign releases. Empty until a maintainer makes one: one-click updates are off. */
-export function readReleaseKeys() {
-	return JSON.parse(readFileSync(`${root}server/release-keys.json`, "utf8"));
+export function readPackageVersion() {
+	return JSON.parse(readFileSync(`${root}package.json`, "utf8")).version;
 }
 
 /** How many migrations ship with this version, for the System screen's health check. */
