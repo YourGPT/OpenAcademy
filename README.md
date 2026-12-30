@@ -144,6 +144,24 @@ What the update changes in your copy, and how to go back, are in [Updating](docs
 
 Cloudflare Workers, D1, R2, KV, Queues and Workers AI. React Router, Hono, Drizzle and shadcn/ui.
 
+## Contributing
+
+Found a bug or have an idea? [Open an issue](https://github.com/YourGPT/OpenAcademy/issues). To work on the code, start with [Local development](docs/development.md).
+
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Use it, change it, and run it for your own academy.
+
+---
+
+<div align="center">
+
+### Ready to run your own academy?
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/YourGPT/OpenAcademy)
+
+Made by [YourGPT](https://yourgpt.ai) · [Docs](docs/setup.md) · [Releases](https://github.com/YourGPT/OpenAcademy/releases) · [Issues](https://github.com/YourGPT/OpenAcademy/issues)
+
+If it helps you, give it a star.
+
+</div>
