@@ -9,25 +9,47 @@ An open-source video academy with an AI tutor beside every lesson. It runs entir
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/YourGPT/OpenAcademy)
 
-> **Status:** version 1.2. All five milestones are built: setup, email-code sign-in, the admin with roles, video and folder uploads straight to R2, the lesson player with per-language audio and captions, the course tutor, exams and certificates (M1–M3, v1.0); reports, learners, audiences sent to your tools every hour, share links and the "Before your call" page (M4); and templates, the Appearance editor, a page builder in every language, components and team invites (M5). The plan is in [GOALS.md](GOALS.md).
+> **Status:** version 1.3. All five milestones are built: setup, email-code sign-in, the admin with roles, video and folder uploads straight to R2, the lesson player with per-language audio and captions, the course tutor, exams and certificates (M1–M3, v1.0); reports, learners, audiences sent to your tools every hour, share links and the "Before your call" page (M4); and templates, the Appearance editor, a page builder in every language, components and team invites (M5). The plan is in [GOALS.md](GOALS.md).
+
+**Contents:** [What you need](#what-you-need) · [Deploy](#deploy) · [Good to know](#good-to-know) · [Updating](#updating) · [Adding a video](#adding-a-video) · [Video delivery](#video-delivery-r2-or-cloudflare-stream) · [Course tutor](#the-course-tutor) · [Exams and certificates](#exams-and-certificates) · [Audiences and share links](#audiences-events-and-share-links) · [Appearance and pages](#appearance-pages-and-components) · [Emails](#emails) · [API and MCP](#api-and-mcp) · [Roles](#roles) · [Local development](#local-development)
 
 ## What you need
 
-- **A Cloudflare account on Workers Paid** ($5 a month). It's required: server-rendered pages and certificate images need more CPU time and a larger Worker than the Free plan allows, and Cloudflare Email Sending can only reach verified addresses on Free.
-- **R2 turned on in that account**, before you deploy. It stores every file: videos, captions, pictures and certificates. It's a separate subscription that needs a payment method and [has a free tier](https://developers.cloudflare.com/r2/pricing/), where a small academy usually stays.
-- **A way to send email**, for sign-in codes. Either your domain on Cloudflare DNS with [Email Sending](https://developers.cloudflare.com/email-service/), or any SMTP provider. Until one works, codes are written to the Worker's logs, so you can still finish setup.
-- **A GitHub account**. The button copies this repo into it, and Cloudflare redeploys whenever that copy changes.
+Have all of these ready **before** you click Deploy. The deploy fails, or the academy can't be used, without the required ones.
+
+| You need                         | Required?                 | Why                                                                                     | Without it                                                                       |
+| -------------------------------- | ------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Cloudflare **Workers Paid** plan | **Required**              | Pages and certificate images need more CPU and a larger Worker than the Free plan has   | The Worker hits its limits, and Email Sending only reaches verified addresses     |
+| **R2** turned on in the account  | **Required**              | Stores every file: videos, captions, pictures and certificates                         | The deploy stops with "Please enable R2 through the Cloudflare Dashboard"         |
+| A **domain for email**           | **Required**              | Sign-in codes are sent from an address on your own domain                               | Nobody but you can sign in: codes only go to the Worker's logs                    |
+| A **GitHub account**             | **Required**              | The button copies this repo into it, and Cloudflare redeploys when that copy changes    | You can't use the Deploy button                                                   |
+| An **R2 API token**              | Required to add videos    | Videos upload from the browser straight to R2                                           | The academy runs, but uploads stay off ([Turn on uploads](#turn-on-uploads))      |
+| **Turnstile** keys               | Recommended before launch | Stops bots on the public sign-in form                                                   | Bots can request codes and use up your daily email sending                        |
+| Your own **web domain**          | Recommended               | A real address for learners and certificates                                            | The academy works on its `*.workers.dev` address                                  |
+
+### R2
+
+R2 is a separate subscription. It needs a payment method even though it [has a free tier](https://developers.cloudflare.com/r2/pricing/), where a small academy usually stays. Turn it on once per account: in the Cloudflare dashboard, open **Storage & databases › R2 › Overview** and complete the checkout. Do this before you deploy.
+
+### The email domain
+
+`EMAIL_FROM` must be an address on a domain you own, such as `academy@yourschool.com`. A Gmail, Outlook or `*.workers.dev` address doesn't work. Pick one of:
+
+- **Cloudflare Email Sending** (the default). The domain must use Cloudflare DNS and be [onboarded to Email Sending](https://developers.cloudflare.com/email-service/). Nothing else to set: the Worker's `EMAIL` binding sends through it.
+- **Any SMTP provider** (Resend, Postmark, SES, Brevo…). Verify your domain with that provider, then add the secret `SMTP_URL`. See [Email](#email).
+
+Until one of them works, codes are written to the Worker's logs. That's enough for you to finish setup, but learners and team members can't sign in.
 
 ## Deploy
 
-1. If the account has never used R2, turn it on first: in the Cloudflare dashboard, open **Storage & databases › R2 › Overview** and complete the checkout. Without it, the deploy stops with "Please enable R2 through the Cloudflare Dashboard". Then click **Deploy to Cloudflare** above.
+1. Check that R2 is turned on (see [R2](#r2)), then click **Deploy to Cloudflare** above.
 2. Fill in the variables it asks for:
 
     | Variable             | What to enter                                                                   |
     | -------------------- | ------------------------------------------------------------------------------- |
     | `ADMIN_EMAIL`        | Your email. It becomes the Owner, and only this address can finish setup.       |
     | `SITE_URL`           | Your academy's address. Use the `*.workers.dev` address until you add a domain. |
-    | `EMAIL_FROM`         | The sender for sign-in codes, on a domain you've onboarded to Email Sending.    |
+    | `EMAIL_FROM`         | The sender for sign-in codes, on your own domain (see [The email domain](#the-email-domain)). |
     | `R2_ACCOUNT_ID`      | Optional now. Your Cloudflare account ID, for uploads (see below).              |
     | `TURNSTILE_SITE_KEY` | Optional. Turnstile's public key, to stop bots on the sign-in form.             |
 
@@ -60,7 +82,7 @@ Uploads stay off until then.
 
 Codes are sent through the first of these that works:
 
-1. **Cloudflare Email Sending**, through the `EMAIL` binding. `EMAIL_FROM` must be on a domain you've onboarded.
+1. **Cloudflare Email Sending**, through the `EMAIL` binding. `EMAIL_FROM` must be on a domain you've onboarded (see [The email domain](#the-email-domain)).
 2. **`SMTP_URL`**, a secret such as `smtps://user:password@smtp.example.com:465` (TLS) or `smtp://user:password@smtp.example.com:587` (STARTTLS).
 3. **The Worker's logs**, when neither can send. The sign-in and setup pages then say that no email went out.
 
@@ -86,6 +108,22 @@ The setup wizard's first step lists every one of them, says which are set, and w
 | `SMTP_URL`                                 | Secret           | Optional     | Any email provider                                     |
 | `STREAM_API_TOKEN`                         | Secret           | Optional     | Lets lessons play from Cloudflare Stream (see below)   |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET`   | Variable, secret | Optional     | A bot check on the sign-in form                        |
+
+## Good to know
+
+Things that surprise people after the first deploy:
+
+| Thing                                         | What to know                                                                                                                                       |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Setup works, but nobody else can sign in      | No email sender works yet. Codes only go to the Worker's logs. Set up [the email domain](#the-email-domain), then use **Settings › System › Send a test code to me**. |
+| No **Add video** upload                       | The Deploy button can't make the R2 API token. Add it as in [Turn on uploads](#turn-on-uploads).                                                    |
+| A variable you changed in the dashboard reset | Each deploy puts back the `vars` from `wrangler.jsonc`. Change variables in that file. Secrets are kept.                                            |
+| Everyone was signed out                       | `SESSION_SECRET` changed. Leave it as it is.                                                                                                        |
+| Bots on the sign-in form                      | Each code is an email, and Email Sending has a daily limit. Turn on Turnstile before you share the academy.                                         |
+| No **Update academy** in Actions              | Copies made by the Deploy button don't have the workflow. Add it once, as in [Updating](#updating).                                                |
+| Menus in your language                        | Menus and buttons come in English, Spanish, Hindi and Hebrew. Your pages, courses and emails can be written in each language you turn on.          |
+| A course won't delete                         | It has issued certificates. Hide it instead, and the certificates stay valid.                                                                       |
+| The admin feels slow                          | The database is in one region. See [If the admin feels slow](#if-the-admin-feels-slow).                                                             |
 
 ## Updating
 
