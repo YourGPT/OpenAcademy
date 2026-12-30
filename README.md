@@ -21,7 +21,7 @@ Have all of these ready **before** you click Deploy. The deploy fails, or the ac
 | -------------------------------- | ------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | Cloudflare **Workers Paid** plan | **Required**              | Pages and certificate images need more CPU and a larger Worker than the Free plan has   | The Worker hits its limits, and Email Sending only reaches verified addresses     |
 | **R2** turned on in the account  | **Required**              | Stores every file: videos, captions, pictures and certificates                         | The deploy stops with "Please enable R2 through the Cloudflare Dashboard"         |
-| A **domain for email**           | **Required**              | Sign-in codes are sent from an address on your own domain                               | Nobody but you can sign in: codes only go to the Worker's logs                    |
+| A **domain for email**           | **Required**              | Sign-in codes are sent from an address on your own domain                               | Codes only go to the Worker's logs, so learners and your team can't sign in       |
 | A **GitHub account**             | **Required**              | The button copies this repo into it, and Cloudflare redeploys when that copy changes    | You can't use the Deploy button                                                   |
 | An **R2 API token**              | Required to add videos    | Videos upload from the browser straight to R2                                           | The academy runs, but uploads stay off ([Turn on uploads](#turn-on-uploads))      |
 | **Turnstile** keys               | Recommended before launch | Stops bots on the public sign-in form                                                   | Bots can request codes and use up your daily email sending                        |
@@ -33,10 +33,10 @@ R2 is a separate subscription. It needs a payment method even though it [has a f
 
 ### The email domain
 
-`EMAIL_FROM` must be an address on a domain you own, such as `academy@yourschool.com`. A Gmail, Outlook or `*.workers.dev` address doesn't work. Pick one of:
+`EMAIL_FROM` is the sender of every email, such as `academy@yourschool.com`. Pick one of:
 
-- **Cloudflare Email Sending** (the default). The domain must use Cloudflare DNS and be [onboarded to Email Sending](https://developers.cloudflare.com/email-service/). Nothing else to set: the Worker's `EMAIL` binding sends through it.
-- **Any SMTP provider** (Resend, Postmark, SES, Brevo…). Verify your domain with that provider, then add the secret `SMTP_URL`. See [Email](#email).
+- **Cloudflare Email Sending** (the default). `EMAIL_FROM` must be on a domain you own that uses Cloudflare DNS and is [onboarded to Email Sending](https://developers.cloudflare.com/email-service/). A Gmail, Outlook or `*.workers.dev` address doesn't work here. Nothing else to set: the Worker's `EMAIL` binding sends through it.
+- **Any SMTP provider** (Resend, Postmark, SES, Brevo…). Verify your domain with that provider, then add the secret `SMTP_URL`. See [Email](#email). Gmail's SMTP with an app password also works for trying things out, from your Gmail address, but its daily sending limit is low.
 
 Until one of them works, codes are written to the Worker's logs. That's enough for you to finish setup, but learners and team members can't sign in.
 
@@ -116,7 +116,7 @@ Things that surprise people after the first deploy:
 | Thing                                         | What to know                                                                                                                                       |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Setup works, but nobody else can sign in      | No email sender works yet. Codes only go to the Worker's logs. Set up [the email domain](#the-email-domain), then use **Settings › System › Send a test code to me**. |
-| No **Add video** upload                       | The Deploy button can't make the R2 API token. Add it as in [Turn on uploads](#turn-on-uploads).                                                    |
+| "Uploads are off until the R2 API token is set" | The Deploy button can't make the R2 API token. Add it as in [Turn on uploads](#turn-on-uploads).                                                  |
 | A variable you changed in the dashboard reset | Each deploy puts back the `vars` from `wrangler.jsonc`. Change variables in that file. Secrets are kept.                                            |
 | Everyone was signed out                       | `SESSION_SECRET` changed. Leave it as it is.                                                                                                        |
 | Bots on the sign-in form                      | Each code is an email, and Email Sending has a daily limit. Turn on Turnstile before you share the academy.                                         |
