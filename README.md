@@ -1,10 +1,20 @@
+<div align="center">
+
 # YourGPT Academy
 
 **Your own video academy, with an AI tutor beside every lesson.**
 
 Open source. Runs in your own Cloudflare account. Deploys with one button.
 
+[![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/YourGPT/OpenAcademy)](https://github.com/YourGPT/OpenAcademy/releases)
+[![Runs on Cloudflare Workers](https://img.shields.io/badge/runs%20on-Cloudflare%20Workers-F38020?logo=cloudflare&logoColor=white)](https://workers.cloudflare.com)
+
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/YourGPT/OpenAcademy)
+
+[Features](#why-yourgpt-academy) · [Who it's for](#who-its-for) · [What it costs](#what-it-costs) · [Deploy](#deploy) · [Docs](#documentation)
+
+</div>
 
 ![A lesson: the video with its chapters, and the course tutor beside it](docs/images/lesson.webp)
 
@@ -31,6 +41,51 @@ Open source. Runs in your own Cloudflare account. Deploys with one button.
     <td align="center">Verifiable certificates</td>
   </tr>
 </table>
+
+## Who it's for
+
+| If you are                     | Use it to                                                                                       |
+| ------------------------------ | ----------------------------------------------------------------------------------------------- |
+| A software company             | Teach customers your product, with a tutor that answers from your own videos                    |
+| A course creator or school     | Run your courses on your own domain, with exams and certificates people can verify              |
+| A team lead                    | Onboard and train your team, and see who watched what and who passed                            |
+| A sales team                   | Send people a "Before your call" page with the videos to watch before a booked call             |
+
+## How it works
+
+```mermaid
+flowchart LR
+    L[Learners] --> W
+    T[Your team] --> W
+    C[Claude and other AI apps] -- MCP --> W
+    subgraph CF[Your Cloudflare account]
+        W[Academy Worker] --> D1[(D1 database)]
+        W --> R2[(R2 files)]
+        W --> KV[(KV cache)]
+        W --> Q[Queues and hourly jobs]
+        W --> AI[Workers AI captions]
+    end
+    L -. chat .-> Y[YourGPT tutor]
+    W --> E[Email: Email Sending or SMTP]
+    Q --> H[Your tools: n8n, Zapier, Make]
+```
+
+Everything runs in your own Cloudflare account. The tutor is your YourGPT chatbot, shown inside the lesson page.
+
+## What it costs
+
+The software is free. You pay Cloudflare for what you use, at their prices as of December 2026:
+
+| Part                    | Cost                                                                                                       |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Workers                 | The Free plan works. Workers Paid is $5 a month, and lifts the Free plan's limits                          |
+| R2 (videos and files)   | 10 GB free each month, then $0.015 per GB a month ($0.0185 for new accounts from 2027). No egress fees  |
+| Captions (Workers AI)   | About 3.5 hours of video free each day, then about $0.03 an hour of video                                  |
+| Email                   | Cloudflare Email Sending comes with Workers Paid, or use any SMTP provider                                 |
+| Cloudflare Stream       | Optional. $5 a month per 1,000 minutes stored, and $1 per 1,000 minutes watched                            |
+| The course tutor        | Your YourGPT chatbot, on your YourGPT plan                                                                 |
+
+A small academy usually fits in R2's free tier. Prices: [Workers](https://developers.cloudflare.com/workers/platform/pricing/), [R2](https://developers.cloudflare.com/r2/pricing/), [Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/), [Stream](https://developers.cloudflare.com/stream/pricing/).
 
 ## What you need
 
