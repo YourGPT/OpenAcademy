@@ -21,7 +21,7 @@ Have all of these ready **before** you click Deploy. Without them, the deploy fa
 | ------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
 | A **Cloudflare account**        | Everything runs in it. The Free plan works                                           | Nowhere to deploy                                                           |
 | **R2** turned on in the account | Stores every file: videos, captions, pictures and certificates                       | The deploy stops with "Please enable R2 through the Cloudflare Dashboard"   |
-| A **domain for email**          | Sign-in codes are sent from an address on your own domain                            | Codes only go to the Worker's logs, so learners and your team can't sign in |
+| A **domain for email**          | Sign-in codes are sent from an address on your own domain, through Cloudflare Email Sending or an SMTP provider | Codes only go to the Worker's logs, so learners and your team can't sign in |
 | A **GitHub account**            | The button copies this repo into it, and Cloudflare redeploys when that copy changes | You can't use the Deploy button                                             |
 
 ### R2
@@ -33,7 +33,7 @@ R2 is a separate subscription. It needs a payment method even though it [has a f
 `EMAIL_FROM` is the sender of every email, such as `academy@yourschool.com`. Pick one of:
 
 - **Cloudflare Email Sending** (the default). It needs Workers Paid: on Free it reaches only addresses you've verified in your account, not learners. `EMAIL_FROM` must be on a domain you own that uses Cloudflare DNS and is [onboarded to Email Sending](https://developers.cloudflare.com/email-service/). A Gmail, Outlook or `*.workers.dev` address doesn't work here. Nothing else to set: the Worker's `EMAIL` binding sends through it.
-- **Any SMTP provider** (Resend, Postmark, SES, Brevo…). Verify your domain with that provider, then add the secret `SMTP_URL`. See [Email](#email). Gmail's SMTP with an app password also works for trying things out, from your Gmail address, but its daily sending limit is low.
+- **Any SMTP provider** (Resend, Postmark, SES, Brevo…). Verify your domain with that provider, then add the secret `SMTP_URL`. See [Email](#email). Gmail's SMTP with an app password also sends, from your Gmail address, but only use it for testing: its daily sending limit is low.
 
 Until one of them works, codes are written to the Worker's logs. That's enough for you to finish setup, but learners and team members can't sign in.
 
@@ -118,8 +118,8 @@ Things that surprise people after the first deploy:
 | Everyone was signed out                       | `SESSION_SECRET` changed. Leave it as it is.                                                                                                        |
 | Bots on the sign-in form                      | Each code is an email, and Email Sending has a daily limit. Turn on Turnstile before you share the academy.                                         |
 | No **Update academy** in Actions              | Copies made by the Deploy button don't have the workflow. Add it once, as in [Updating](#updating).                                                |
-| Menus in your language                        | Menus and buttons come in English, Spanish, Hindi and Hebrew. Your pages, courses and emails can be written in each language you turn on.          |
-| On the Free plan                              | It deploys, but the Worker (about 3.0 MB gzipped) is close to Free's 3 MB size limit, and each request gets 10 ms of CPU. Learners get codes only through SMTP. |
+| Languages                                     | Only English, Spanish, Hindi and Hebrew can be turned on, for the menus and for your pages, courses and emails.                                   |
+| On the Free plan                              | It deploys, but the Worker (3,027 KiB gzipped in version 1.3.1) is close to Free's 3 MB size limit, and each request gets 10 ms of CPU. Learners get codes only through SMTP. |
 | A course won't delete                         | It has issued certificates. Hide it instead, and the certificates stay valid.                                                                       |
 | The admin feels slow                          | The database is in one region. See [If the admin feels slow](#if-the-admin-feels-slow).                                                             |
 
