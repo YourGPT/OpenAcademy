@@ -15,18 +15,14 @@ An open-source video academy with an AI tutor beside every lesson. It runs entir
 
 ## What you need
 
-Have all of these ready **before** you click Deploy. The deploy fails, or the academy can't be used, without the required ones.
+Have all of these ready **before** you click Deploy. Without them, the deploy fails or the academy can't be used.
 
-| You need                         | Required?                 | Why                                                                                     | Without it                                                                       |
-| -------------------------------- | ------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| A **Cloudflare account**         | **Required**              | Everything runs in it. The Free plan deploys and runs the academy                      | —                                                                                 |
-| The **Workers Paid** plan ($5/mo) | Recommended              | Lifts the Free plan's limits: 10 ms CPU per request, and Email Sending to anyone        | On Free, send email with SMTP, and heavy requests such as certificate images may be cut off |
-| **R2** turned on in the account  | **Required**              | Stores every file: videos, captions, pictures and certificates                         | The deploy stops with "Please enable R2 through the Cloudflare Dashboard"         |
-| A **domain for email**           | **Required**              | Sign-in codes are sent from an address on your own domain                               | Codes only go to the Worker's logs, so learners and your team can't sign in       |
-| A **GitHub account**             | **Required**              | The button copies this repo into it, and Cloudflare redeploys when that copy changes    | You can't use the Deploy button                                                   |
-| An **R2 API token**              | Required to add videos    | Videos upload from the browser straight to R2                                           | The academy runs, but uploads stay off ([Turn on uploads](#turn-on-uploads))      |
-| **Turnstile** keys               | Recommended before launch | Stops bots on the public sign-in form                                                   | Bots can request codes and use up your daily email sending                        |
-| Your own **web domain**          | Recommended               | A real address for learners and certificates                                            | The academy works on its `*.workers.dev` address                                  |
+| You need                        | Why                                                                                  | Without it                                                                  |
+| ------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| A **Cloudflare account**        | Everything runs in it. The Free plan works                                           | Nowhere to deploy                                                           |
+| **R2** turned on in the account | Stores every file: videos, captions, pictures and certificates                       | The deploy stops with "Please enable R2 through the Cloudflare Dashboard"   |
+| A **domain for email**          | Sign-in codes are sent from an address on your own domain                            | Codes only go to the Worker's logs, so learners and your team can't sign in |
+| A **GitHub account**            | The button copies this repo into it, and Cloudflare redeploys when that copy changes | You can't use the Deploy button                                             |
 
 ### R2
 
