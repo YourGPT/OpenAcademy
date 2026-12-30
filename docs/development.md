@@ -23,6 +23,27 @@ Open http://localhost:5173 and go through the setup wizard. The first `npm run d
 
 To run the hourly jobs locally: `curl "http://localhost:5173/cdn-cgi/handler/scheduled"`.
 
+## How it works
+
+```mermaid
+flowchart LR
+    L[Learners] --> W
+    T[Your team] --> W
+    C[Claude and other AI apps] -- MCP --> W
+    subgraph CF[Your Cloudflare account]
+        W[Academy Worker] --> D1[(D1 database)]
+        W --> R2[(R2 files)]
+        W --> KV[(KV cache)]
+        W --> Q[Queues and hourly jobs]
+        W --> AI[Workers AI captions]
+    end
+    L -. chat .-> Y[YourGPT tutor]
+    W --> E[Email: Email Sending or SMTP]
+    Q --> H[Your tools: n8n, Zapier, Make]
+```
+
+Everything runs in your own Cloudflare account. The tutor is your YourGPT chatbot, shown inside the lesson page.
+
 ## Project layout
 
 | Folder                                    | Holds                                                                    |

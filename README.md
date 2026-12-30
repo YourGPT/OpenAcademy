@@ -12,7 +12,7 @@ Open source. Runs in your own Cloudflare account. Deploys with one button.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/YourGPT/OpenAcademy)
 
-[Features](#why-yourgpt-academy) · [Who it's for](#who-its-for) · [What it costs](#what-it-costs) · [Deploy](#deploy) · [Docs](#documentation)
+[Features](#why-yourgpt-academy) · [Who it's for](#who-its-for) · [Deploy](#deploy) · [Docs](#documentation)
 
 </div>
 
@@ -51,54 +51,9 @@ Open source. Runs in your own Cloudflare account. Deploys with one button.
 | A team lead                    | Onboard and train your team, and see who watched what and who passed                            |
 | A sales team                   | Send people a "Before your call" page with the videos to watch before a booked call             |
 
-## How it works
-
-```mermaid
-flowchart LR
-    L[Learners] --> W
-    T[Your team] --> W
-    C[Claude and other AI apps] -- MCP --> W
-    subgraph CF[Your Cloudflare account]
-        W[Academy Worker] --> D1[(D1 database)]
-        W --> R2[(R2 files)]
-        W --> KV[(KV cache)]
-        W --> Q[Queues and hourly jobs]
-        W --> AI[Workers AI captions]
-    end
-    L -. chat .-> Y[YourGPT tutor]
-    W --> E[Email: Email Sending or SMTP]
-    Q --> H[Your tools: n8n, Zapier, Make]
-```
-
-Everything runs in your own Cloudflare account. The tutor is your YourGPT chatbot, shown inside the lesson page.
-
-## What it costs
-
-The software is free. You pay Cloudflare for what you use, at their prices as of December 2026:
-
-| Part                    | Cost                                                                                                       |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Workers                 | The Free plan works. Workers Paid is $5 a month, and lifts the Free plan's limits                          |
-| R2 (videos and files)   | 10 GB free each month, then $0.015 per GB a month ($0.0185 for new accounts from 2027). No egress fees  |
-| Captions (Workers AI)   | About 3.5 hours of video free each day, then about $0.03 an hour of video                                  |
-| Email                   | Cloudflare Email Sending comes with Workers Paid, or use any SMTP provider                                 |
-| Cloudflare Stream       | Optional. $5 a month per 1,000 minutes stored, and $1 per 1,000 minutes watched                            |
-| The course tutor        | Your YourGPT chatbot, on your YourGPT plan                                                                 |
-
-A small academy usually fits in R2's free tier. Prices: [Workers](https://developers.cloudflare.com/workers/platform/pricing/), [R2](https://developers.cloudflare.com/r2/pricing/), [Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/), [Stream](https://developers.cloudflare.com/stream/pricing/).
-
-## What you need
-
-Have all of these ready **before** you click Deploy. Without them, the deploy fails or the academy can't be used.
-
-| You need                        | Why                                                                                  | Without it                                                                  |
-| ------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| A **Cloudflare account**        | Everything runs in it. The Free plan works                                           | Nowhere to deploy                                                           |
-| **R2** turned on in the account | Stores every file: videos, captions, pictures and certificates                       | The deploy stops with "Please enable R2 through the Cloudflare Dashboard"   |
-| A **domain for email**          | Sign-in codes are sent from an address on your own domain, through Cloudflare Email Sending or an SMTP provider | Codes only go to the Worker's logs, so learners and your team can't sign in |
-| A **GitHub account**            | The button copies this repo into it, and Cloudflare redeploys when that copy changes | You can't use the Deploy button                                             |
-
 ## Deploy
+
+Before you start, check [what you need](docs/setup.md#what-you-need).
 
 1. Turn on R2: in the Cloudflare dashboard, open **Storage & databases › R2 › Overview** and complete the checkout.
 2. Click **Deploy to Cloudflare** above, and fill in `ADMIN_EMAIL` (you), `SITE_URL` (your academy's address) and `EMAIL_FROM` (the sender of sign-in codes).
@@ -111,7 +66,7 @@ The full guide, with every variable and the things that surprise people after th
 
 | Guide                                                          | What's in it                                                          |
 | -------------------------------------------------------------- | --------------------------------------------------------------------- |
-| [Deploy and set up](docs/setup.md)                             | What you need, R2, email, uploads, variables and secrets, good to know |
+| [Deploy and set up](docs/setup.md)                             | What you need, what it costs, R2, email, uploads, variables, good to know |
 | [Videos](docs/videos.md)                                       | Uploading, captions, languages, the folder format, R2 or Stream        |
 | [The course tutor](docs/course-tutor.md)                       | Connecting your YourGPT chatbot                                        |
 | [Exams and certificates](docs/exams-and-certificates.md)       | Question banks, rules, certificate designs, verifying                  |
@@ -121,7 +76,7 @@ The full guide, with every variable and the things that surprise people after th
 | [API and MCP](docs/api-and-mcp.md)                             | Keys, the HTTP API, connecting Claude                                  |
 | [Team and roles](docs/team-and-roles.md)                       | Owner, Admin, Editor, Support, Viewer                                  |
 | [Updating](docs/updating.md)                                   | What an update changes, and going back                                 |
-| [Local development](docs/development.md)                       | Running it on your machine, tests, project layout                      |
+| [Local development](docs/development.md)                       | How it works, running it on your machine, tests, project layout        |
 
 ## Updating
 

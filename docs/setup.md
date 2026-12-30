@@ -24,6 +24,21 @@ R2 is a separate subscription. It needs a payment method even though it [has a f
 
 Until one of them works, codes are written to the Worker's logs. That's enough for you to finish setup, but learners and team members can't sign in.
 
+## What it costs
+
+The software is free. You pay Cloudflare for what you use, at their prices as of December 2026:
+
+| Part                    | Cost                                                                                                       |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Workers                 | The Free plan works. Workers Paid is $5 a month, and lifts the Free plan's limits                          |
+| R2 (videos and files)   | 10 GB free each month, then $0.015 per GB a month ($0.0185 for new accounts from 2027). No egress fees  |
+| Captions (Workers AI)   | About 3.5 hours of video free each day, then about $0.03 an hour of video                                  |
+| Email                   | Cloudflare Email Sending comes with Workers Paid, or use any SMTP provider                                 |
+| Cloudflare Stream       | Optional. $5 a month per 1,000 minutes stored, and $1 per 1,000 minutes watched                            |
+| The course tutor        | Your YourGPT chatbot, on your YourGPT plan                                                                 |
+
+A small academy usually fits in R2's free tier. Prices: [Workers](https://developers.cloudflare.com/workers/platform/pricing/), [R2](https://developers.cloudflare.com/r2/pricing/), [Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/), [Stream](https://developers.cloudflare.com/stream/pricing/).
+
 ## Deploy
 
 1. Check that R2 is turned on (see [R2](#r2)), then click **Deploy to Cloudflare** in the [README](../README.md#deploy).
