@@ -1,6 +1,17 @@
 # Updating
 
-Start with the steps under [Updating](../README.md#updating) in the README. This page covers the rest.
+The short version is under [Updating](../README.md#updating) in the README. Use the link there to add the workflow: it only works from the README in your own repo.
+
+## Before your first update
+
+1. Look for `.github/workflows/update-academy.yml` in your repo. Copies made by the Deploy button don't have it, because Cloudflare can't add workflow files. If it's missing, open the README **in your own repo**, follow the link under Updating to add it, and choose **Commit changes**. Or make a file with that name yourself, and paste in [`scripts/update-academy.yml`](../scripts/update-academy.yml).
+2. In your repo on GitHub, open **Settings › Actions › General**. Under **Workflow permissions**, turn on **Allow GitHub Actions to create and approve pull requests**, and save. In an organization, an owner may have to allow it there first. If your copy is a fork, also open the **Actions** tab and turn workflows on.
+
+## Each update
+
+1. In your repo, open **Actions › Update academy** and choose **Run workflow**. It opens a pull request with everything that changed between your version and the latest release, or says you're up to date.
+2. Read the pull request. It lists new settings, database changes and anything to do by hand. The tests run after you choose **Approve workflows to run**.
+3. Merge it. Cloudflare builds and deploys it, and `npm run deploy` applies new database migrations first.
 
 ## What the update does
 

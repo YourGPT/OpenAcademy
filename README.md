@@ -80,20 +80,12 @@ The full guide, with every variable and the things that surprise people after th
 
 ## Updating
 
-**Settings › System** says when a newer release is out. You update from your own copy of the repo on GitHub, and your settings, videos and learners stay.
+**Settings › System** tells you when a new release is out. Your settings, videos and learners stay.
 
-**Once, before your first update:**
+1. **Once:** open this README in your own repo and [add the update workflow](../../new/main?filename=.github%2Fworkflows%2Fupdate-academy.yml&value=%23+Opens+a+pull+request+with+the+latest+YourGPT+Academy+release.+Run+it+from+the+Actions+tab.%0A%23+The+steps+are+under+%22Updating%22+in+README.md.%0Aname%3A+Update+academy%0A%0Aon%3A%0A++++workflow_dispatch%3A%0A%0Apermissions%3A%0A++++contents%3A+write+%23+push+the+update%27s+branch%0A++++pull-requests%3A+write+%23+open+the+pull+request%0A%0Aconcurrency%3A+update-academy%0A%0Ajobs%3A%0A++++update%3A%0A++++++++%23+Our+own+repo+is+where+releases+come+from.%0A++++++++if%3A+github.repository+%21%3D+%27YourGPT%2FOpenAcademy%27%0A++++++++runs-on%3A+ubuntu-latest%0A++++++++timeout-minutes%3A+15%0A++++++++steps%3A%0A++++++++++++-+uses%3A+actions%2Fcheckout%40v7%0A++++++++++++++with%3A%0A++++++++++++++++++ref%3A+%24%7B%7B+github.event.repository.default_branch+%7D%7D%0A++++++++++++++++++persist-credentials%3A+false%0A++++++++++++%23+The+script+needs+only+Node+and+Git%2C+which+the+runner+has.+Nothing+is+installed.%0A++++++++++++-+run%3A+node+scripts%2Fupdate-academy.mjs+--pr%0A++++++++++++++env%3A%0A++++++++++++++++++GH_TOKEN%3A+%24%7B%7B+github.token+%7D%7D%0A++++++++++++++++++BASE_BRANCH%3A+%24%7B%7B+github.event.repository.default_branch+%7D%7D%0A). Then in **Settings › Actions › General**, turn on **Allow GitHub Actions to create and approve pull requests**.
+2. **Each update:** open **Actions › Update academy**, choose **Run workflow**, then read and merge the pull request it opens.
 
-1. Look for `.github/workflows/update-academy.yml` in your repo. Copies made by the Deploy button don't have it, because Cloudflare can't add workflow files. If it's missing, open this README **in your own repo**, follow [this link to add it](../../new/main?filename=.github%2Fworkflows%2Fupdate-academy.yml&value=%23+Opens+a+pull+request+with+the+latest+YourGPT+Academy+release.+Run+it+from+the+Actions+tab.%0A%23+The+steps+are+under+%22Updating%22+in+README.md.%0Aname%3A+Update+academy%0A%0Aon%3A%0A++++workflow_dispatch%3A%0A%0Apermissions%3A%0A++++contents%3A+write+%23+push+the+update%27s+branch%0A++++pull-requests%3A+write+%23+open+the+pull+request%0A%0Aconcurrency%3A+update-academy%0A%0Ajobs%3A%0A++++update%3A%0A++++++++%23+Our+own+repo+is+where+releases+come+from.%0A++++++++if%3A+github.repository+%21%3D+%27YourGPT%2FOpenAcademy%27%0A++++++++runs-on%3A+ubuntu-latest%0A++++++++timeout-minutes%3A+15%0A++++++++steps%3A%0A++++++++++++-+uses%3A+actions%2Fcheckout%40v7%0A++++++++++++++with%3A%0A++++++++++++++++++ref%3A+%24%7B%7B+github.event.repository.default_branch+%7D%7D%0A++++++++++++++++++persist-credentials%3A+false%0A++++++++++++%23+The+script+needs+only+Node+and+Git%2C+which+the+runner+has.+Nothing+is+installed.%0A++++++++++++-+run%3A+node+scripts%2Fupdate-academy.mjs+--pr%0A++++++++++++++env%3A%0A++++++++++++++++++GH_TOKEN%3A+%24%7B%7B+github.token+%7D%7D%0A++++++++++++++++++BASE_BRANCH%3A+%24%7B%7B+github.event.repository.default_branch+%7D%7D%0A), and choose **Commit changes**. Or make a file with that name yourself, and paste in [`scripts/update-academy.yml`](scripts/update-academy.yml).
-2. In your repo on GitHub, open **Settings › Actions › General**. Under **Workflow permissions**, turn on **Allow GitHub Actions to create and approve pull requests**, and save. In an organization, an owner may have to allow it there first. If your copy is a fork, also open the **Actions** tab and turn workflows on.
-
-**Each update:**
-
-1. In your repo, open **Actions › Update academy** and choose **Run workflow**. It opens a pull request with everything that changed between your version and the latest release, or says you're up to date.
-2. Read the pull request. It lists new settings, database changes and anything to do by hand. The tests run after you choose **Approve workflows to run**.
-3. Merge it. Cloudflare builds and deploys it, and `npm run deploy` applies new database migrations first.
-
-What the update changes in your copy, and how to go back, are in [Updating](docs/updating.md).
+Details, and how to go back, are in [Updating](docs/updating.md).
 
 ## Built with
 
